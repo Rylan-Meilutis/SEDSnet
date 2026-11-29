@@ -847,15 +847,55 @@ fn idle_ticks(label: &'static str, net: &mut Net, dut: usize, ticks: u32) {
                 busy_ticks += 1;
             }
         }
-        // The peers run on their own CPUs.
-        for r in 0..net.routers.len() {
-            if r != dut {
-                net.deliver_to(r);
-                let _ = net.routers[r].periodic(0);
-            }
-        }
+        idle_peers(net, dut);
     }
     m.finish_with(&format!("busy_ticks={busy_ticks}"));
+
+    // Informational: the same loop split per call (instructions and lock
+    // calls per tick). Not gated; the reads add their own cost.
+    let mut parts = [0u64; 5];
+    let mut lock_parts = [0u64; 5];
+    let split_ticks = (ticks / 10).max(1);
+    for _ in 0..split_ticks {
+        advance_ms(1);
+        let mark = || (platform::instructions(), platform::locks());
+        let t0 = mark();
+        net.deliver_to(dut);
+        let r = &net.routers[dut];
+        let t1 = mark();
+        let _ = r.poll_discovery();
+        let t2 = mark();
+        let _ = r.drain_queues_with_timeout(1);
+        let t3 = mark();
+        let _ = r.poll_timesync();
+        let t4 = mark();
+        black_box(r.has_queued_work());
+        let t5 = mark();
+        for (i, (a, b)) in [(t0, t1), (t1, t2), (t2, t3), (t3, t4), (t4, t5)].into_iter().enumerate() {
+            if let (Some(x), Some(y)) = (a.0, b.0) {
+                parts[i] += y - x;
+            }
+            lock_parts[i] += b.1 - a.1;
+        }
+        idle_peers(net, dut);
+    }
+    let t = u64::from(split_ticks);
+    let names = ["rx", "poll_discovery", "drain_queues", "poll_timesync", "has_queued_work"];
+    let mut line = format!("PERF info {label} per tick:");
+    for i in 0..5 {
+        line.push_str(&format!(" {}={}/{}L", names[i], parts[i] / t, lock_parts[i] / t));
+    }
+    platform::emit(&line);
+}
+
+/// The peers run on their own CPUs.
+fn idle_peers(net: &mut Net, dut: usize) {
+    for r in 0..net.routers.len() {
+        if r != dut {
+            net.deliver_to(r);
+            let _ = net.routers[r].periodic(0);
+        }
+    }
 }
 
 fn idle() {

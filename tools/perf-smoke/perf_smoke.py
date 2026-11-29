@@ -121,7 +121,7 @@ def parse(output: str) -> tuple[dict[str, str], dict[str, dict]]:
     meta: dict[str, str] = {}
     scenarios: dict[str, dict] = {}
     for line in output.splitlines():
-        if not line.startswith("PERF "):
+        if not line.startswith("PERF ") or line.startswith("PERF info "):
             continue
         fields = dict(kv.split("=", 1) for kv in line[5:].split() if "=" in kv)
         name = fields.pop("name", None)
@@ -358,9 +358,13 @@ def main(argv: list[str] | None = None) -> int:
 
     results: dict[str, dict] = {}
     metas: dict[str, dict] = {}
+    infos: dict[str, list[str]] = {}
     for platform in platforms:
         binary = build(platform, toolchain, args.offline)
-        meta, scenarios = parse(run(platform, binary))
+        output = run(platform, binary)
+        meta, scenarios = parse(output)
+        infos[platform] = [line[len("PERF info "):] for line in output.splitlines()
+                           if line.startswith("PERF info ")]
         metas[platform] = meta
         results[platform] = scenarios
 
@@ -369,6 +373,8 @@ def main(argv: list[str] | None = None) -> int:
     for platform in platforms:
         base = baseline.get(platform, {}).get("scenarios", {})
         table(platform, results[platform], base)
+        for line in infos[platform]:
+            log("  " + line)
         gate_insns = platform == "mcu" or (args.gate_host_instructions and metas[platform].get("counter") != "none")
         f, n = compare(platform, results[platform], base,
                        baseline.get("limits", {}).get(platform, {}), tolerance, gate_insns)
