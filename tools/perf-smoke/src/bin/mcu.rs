@@ -73,6 +73,17 @@ pub extern "C" fn telemetry_panic_hook(msg: *const u8, len: usize) {
     let msg = unsafe { core::slice::from_raw_parts(msg, len) };
     write_str("PERF panic ");
     write_str(core::str::from_utf8(msg).unwrap_or("?"));
+    // Code addresses on the stack (return addresses), for symbolizing.
+    let sp: usize;
+    unsafe { core::arch::asm!("mov {}, sp", out(reg) sp) };
+    let mut line = alloc::string::String::from(" stack:");
+    for i in 0..256 {
+        let word = unsafe { core::ptr::read_volatile((sp + i * 4) as *const u32) };
+        if word & 1 == 1 && (0x400..0x40_0000).contains(&word) {
+            line.push_str(&alloc::format!(" {word:#x}"));
+        }
+    }
+    write_str(&line);
     write_str("\n");
     exit(1)
 }
@@ -85,15 +96,14 @@ pub extern "C" fn seds_error_msg(msg: *const u8, len: usize) {
     write_str("\n");
 }
 
-// Size-class allocator: power-of-two blocks from 16 B to 256 KiB, each with
+// Size-class allocator: power-of-two blocks from 16 B to 8 MiB, each with
 // an 8-byte header (class, requested size). Freed blocks go to their class's
 // free list; new blocks are carved from the arena.
-const ARENA_BYTES: usize = 3 * 1024 * 1024;
-const CLASSES: usize = 15;
-#[repr(align(8))]
-#[allow(dead_code)]
-struct Arena([u8; ARENA_BYTES]);
-static mut ARENA: Arena = Arena([0; ARENA_BYTES]);
+// The heap lives in the board's 16 MiB PSRAM (0x2100_0000), leaving the
+// 4 MiB SRAM to the program's data and stack.
+const ARENA_BASE: usize = 0x2100_0000;
+const ARENA_BYTES: usize = 16 * 1024 * 1024;
+const CLASSES: usize = 20;
 static mut NEXT: usize = 0;
 static mut FREE: [usize; CLASSES] = [0; CLASSES];
 static mut STATS: scenarios::AllocStats = scenarios::AllocStats { allocs: 0, bytes: 0, live: 0, peak: 0 };
@@ -108,7 +118,7 @@ fn class_of(size: usize) -> Option<usize> {
 pub extern "C" fn telemetryMalloc(size: usize) -> *mut core::ffi::c_void {
     let Some(class) = class_of(size) else { return core::ptr::null_mut() };
     unsafe {
-        let base = (&raw mut ARENA).cast::<u8>();
+        let base = ARENA_BASE as *mut u8;
         let block = if FREE[class] != 0 {
             let block = FREE[class] as *mut u8;
             FREE[class] = *(block.add(8) as *const usize);

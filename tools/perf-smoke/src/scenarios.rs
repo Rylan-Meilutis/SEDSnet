@@ -54,10 +54,25 @@ fn now_ms() -> u64 {
     u64::from(NOW_MS.load(Ordering::Relaxed))
 }
 
+/// Instruction-paced time (overload scenario): while `PACE_PER_MS` is
+/// non-zero, the clock reads `PACE_BASE_MS + executed / PACE_PER_MS`.
+static PACE_PER_MS: AtomicU32 = AtomicU32::new(0);
+static mut PACE_START: u64 = 0;
+static mut PACE_BASE_MS: u64 = 0;
+
+fn paced_now() -> Option<u64> {
+    let per_ms = PACE_PER_MS.load(Ordering::Relaxed);
+    if per_ms == 0 {
+        return None;
+    }
+    let now = platform::instructions()?;
+    unsafe { Some(PACE_BASE_MS + (now - PACE_START) / u64::from(per_ms)) }
+}
+
 fn clock() -> Box<dyn Clock + Send + Sync> {
     Box::new(|| {
         CLOCK_READS.fetch_add(1, Ordering::Relaxed);
-        u64::from(NOW_MS.load(Ordering::Relaxed))
+        paced_now().unwrap_or_else(|| u64::from(NOW_MS.load(Ordering::Relaxed)))
     })
 }
 
@@ -100,7 +115,10 @@ pub struct Meter {
     max_region: u64,
     base_live: u64,
     overhead: u64,
+    /// Profile markers around regions (SEDSNET_PERF_ONLY names this scenario).
     traced: bool,
+    /// Host allocation tracing (SEDSNET_PERF_TRACE_ALLOCS names it).
+    trace_allocs: bool,
 }
 
 impl Meter {
@@ -119,7 +137,8 @@ impl Meter {
             max_region: 0,
             base_live,
             overhead,
-            traced: ONLY.is_some_and(|only| name.starts_with(only)) || platform::trace_scenario(name),
+            traced: ONLY.is_some_and(|only| name.starts_with(only)),
+            trace_allocs: platform::trace_scenario(name),
         }
     }
 
@@ -128,6 +147,8 @@ impl Meter {
     fn region<R>(&mut self, ops: u64, f: impl FnOnce() -> R) -> R {
         if self.traced {
             perf_region_begin();
+        }
+        if self.trace_allocs {
             platform::tracing(true);
         }
         let a0 = platform::alloc_stats();
@@ -139,8 +160,10 @@ impl Meter {
         let c1 = CLOCK_READS.load(Ordering::Relaxed);
         let l1 = platform::locks();
         let a1 = platform::alloc_stats();
-        if self.traced {
+        if self.trace_allocs {
             platform::tracing(false);
+        }
+        if self.traced {
             perf_region_end();
         }
         if let (Some(total), Some(i0), Some(i1)) = (self.insns.as_mut(), i0, i1) {
@@ -780,6 +803,150 @@ fn saturated_admission() {
     net.clear_wires();
 }
 
+/// A relay whose receive queue filled while it was busy: a 16 KiB queue
+/// budget saturated by a burst, then drained. Reports instructions per
+/// forwarded frame (admission of the burst is not counted).
+fn relay_backlog() {
+    let mut net = Net::new();
+    let leaf = net.add(leaf_router("NODE_LEAF5"));
+    let relay = net.add(Router::new_with_clock(
+        RouterConfig::new([])
+            .with_sender("NODE_RELAY5")
+            .with_timesync(timesync(TimeSyncRole::Consumer, 50))
+            .with_memory_config(sedsnet::config::RuntimeMemoryConfig {
+                max_queue_budget: 16 * 1024,
+                ..Default::default()
+            })
+            .unwrap(),
+        clock(),
+    ));
+    let hub = net.add(hub_router("NODE_HUB5"));
+    net.link(leaf, relay, bus_options(), "bus");
+    let serial = net.link(relay, hub, serial_options(), "serial");
+    net.converge();
+    let ty = DataType::named("IMU_DATA");
+    for i in 0..16 {
+        advance_ms(1);
+        net.routers[leaf].log(ty, &imu(i)).unwrap();
+        net.pump();
+    }
+    let mut m = Meter::new("relay.backlog_drain");
+    for round in 0..4u32 {
+        // The burst arrives while the relay is busy elsewhere.
+        for i in 0..400 {
+            net.routers[leaf].log(ty, &imu(round * 400 + i)).unwrap();
+        }
+        net.deliver_to(relay);
+        let out = net.links[serial].1.out.clone();
+        out.clear();
+        advance_ms(1);
+        m.region(0, || net.routers[relay].drain_queues_with_timeout(0).unwrap());
+        m.ops += out.len() as u64;
+        net.clear_wires();
+        net.pump();
+    }
+    m.finish();
+}
+
+/// Sustained overload: the relay may execute 100k instructions per
+/// millisecond (its clock advances with the instructions it executes) and
+/// is offered frames faster than it can forward them. Each pass admits the
+/// frames that arrived by now, then services the queues for at most 1 ms.
+/// Needs an instruction counter. Informational (not gated): the forwarded
+/// rate is a dynamic outcome that small, unrelated changes can move a lot.
+fn relay_overload() {
+    if platform::instructions().is_none() {
+        return;
+    }
+    const PER_MS: u32 = 100_000;
+    const OFFERED_PER_S: u64 = 8_000;
+    let mut net = Net::new();
+    let leaf = net.add(leaf_router("NODE_LEAF6"));
+    let relay = net.add(Router::new_with_clock(
+        RouterConfig::new([])
+            .with_sender("NODE_RELAY6")
+            .with_timesync(timesync(TimeSyncRole::Consumer, 50))
+            .with_memory_config(sedsnet::config::RuntimeMemoryConfig {
+                max_queue_budget: 16 * 1024,
+                ..Default::default()
+            })
+            .unwrap(),
+        clock(),
+    ));
+    let hub = net.add(hub_router("NODE_HUB6"));
+    let bus = net.link(leaf, relay, bus_options(), "bus");
+    let serial = net.link(relay, hub, serial_options(), "serial");
+    net.converge();
+    let ty = DataType::named("IMU_DATA");
+    for i in 0..16 {
+        advance_ms(1);
+        net.routers[leaf].log(ty, &imu(i)).unwrap();
+        net.pump();
+    }
+    // Frames encoded ahead of time, so only the relay's work is paced.
+    let mut frames = Frames {
+        bytes: Vec::with_capacity(OFFERED_PER_S as usize * 48),
+        frames: Vec::with_capacity(OFFERED_PER_S as usize),
+    };
+    let mut chunk = Frames::with_capacity();
+    let bus_out = net.links[bus].1.out.clone();
+    for i in 0..OFFERED_PER_S as u32 {
+        if i % 64 == 0 {
+            advance_ms(1);
+        }
+        if net.routers[leaf].log(ty, &imu(i)).is_err() {
+            platform::emit("PERF info relay.overload: leaf log refused");
+        }
+        bus_out.take_into(&mut chunk);
+        for f in chunk.iter() {
+            let start = frames.bytes.len() as u32;
+            frames.bytes.extend_from_slice(f);
+            frames.frames.push((start, f.len() as u32));
+        }
+    }
+    net.clear_wires();
+    let relay_side = net.links[bus].3.side;
+    let serial_out = net.links[serial].1.out.clone();
+    let base_ms = now_ms();
+    unsafe {
+        PACE_BASE_MS = base_ms;
+        PACE_START = platform::instructions().unwrap();
+    }
+    PACE_PER_MS.store(PER_MS, Ordering::Relaxed);
+    let mut next = 0usize;
+    let mut forwarded = 0u64;
+    let mut passes = 0u64;
+    // A meter only so --profile can mark the region; no record is emitted.
+    let mut m = Meter::new("relay.overload");
+    m.region(0, || {
+        loop {
+            let now = paced_now().unwrap();
+            if now >= base_ms + 1000 {
+                break;
+            }
+            let due = (((now - base_ms) * OFFERED_PER_S) / 1000) as usize;
+            while next < due.min(frames.len()) {
+                let (s, l) = frames.frames[next];
+                let _ = net.routers[relay].rx_packed_queue_from_side(
+                    &frames.bytes[s as usize..(s + l) as usize],
+                    relay_side,
+                );
+                next += 1;
+            }
+            let _ = net.routers[relay].drain_queues_with_timeout(1);
+            passes += 1;
+            forwarded += serial_out.len() as u64;
+            net.clear_wires();
+        }
+    });
+    PACE_PER_MS.store(0, Ordering::Relaxed);
+    NOW_MS.store((base_ms + 1000) as u32, Ordering::Relaxed);
+    platform::emit(&format!(
+        "PERF info relay.overload: forwarded {forwarded} frames in one paced second \
+         (offered {OFFERED_PER_S}/s at {PER_MS} instructions/ms; admitted {next}, {passes} queue passes)"
+    ));
+}
+
 /// End-to-end sealed traffic (software AEAD): seal on send, open on receive.
 fn crypto_paths() {
     const KEY: u32 = 0x5EED;
@@ -948,12 +1115,14 @@ fn footprint() {
 }
 
 pub fn run_all() {
-    let groups: [(&str, fn()); 11] = [
+    let groups: [(&str, fn()); 13] = [
         ("footprint", footprint),
         ("wire", wire_codec),
         ("leaf.log", leaf_log),
         ("leaf.rx", leaf_receive),
         ("relay", relay_forward),
+        ("relay.backlog", relay_backlog),
+        ("relay.overload", relay_overload),
         ("reliable", reliable_ack),
         ("discovery", discovery_beacons),
         ("timesync", timesync_reads),

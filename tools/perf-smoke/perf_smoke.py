@@ -73,6 +73,9 @@ def rustc_version(toolchain: str | None) -> str:
     return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
 
 
+MCU_EXTRA_FEATURES: list[str] = []
+
+
 def build(platform: str, toolchain: str | None, offline: bool) -> Path:
     env = os.environ.copy()
     env["SEDSNET_EMBEDDED_SCHEMA_PATH"] = str(SCHEMA)
@@ -82,7 +85,8 @@ def build(platform: str, toolchain: str | None, offline: bool) -> Path:
     if offline:
         cmd.append("--offline")
     if platform == "mcu":
-        cmd += ["--profile", "mcu", "--target", MCU_TARGET, "--features", "mcu"]
+        features = ",".join(["mcu", *(f"sedsnet/{f}" for f in MCU_EXTRA_FEATURES)])
+        cmd += ["--profile", "mcu", "--target", MCU_TARGET, "--features", features]
         out = target_dir / MCU_TARGET / "mcu" / "perf-smoke-mcu"
     else:
         cmd += ["--release", "--features", HOST_FEATURES]
@@ -340,9 +344,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="mcu: per-function instruction profile of one scenario (or name prefix)")
     parser.add_argument("--trace-allocs", metavar="SCENARIO",
                         help="host: call stacks of the allocations in one scenario (or name prefix)")
+    parser.add_argument("--mcu-features", default="",
+                        help="extra SEDSnet features for the mcu build (e.g. fair-admission); "
+                             "the baseline describes the default embedded build")
     parser.add_argument("--top", type=int, default=40)
     args = parser.parse_args(argv)
 
+    MCU_EXTRA_FEATURES[:] = [f for f in re.split(r"[,\s]+", args.mcu_features) if f]
+    if MCU_EXTRA_FEATURES and args.update:
+        raise SystemExit("error: --update describes the default embedded build; drop --mcu-features")
     baseline = json.loads(BASELINE.read_text()) if BASELINE.exists() else {}
     tolerance = args.tolerance if args.tolerance is not None else baseline.get("tolerance", 0.10)
     toolchain = args.toolchain or baseline.get("toolchain")
