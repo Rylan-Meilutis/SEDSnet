@@ -350,7 +350,7 @@ pub struct SedsManagedCredentialInfo {
     pub(super) permissions: u32,
 }
 
-/// Transmit callback signature used from C (legacy).
+/// Transmit callback signature used from C.
 pub(super) type CTransmit =
     Option<extern "C" fn(bytes: *const u8, len: usize, user: *mut c_void) -> i32>;
 
@@ -358,11 +358,11 @@ pub(super) type CTransmit =
 pub(super) type CPrioritizedTransmit =
     Option<extern "C" fn(bytes: *const u8, len: usize, priority: u8, user: *mut c_void) -> i32>;
 
-/// Endpoint handler callback (packet view) (legacy).
+/// Endpoint handler callback (packet view).
 pub(super) type CEndpointHandler =
     Option<extern "C" fn(pkt: *const SedsPacketView, user: *mut c_void) -> i32>;
 
-/// Endpoint handler callback (packed bytes) (legacy).
+/// Endpoint handler callback (packed bytes).
 type CPackedHandler = Option<extern "C" fn(bytes: *const u8, len: usize, user: *mut c_void) -> i32>;
 
 pub(super) type CP2pHandler =
@@ -370,7 +370,7 @@ pub(super) type CP2pHandler =
 pub(super) type CP2pStreamHandler =
     Option<extern "C" fn(event: *const SedsP2pStreamEventView, user: *mut c_void) -> i32>;
 
-/// C-facing endpoint descriptor (legacy, must match C header).
+/// C-facing endpoint descriptor (must match the C header).
 #[repr(C)]
 pub struct SedsLocalEndpointDesc {
     pub(super) endpoint: u32,                    // DataEndpoint.as_u32()

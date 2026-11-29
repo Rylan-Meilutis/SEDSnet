@@ -11,10 +11,10 @@
 //!   - Logging (bytes, f32, generic typed)
 //!   - RX/TX queue processing (with optional timeouts)
 //!   - Python callbacks for TX, packet handlers, and packed handlers
-//!   - New link-aware APIs (`*_from`, RX queueing variants)
+//!   - Side-aware RX entry points and RX queueing variants
 //!
 //! - `Relay`
-//!   - unchanged (fans out between sides)
+//!   - Fans packets out between sides
 //!
 //! - Top-level helpers
 //!   - `unpack_packet_py(data)` → `Packet`
