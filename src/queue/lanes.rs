@@ -55,7 +55,7 @@ impl<T: ByteCost> BoundedDeque<T> {
     pub(crate) fn current_tags(&self, generation: u32) -> Option<(&[ItemTag], &[ItemTag])> {
         let lane = self.lane.as_ref()?;
         (lane.generation == generation && lane.untagged == 0 && lane.tags.len() == self.q.len())
-            .then(|| lane.tags.as_slices())
+            .then_some(lane.tags.as_slices())
     }
 
     /// Whether arbitration tags are being kept (a saturation episode).
