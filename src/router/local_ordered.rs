@@ -180,7 +180,6 @@ impl Router {
         self.finish_local_ordered_claim(claim, context, result)
     }
 
-    #[allow(unused_mut)]
     #[cfg_attr(not(feature = "std"), inline(never))]
     pub(super) fn dispatch_direct_local_ordered(
         &self,
@@ -529,7 +528,6 @@ impl Router {
         ))
     }
 
-    #[allow(unused_mut)]
     #[cfg_attr(not(feature = "std"), inline(never))]
     pub(super) fn send_local_ordered_side(
         &self,

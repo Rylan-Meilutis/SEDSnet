@@ -297,7 +297,6 @@ impl Router {
         }
     }
 
-    #[allow(unused_mut)]
     #[cfg(test)]
     pub(super) fn send_queued_to_side(
         &self,

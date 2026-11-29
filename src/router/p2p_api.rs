@@ -151,7 +151,6 @@ impl Router {
 
     pub fn resolve_hostname(&self, hostname: &str) -> Option<AddressBookEntry> {
         let now_ms = self.clock.now_ms();
-        #[allow(unused_mut)]
         let mut st = self.state.lock();
         if Self::prune_discovery_routes_locked(&mut st, now_ms) {
             Self::note_discovery_topology_change_locked(&mut st, now_ms);
