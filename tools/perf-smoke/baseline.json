@@ -2,7 +2,42 @@
   "tolerance": 0.1,
   "toolchain": "1.99",
   "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
-  "limits": {},
+  "limits": {
+    "mcu": {
+      "idle.leaf_tick": {
+        "insns_per_op": 7000,
+        "allocs_per_op": 0.05,
+        "locks_per_op": 11
+      },
+      "idle.relay_tick": {
+        "insns_per_op": 9000,
+        "allocs_per_op": 0.1,
+        "locks_per_op": 11
+      },
+      "idle.periodic_tick": {
+        "insns_per_op": 7000,
+        "allocs_per_op": 0.05,
+        "locks_per_op": 10
+      },
+      "timesync.network_time_ms": {
+        "allocs_per_op": 0
+      }
+    },
+    "host": {
+      "idle.leaf_tick": {
+        "allocs_per_op": 0.05
+      },
+      "idle.relay_tick": {
+        "allocs_per_op": 0.1
+      },
+      "idle.periodic_tick": {
+        "allocs_per_op": 0.05
+      },
+      "timesync.network_time_ms": {
+        "allocs_per_op": 0
+      }
+    }
+  },
   "mcu": {
     "counter": "icount",
     "scenarios": {
@@ -510,5 +545,6 @@
         "max_insns": 41180
       }
     }
-  }
+  },
+  "limits_note": "Hard caps (perf_smoke.py fails above them even after --update): an idle firmware tick must stay nearly free and allocation-free."
 }
