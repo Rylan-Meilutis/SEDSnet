@@ -552,5 +552,4 @@ impl Router {
 }
 
 #[cfg(test)]
-#[path = "router_prepared_p2p_tests.rs"]
 mod tests;

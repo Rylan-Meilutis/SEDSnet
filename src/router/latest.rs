@@ -1520,7 +1520,7 @@ mod tests {
     }
     fn first_canonical_chunk_for_turn_test() -> Vec<u8> {
         let packet =
-            wire_format::unpack_packet(include_bytes!("tests/captured-local-gs.bin")).unwrap();
+            wire_format::unpack_packet(include_bytes!("../tests/captured-local-gs.bin")).unwrap();
         let mut first = None;
         let mut next = 0;
         let result =
@@ -1717,7 +1717,7 @@ mod tests {
         let (router, side) = setup();
         router.set_latest_value_side(Some(side)).unwrap();
         let original =
-            wire_format::unpack_packet(include_bytes!("tests/captured-local-gs.bin")).unwrap();
+            wire_format::unpack_packet(include_bytes!("../tests/captured-local-gs.bin")).unwrap();
         let mut st = router.state.lock();
         st.sides[side].as_mut().unwrap().opts =
             RouterSideOptions::default().with_small_packet_transport(80);
@@ -1758,7 +1758,7 @@ mod tests {
     #[cfg(feature = "compact-packet-store")]
     fn compact_turn_metadata_scans_never_pin_or_duplicate_the_catalog_payload() {
         let original =
-            wire_format::unpack_packet(include_bytes!("tests/captured-local-gs.bin")).unwrap();
+            wire_format::unpack_packet(include_bytes!("../tests/captured-local-gs.bin")).unwrap();
         let store = crate::packet_store::PacketStore::new(8192, 8, usize::MAX).unwrap();
         let payload = crate::config::StandardSmallPayload::Managed(
             crate::packet_store::ParkedPayload::new(store.store(original.payload()).unwrap()),
@@ -1837,7 +1837,7 @@ mod tests {
                 tx.clear_tx_queue();
                 tx.set_latest_value_side(Some(side)).unwrap();
                 let catalog =
-                    wire_format::unpack_packet(include_bytes!("tests/captured-local-gs.bin"))
+                    wire_format::unpack_packet(include_bytes!("../tests/captured-local-gs.bin"))
                         .unwrap();
                 let owner = queued(side, RouterItem::Packet(catalog.clone()));
                 assert_eq!(tx.state.lock().canonical_catalog_owner(&owner), !hop);
@@ -1916,7 +1916,7 @@ mod tests {
                 } else {
                     assert_eq!(
                         complete[0].as_ref(),
-                        &include_bytes!("tests/captured-local-gs.bin")[..]
+                        &include_bytes!("../tests/captured-local-gs.bin")[..]
                     );
                     assert!(info.reliable.is_some_and(|h| h.flags
                         == wire_format::RELIABLE_FLAG_UNSEQUENCED
@@ -1963,7 +1963,7 @@ mod tests {
         router.clear_tx_queue();
         router.set_latest_value_side(Some(side)).unwrap();
         let schema_packet =
-            wire_format::unpack_packet(include_bytes!("tests/captured-local-gs.bin")).unwrap();
+            wire_format::unpack_packet(include_bytes!("../tests/captured-local-gs.bin")).unwrap();
         let (ty, ep) = schema("LATEST_LARGE_MARKED_OWNER", crate::ReliableMode::None, 0);
         let original =
             Packet::new_with_nonce(ty, &[ep], "FC", 0, 7, Arc::from(vec![0x55; 1024])).unwrap();
@@ -2070,7 +2070,7 @@ mod tests {
         router.clear_tx_queue();
         router.set_latest_value_side(Some(side)).unwrap();
         let original =
-            wire_format::unpack_packet(include_bytes!("tests/captured-local-gs.bin")).unwrap();
+            wire_format::unpack_packet(include_bytes!("../tests/captured-local-gs.bin")).unwrap();
         let work = {
             let mut st = router.state.lock();
             st.sides[side].as_mut().unwrap().opts =
@@ -2126,7 +2126,7 @@ mod tests {
         assert_eq!(router.state.lock().latest_turn_credit, 0);
         assert_eq!(router.state.lock().latest_turn_phase, 0);
         let original =
-            wire_format::unpack_packet(include_bytes!("tests/captured-local-gs.bin")).unwrap();
+            wire_format::unpack_packet(include_bytes!("../tests/captured-local-gs.bin")).unwrap();
         {
             let mut st = router.state.lock();
             st.sides[side].as_mut().unwrap().opts =
@@ -3054,7 +3054,7 @@ mod tests {
     #[cfg(feature = "compact-packet-store")]
     fn saturated_cursor_selection_and_scoped_ids_never_retain_arena_pins() {
         let original =
-            wire_format::unpack_packet(include_bytes!("tests/captured-local-gs.bin")).unwrap();
+            wire_format::unpack_packet(include_bytes!("../tests/captured-local-gs.bin")).unwrap();
         let store = crate::packet_store::PacketStore::new(65536, 16, usize::MAX).unwrap();
         let stored = store.store(original.payload()).unwrap();
         let (router, side) = setup();

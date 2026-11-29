@@ -4,7 +4,6 @@
 use super::*;
 use crate::MessageDataType;
 
-#[path = "router_queue_accounting.rs"]
 mod accounting;
 
 #[derive(Debug)]
@@ -220,5 +219,4 @@ impl Router {
 }
 
 #[cfg(test)]
-#[path = "router_prepared_queue_tests.rs"]
 mod tests;

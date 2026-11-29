@@ -466,5 +466,4 @@ impl Router {
 }
 
 #[cfg(test)]
-#[path = "router_prepared_managed_tests.rs"]
 mod tests;
