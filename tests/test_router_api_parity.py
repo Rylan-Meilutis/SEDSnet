@@ -18,7 +18,7 @@ class RouterApiParity(unittest.TestCase):
 
     def test_removed_router_modes_are_not_public(self) -> None:
         header = (ROOT / "C-Headers" / "sedsnet.h").read_text(encoding="utf-8")
-        python_api = (ROOT / "src" / "python_api.rs").read_text(encoding="utf-8")
+        python_api = module_source("python_api")
         wrapper = (ROOT / "c-wrapper" / "sedsnet_c_wrapper.h").read_text(encoding="utf-8")
         for source in (header, python_api, wrapper):
             self.assertNotIn("SedsRouterMode", source)
@@ -33,9 +33,9 @@ class RouterApiParity(unittest.TestCase):
 
     def test_core_router_features_exist_in_rust_c_and_python(self) -> None:
         rust = module_source("router")
-        c_api = (ROOT / "src" / "c_api.rs").read_text(encoding="utf-8")
+        c_api = module_source("c_api")
         header = (ROOT / "C-Headers" / "sedsnet.h").read_text(encoding="utf-8")
-        python_api = (ROOT / "src" / "python_api.rs").read_text(encoding="utf-8")
+        python_api = module_source("python_api")
 
         features = [
             ("set_preferred_discovery_master", "set_preferred_discovery_master", "seds_router_set_preferred_discovery_master"),
