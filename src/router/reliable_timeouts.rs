@@ -176,10 +176,16 @@ impl Router {
         let progress = self.retry_write_progress();
         {
             let mut st = self.state.lock();
-            if st.reliable_tx.is_empty() && st.end_to_end_reliable_tx.is_empty() {
-                // No hop history: the hop service returns at once. No pending
-                // delivery: drained-write progress matches nothing and no
-                // ordered successor can be released; only pruning remains.
+            // Hop streams keep their state between packets; one with nothing
+            // in flight and no resync has nothing to time out.
+            let hop_idle = st
+                .reliable_tx
+                .values()
+                .all(|tx_state| tx_state.sent.is_empty() && tx_state.resync.is_none());
+            if hop_idle && st.end_to_end_reliable_tx.is_empty() {
+                // Nothing in flight on any hop: the hop service does nothing.
+                // No pending delivery: drained-write progress matches nothing
+                // and no ordered successor can be released; only pruning remains.
                 if Self::prune_discovery_routes_locked(&mut st, now) {
                     Self::note_discovery_topology_change_locked(&mut st, now);
                     crate::memory_admission::allow_drain(
