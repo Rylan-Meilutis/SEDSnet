@@ -179,7 +179,7 @@ fn read_uleb128(r: &mut ByteReader) -> Result<u64, TelemetryError> {
 
 /// Compute the encoded length (in bytes) of a ULEB128-encoded `u64`.
 #[inline]
-fn uleb128_size(mut v: u64) -> usize {
+pub(crate) fn uleb128_size(mut v: u64) -> usize {
     let mut n = 1;
     while v >= 0x80 {
         v >>= 7;

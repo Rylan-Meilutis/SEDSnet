@@ -693,8 +693,12 @@ impl BundleWriter {
         if self.record_crc {
             put(&mut record, &frame[frame.len() - 4..]);
         }
-        let head = if self.count == 0 { uleb_len(c.ts) } else { 0 };
-        let cost = head + uleb_len(record.len() as u64) + record.len();
+        let head = if self.count == 0 {
+            crate::wire_format::uleb128_size(c.ts)
+        } else {
+            0
+        };
+        let cost = head + crate::wire_format::uleb128_size(record.len() as u64) + record.len();
         self.record = record;
         Ok((cost, c.ts))
     }
@@ -729,15 +733,6 @@ impl BundleWriter {
         put(&mut self.out, &crc.to_le_bytes());
         Some(self.out)
     }
-}
-
-fn uleb_len(mut v: u64) -> usize {
-    let mut n = 1;
-    while v >= 0x80 {
-        v >>= 7;
-        n += 1;
-    }
-    n
 }
 
 /// Pack canonical frames, in the given order, into one bundle (one CRC32).
