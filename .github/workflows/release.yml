@@ -47,6 +47,11 @@ jobs:
         if: steps.cache-cargo-nextest.outputs.cache-hit != 'true'
         run: cargo install cargo-nextest --locked
 
+      - name: Check formatting
+        run: |
+          cargo fmt --all --check
+          cargo fmt --check --manifest-path tools/mcu-icount/Cargo.toml
+
       - name: Test and check release packages
         run: python3 publish_crates.py
 

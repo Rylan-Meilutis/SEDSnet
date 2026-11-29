@@ -35,6 +35,8 @@ rust-tests:
     - rustup component add clippy rustfmt
     - cargo install cargo-nextest --locked
   script:
+    - cargo fmt --all --check
+    - cargo fmt --check --manifest-path tools/mcu-icount/Cargo.toml
     - python3 publish_crates.py
 
 cargo-release:
