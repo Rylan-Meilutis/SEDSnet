@@ -16,7 +16,10 @@
 mod cache_invalidation_tests;
 
 use crate::OrdMap;
-use crate::binding_options::{relay_side_options_for_profile, router_side_options_for_profile};
+use crate::binding_options::{
+    fixed_payload_size_if_static, relay_side_options_for_profile, route_selection_mode_name,
+    router_side_options_for_profile,
+};
 use crate::config::known_endpoints;
 #[cfg(target_endian = "big")]
 use crate::do_vec_log_typed;
@@ -37,7 +40,6 @@ use crate::{
         set_data_type_e2e_encryption_policy, set_runtime_device_identifier,
         set_runtime_tuning_config,
     },
-    get_needed_message_size, message_meta,
     packet::Packet,
     router::{
         AddressAssignmentMode, Clock, LeBytes, RouterE2eEncryptionMode, RouterSideOptions,

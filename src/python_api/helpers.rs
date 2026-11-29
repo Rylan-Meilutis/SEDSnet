@@ -204,16 +204,8 @@ pub(super) fn build_endpoint_handlers(
     Ok((handlers_vec, keep_pkt, keep_ser))
 }
 
-/// Return the fixed payload size in bytes for a type, or `None` if dynamic.
-fn required_payload_size_for(ty: DataType) -> Option<usize> {
-    match message_meta(ty).element {
-        MessageElement::Static(_, _, _) => Some(get_needed_message_size(ty)),
-        MessageElement::Dynamic(_, _) => None,
-    }
-}
-
 pub(super) fn normalize_u8_payload_for_type(ty: DataType, buf: &mut Vec<u8>) {
-    if let Some(required) = required_payload_size_for(ty) {
+    if let Some(required) = fixed_payload_size_if_static(ty) {
         if buf.len() < required {
             buf.resize(required, 0u8);
         } else if buf.len() > required {
@@ -223,7 +215,7 @@ pub(super) fn normalize_u8_payload_for_type(ty: DataType, buf: &mut Vec<u8>) {
 }
 
 pub(super) fn normalize_f32_payload_for_type(ty: DataType, vals: &mut Vec<f32>) -> PyResult<()> {
-    if let Some(required_bytes) = required_payload_size_for(ty) {
+    if let Some(required_bytes) = fixed_payload_size_if_static(ty) {
         if required_bytes % 4 != 0 {
             return Err(py_err_from(TelemetryError::BadArg));
         }

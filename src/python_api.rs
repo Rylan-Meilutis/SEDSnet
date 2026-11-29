@@ -26,7 +26,10 @@
 //!
 //! The Python module name is `sedsnet`.
 
-use crate::binding_options::{relay_side_options_for_profile, router_side_options_for_profile};
+use crate::binding_options::{
+    fixed_payload_size_if_static, relay_side_options_for_profile, route_selection_mode_name,
+    router_side_options_for_profile,
+};
 use alloc::{boxed::Box, string::String, sync::Arc as AArc, vec::Vec};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -50,7 +53,7 @@ use crate::{
         remove_endpoint_by_name, runtime_device_identifier, runtime_tuning_config,
         set_runtime_device_identifier, set_runtime_tuning_config,
     },
-    get_needed_message_size, message_meta,
+    get_needed_message_size,
     packet::Packet,
     relay::{Relay, RelayConfig, RelaySideOptions},
     router::{

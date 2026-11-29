@@ -313,14 +313,6 @@ pub(super) fn client_stats_snapshot_to_json(
     out
 }
 
-fn route_selection_mode_name(mode: RouteSelectionMode) -> &'static str {
-    match mode {
-        RouteSelectionMode::Fanout => "Fanout",
-        RouteSelectionMode::Weighted => "Weighted",
-        RouteSelectionMode::Failover => "Failover",
-    }
-}
-
 pub(super) fn runtime_stats_snapshot_to_json(
     snap: &crate::diagnostics::RuntimeStatsSnapshot,
 ) -> String {

@@ -210,14 +210,6 @@ pub(super) fn client_stats_snapshot_to_pydict(
     Ok(out.unbind())
 }
 
-fn route_selection_mode_name(mode: RouteSelectionMode) -> &'static str {
-    match mode {
-        RouteSelectionMode::Fanout => "Fanout",
-        RouteSelectionMode::Weighted => "Weighted",
-        RouteSelectionMode::Failover => "Failover",
-    }
-}
-
 pub(super) fn side_transport_profile_from_name(profile: &str) -> PyResult<SideTransportProfile> {
     match profile {
         "canonical" => Ok(SideTransportProfile::Canonical),

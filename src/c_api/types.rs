@@ -190,16 +190,6 @@ pub(super) fn c_char_mut_ptr_as_u8(ptr: *mut c_char) -> *mut u8 {
     ptr as *mut u8
 }
 
-/// Returns the fixed payload size (in bytes) for a static schema, or `None`
-/// if the message type is dynamically sized.
-#[inline]
-pub(super) fn fixed_payload_size_if_static(ty: DataType) -> Option<usize> {
-    match message_meta(ty).element {
-        MessageElement::Static(_, _, _) => Some(get_needed_message_size(ty)),
-        MessageElement::Dynamic(_, _) => None,
-    }
-}
-
 /// Convert an optional pointer to an `Option<u64>` timestamp.
 #[inline]
 pub(super) fn opt_ts(ts_ptr: *const u64) -> Option<u64> {

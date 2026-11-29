@@ -1,6 +1,9 @@
-//! Transport-profile defaults shared by the C and Python bindings.
+//! Transport-profile defaults and small helpers shared by the C and Python bindings.
 
 use crate::{
+    MessageElement, RouteSelectionMode,
+    config::DataType,
+    get_needed_message_size, message_meta,
     relay::RelaySideOptions,
     router::{RouterSideOptions, SideTransportProfile},
 };
@@ -59,4 +62,23 @@ pub(crate) fn relay_side_options_for_profile(
         compact_header_target_bytes,
         max_side_transport_templates,
     )
+}
+
+/// Returns the fixed payload size (in bytes) for a static schema, or `None`
+/// if the message type is dynamically sized.
+#[inline]
+pub(crate) fn fixed_payload_size_if_static(ty: DataType) -> Option<usize> {
+    match message_meta(ty).element {
+        MessageElement::Static(_, _, _) => Some(get_needed_message_size(ty)),
+        MessageElement::Dynamic(_, _) => None,
+    }
+}
+
+/// Display name of a route selection mode in binding-facing JSON and dicts.
+pub(crate) fn route_selection_mode_name(mode: RouteSelectionMode) -> &'static str {
+    match mode {
+        RouteSelectionMode::Fanout => "Fanout",
+        RouteSelectionMode::Weighted => "Weighted",
+        RouteSelectionMode::Failover => "Failover",
+    }
 }
