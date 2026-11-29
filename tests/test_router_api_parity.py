@@ -6,6 +6,13 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
+def module_source(name: str) -> str:
+    """Return a module root file plus every file of its submodule tree."""
+    root = ROOT / "src" / f"{name}.rs"
+    children = sorted((ROOT / "src" / name).rglob("*.rs"))
+    return "\n".join(path.read_text(encoding="utf-8") for path in [root, *children])
+
+
 class RouterApiParity(unittest.TestCase):
     """Keep the language bindings on the unified Rust Router architecture."""
 
@@ -25,7 +32,7 @@ class RouterApiParity(unittest.TestCase):
         self.assertNotIn("mode", constructor.group(1).lower())
 
     def test_core_router_features_exist_in_rust_c_and_python(self) -> None:
-        rust = (ROOT / "src" / "router.rs").read_text(encoding="utf-8")
+        rust = module_source("router")
         c_api = (ROOT / "src" / "c_api.rs").read_text(encoding="utf-8")
         header = (ROOT / "C-Headers" / "sedsnet.h").read_text(encoding="utf-8")
         python_api = (ROOT / "src" / "python_api.rs").read_text(encoding="utf-8")

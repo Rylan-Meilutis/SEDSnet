@@ -1,0 +1,640 @@
+//! Plain transit and RX data/local dispatch.
+
+use super::*;
+
+impl Router {
+    /// Forward plain transit (see `is_plain_transit`) without the general
+    /// receive path's per-step locking. Returns `false`, having changed
+    /// nothing, when the frame is not plain transit.
+    ///
+    /// The general path's work for such a frame reduces to: the ingress
+    /// check, the receive statistics, the time sync epoch note, duplicate
+    /// suppression and queueing one transmission per planned side. Here the
+    /// state changes keep that order under one core lock; the epoch note
+    /// touches only time sync state and follows it. A cached route plan is
+    /// used in place; without one the general transit enqueue plans it.
+    pub(super) fn try_plain_transit(
+        &self,
+        item: &RouterRxItem,
+        src: RouterSideId,
+        bytes: &crate::SharedBytes,
+        frame: &wire_format::RoutingFrameInfo<'_>,
+    ) -> TelemetryResult<bool> {
+        #[cfg(all(test, feature = "std"))]
+        if plain_transit_test_switch::disabled() {
+            return Ok(false);
+        }
+        if !self.is_plain_transit(frame) {
+            return Ok(false);
+        }
+        #[cfg(all(test, feature = "std"))]
+        plain_transit_test_switch::note_taken(0);
+        let env = &frame.envelope;
+        let ty = env.ty;
+        let id = wire_format::plain_packet_id(bytes.as_ref(), frame)
+            .unwrap_or_else(|| Self::get_hash(&item.data));
+        debug_assert_eq!(id, Self::get_hash(&item.data));
+        let plan_key =
+            Self::route_plan_key_for(env, Some(src)).map(|key| (key, self.clock.now_ms()));
+        let note_epoch = || {
+            #[cfg(feature = "timesync")]
+            self.timesync_note_rx_epoch(env.time_epoch, env.timestamp_ms);
+        };
+        let mut st = self.state.lock();
+        let side_ref = Self::side_ref(&st, src)?;
+        if !side_ref.opts.ingress_enabled {
+            return Err(TelemetryError::HandlerError(
+                "router: ingress disabled for side id",
+            ));
+        }
+        st.side_runtime_stats
+            .entry(src)
+            .or_default()
+            .note_rx(ty, bytes.len(), true);
+        let duplicate = st.recent_rx.contains_id(id)
+            || st
+                .reliable_return_routes
+                .get(&id)
+                .is_some_and(|route| route.delivery_completed);
+        if !duplicate && let Err(error) = st.push_recent_rx(id) {
+            drop(st);
+            note_epoch();
+            return Err(error);
+        }
+        let cached = if duplicate {
+            None
+        } else {
+            plan_key
+                .and_then(|(key, now_ms)| Self::cached_route_plan_locked(&st, &key, None, now_ms))
+        };
+        let queued = match cached {
+            Some(side) => {
+                let priority = if st.is_managed_variable(ty.as_u32()) {
+                    crate::transport_priority(DataType::ManagedVariableValue)
+                } else {
+                    Self::packed_type_priority(bytes.as_ref(), frame).1
+                };
+                // Plain transit is always disposable bulk.
+                side.map_or(Ok(()), |dst| {
+                    st.push_transmit_classified(
+                        TxQueued {
+                            disposable: TX_FRESH,
+                            item: RouterTxItem::ToSide {
+                                src: Some(src),
+                                dst,
+                                data: item.data.clone(),
+                            },
+                            ignore_local: true,
+                            priority,
+                            delivery_state: QueuedDelivery::Untracked,
+                            accepted_type: 0,
+                            deferred_since_ms: 0,
+                            retry_after_ms: 0,
+                        },
+                        Some(true),
+                    )
+                })
+            }
+            None => Ok(()),
+        };
+        drop(st);
+        note_epoch();
+        #[cfg(test)]
+        if let (Some(side), Some((key, _))) = (cached, plan_key) {
+            let _ = key;
+            self.verify_cached_route_plan(&item.data, Some(src), true, side);
+        }
+        if duplicate || cached.is_some() {
+            return queued.map(|()| true);
+        }
+        self.enqueue_to_sides(item.data.clone(), Some(src), true)?;
+        Ok(true)
+    }
+
+    pub(super) fn dispatch_rx_data(
+        &self,
+        item: &RouterRxItem,
+        called_from_queue: bool,
+        admission: Option<&ReliableLocalAdmissionGuard<'_>>,
+    ) -> TelemetryResult<()> {
+        match &item.data {
+            RouterItem::Packet(pkt) => {
+                pkt.validate()?;
+                if let Some(side) = item.src {
+                    self.refresh_peer_liveness(side, sender_address_u32(pkt.sender()));
+                }
+
+                if self.handle_internal_reliable_packet(pkt, item.src, called_from_queue)? {
+                    return Ok(());
+                }
+
+                if pkt.data_type() == DataType::P2pMessage {
+                    if self.item_targets_local_sender(&item.data)? {
+                        self.dispatch_p2p_packet(pkt)?;
+                        if item.src.is_some() {
+                            self.queue_admitted_end_to_end_ack(
+                                pkt.packet_id(),
+                                pkt.sender(),
+                                called_from_queue,
+                                admission,
+                            )?;
+                        }
+                    }
+                    if self.should_route_remote(&item.data, item.src)? {
+                        self.relay_send(
+                            RouterItem::Packet(pkt.to_owned()),
+                            item.src,
+                            called_from_queue,
+                        )?;
+                    }
+                    return Ok(());
+                }
+
+                #[cfg(feature = "timesync")]
+                if matches!(
+                    pkt.data_type(),
+                    DataType::TimeSyncAnnounce
+                        | DataType::TimeSyncRequest
+                        | DataType::TimeSyncResponse
+                ) {
+                    self.handle_internal_timesync_packet(pkt, item.src, called_from_queue)?;
+                    return Ok(());
+                }
+
+                if self.learn_discovery_packet(pkt, item.src, called_from_queue)? {
+                    // Reachability advertisements are hop-local. Learning one
+                    // schedules this Router's own aggregated, split-horizon
+                    // snapshot; transparently relaying the original packet
+                    // would make a distant sender look physically adjacent.
+                    if !discovery_is_hop_local_advertisement(
+                        pkt.data_type(),
+                        !self.cfg.role.local_services(),
+                    ) && self.should_route_remote(&item.data, item.src)?
+                    {
+                        self.relay_send(
+                            RouterItem::Packet(pkt.to_owned()),
+                            item.src,
+                            called_from_queue,
+                        )?;
+                    }
+                    return Ok(());
+                }
+
+                self.note_heard_sender(pkt.sender(), item.src);
+                let mut eps: Vec<DataEndpoint> = pkt.endpoints().to_vec();
+                crate::small_sort::sort(&mut eps);
+                eps.dedup();
+                let had_local_handler = eps.iter().copied().any(|ep| {
+                    self.endpoint_has_packet_handler(ep) || self.endpoint_has_packed_handler(ep)
+                });
+                let had_local_delivery =
+                    had_local_handler || self.is_managed_variable_type(pkt.data_type());
+
+                let has_remote = self.should_route_remote(&item.data, item.src)?;
+                let targets_local = self.item_targets_local_sender(&item.data)?;
+
+                let has_packed_local = eps
+                    .iter()
+                    .copied()
+                    .any(|ep| self.endpoint_has_packed_handler(ep));
+                let bytes_opt = if has_packed_local {
+                    Some(wire_format::pack_packet(pkt))
+                } else {
+                    None
+                };
+
+                let mut local_delivery_error = None;
+                if targets_local {
+                    for dest in eps {
+                        for h in self.cfg.handlers().iter().filter(|h| h.endpoint == dest) {
+                            let result = match (&h.handler, &bytes_opt) {
+                                (EndpointHandlerFn::Packed(_), Some(bytes)) => self
+                                    .call_handler_with_retries(
+                                        dest,
+                                        h,
+                                        Some(bytes.as_ref()),
+                                        Some(pkt),
+                                        None,
+                                        called_from_queue,
+                                    ),
+                                (EndpointHandlerFn::Packed(_), None) => {
+                                    let bytes = wire_format::pack_packet(pkt);
+                                    self.call_handler_with_retries(
+                                        dest,
+                                        h,
+                                        Some(bytes.as_ref()),
+                                        Some(pkt),
+                                        None,
+                                        called_from_queue,
+                                    )
+                                }
+                                (EndpointHandlerFn::Packet(_), _) => self
+                                    .call_handler_with_retries(
+                                        dest,
+                                        h,
+                                        None,
+                                        Some(pkt),
+                                        None,
+                                        called_from_queue,
+                                    ),
+                            };
+                            if let Err(error) = result {
+                                if let Some(src) = item.src {
+                                    self.note_side_local_handler_failure(
+                                        src,
+                                        pkt.data_type(),
+                                        runtime_max_handler_retries(),
+                                    );
+                                }
+                                local_delivery_error.get_or_insert(error);
+                            }
+                        }
+                    }
+                }
+
+                if let Some(guard) = admission {
+                    guard.begin_commit(local_delivery_error.is_none())?;
+                }
+
+                if let Some(src) = item.src
+                    && had_local_delivery
+                    && local_delivery_error.is_none()
+                    && targets_local
+                {
+                    self.note_side_local_delivery(src, pkt.data_type());
+                }
+
+                if item.src.is_some()
+                    && had_local_delivery
+                    && local_delivery_error.is_none()
+                    && targets_local
+                    && (is_reliable_type(pkt.data_type()) || !pkt.wire_target_senders().is_empty())
+                    && !(has_remote
+                        && self
+                            .item_targets_router_as_intermediate_hop(&item.data, pkt.endpoints())?)
+                {
+                    self.queue_admitted_end_to_end_ack(
+                        pkt.packet_id(),
+                        pkt.sender(),
+                        called_from_queue,
+                        admission,
+                    )?;
+                }
+
+                if let Some(guard) = admission {
+                    guard.check()?;
+                }
+                if has_remote {
+                    let relay_item = RouterItem::Packet(pkt.to_owned());
+                    self.relay_send(relay_item, item.src, called_from_queue)?;
+                }
+
+                // Do not ACK or retain successful-delivery dedupe after a
+                // refused local handoff. Other destinations still receive their
+                // forwarding attempt; the origin can retry this same identity.
+                local_delivery_error.map_or(Ok(()), Err)
+            }
+            RouterItem::Packed(bytes) => {
+                // Pure best-effort transit needs routing metadata, not an owned
+                // sender string or endpoint array. Commands, local handlers,
+                // managed variables and internal protocols retain their normal path.
+                let routing = wire_format::peek_routing_envelope_unchecked(bytes.as_ref())?;
+                if !is_internal_control_type(routing.ty)
+                    && !routing.is_reliable
+                    && routing.target_senders().len() == 0
+                    && !self.is_managed_variable_type(routing.ty)
+                    && !routing.endpoints().any(|ep| {
+                        self.endpoint_has_packet_handler(ep) || self.endpoint_has_packed_handler(ep)
+                    })
+                {
+                    // relay_send already resolves the eligible sides, including
+                    // an empty plan. A preliminary selection duplicates scratch
+                    // allocations and advances weighted cursors twice.
+                    return self.relay_send(item.data.clone(), item.src, called_from_queue);
+                }
+
+                let env = wire_format::peek_envelope_unchecked(bytes.as_ref())?;
+
+                if matches!(
+                    env.ty,
+                    DataType::ReliableAck
+                        | DataType::ReliablePartialAck
+                        | DataType::ReliablePacketRequest
+                ) {
+                    let pkt = self.unpack_packet_for_role(bytes.as_ref())?;
+                    pkt.validate()?;
+                    let handled =
+                        self.handle_internal_reliable_packet(&pkt, item.src, called_from_queue)?;
+                    // Hop-level ACKs terminate here. End-to-end ACKs for a packet originated
+                    // farther upstream continue along the learned packet return route.
+                    if !handled && self.should_route_remote(&item.data, item.src)? {
+                        self.relay_send(RouterItem::Packet(pkt), item.src, called_from_queue)?;
+                    }
+                    return Ok(());
+                }
+
+                if env.ty == DataType::P2pMessage {
+                    let pkt = self.unpack_packet_for_role(bytes.as_ref())?;
+                    pkt.validate()?;
+                    if self.item_targets_local_sender(&item.data)? {
+                        self.dispatch_p2p_packet(&pkt)?;
+                        if item.src.is_some() {
+                            let packet_id =
+                                wire_format::packet_id_from_wire_unchecked(bytes.as_ref())
+                                    .unwrap_or_else(|_| pkt.packet_id());
+                            self.queue_end_to_end_reliable_ack_for_packet_id(
+                                packet_id,
+                                pkt.sender(),
+                                called_from_queue,
+                            )?;
+                        }
+                    }
+                    if self.should_route_remote(&item.data, item.src)? {
+                        self.relay_send(RouterItem::Packet(pkt), item.src, called_from_queue)?;
+                    }
+                    return Ok(());
+                }
+
+                #[cfg(feature = "timesync")]
+                if matches!(
+                    env.ty,
+                    DataType::TimeSyncAnnounce
+                        | DataType::TimeSyncRequest
+                        | DataType::TimeSyncResponse
+                ) {
+                    let pkt = self.unpack_packet_for_role(bytes.as_ref())?;
+                    pkt.validate()?;
+                    self.handle_internal_timesync_packet(&pkt, item.src, called_from_queue)?;
+                    return Ok(());
+                }
+
+                if discovery::is_discovery_type(env.ty) {
+                    let pkt = self.unpack_packet_for_role(bytes.as_ref())?;
+                    pkt.validate()?;
+                    let _ = self.learn_discovery_packet(&pkt, item.src, called_from_queue)?;
+                    if !discovery_is_hop_local_advertisement(
+                        env.ty,
+                        !self.cfg.role.local_services(),
+                    ) && self.should_route_remote(&item.data, item.src)?
+                    {
+                        self.relay_send(RouterItem::Packet(pkt), item.src, called_from_queue)?;
+                    }
+                    return Ok(());
+                }
+
+                self.note_heard_address(env.source_address, item.src);
+                let any_packet_needed = env
+                    .endpoints
+                    .iter()
+                    .copied()
+                    .any(|ep| self.endpoint_has_packet_handler(ep));
+
+                let mut pkt_opt = if any_packet_needed {
+                    let pkt = self.unpack_packet_for_role(bytes.as_ref())?;
+                    pkt.validate()?;
+                    Some(pkt)
+                } else {
+                    None
+                };
+
+                let mut eps: Vec<DataEndpoint> = env.endpoints.iter().copied().collect();
+                crate::small_sort::sort(&mut eps);
+                eps.dedup();
+                let had_local_handler = eps.iter().copied().any(|ep| {
+                    self.endpoint_has_packet_handler(ep) || self.endpoint_has_packed_handler(ep)
+                });
+                let had_local_delivery = had_local_handler || self.is_managed_variable_type(env.ty);
+
+                let has_remote = self.should_route_remote(&item.data, item.src)?;
+                let targets_local = self.item_targets_local_sender(&item.data)?;
+
+                let mut local_delivery_error = None;
+                if targets_local {
+                    for dest in eps {
+                        for h in self.cfg.handlers().iter().filter(|h| h.endpoint == dest) {
+                            let result = match &h.handler {
+                                EndpointHandlerFn::Packed(_) => self.call_handler_with_retries(
+                                    dest,
+                                    h,
+                                    Some(bytes.as_ref()),
+                                    pkt_opt.as_ref(),
+                                    Some(&env),
+                                    called_from_queue,
+                                ),
+                                EndpointHandlerFn::Packet(_) => {
+                                    if pkt_opt.is_none() {
+                                        let pkt = self.unpack_packet_for_role(bytes.as_ref())?;
+                                        pkt.validate()?;
+                                        pkt_opt = Some(pkt);
+                                    }
+                                    let pkt_ref = pkt_opt.as_ref().expect("just set");
+                                    self.call_handler_with_retries(
+                                        dest,
+                                        h,
+                                        None,
+                                        Some(pkt_ref),
+                                        Some(&env),
+                                        called_from_queue,
+                                    )
+                                }
+                            };
+                            if let Err(error) = result {
+                                if let Some(src) = item.src {
+                                    self.note_side_local_handler_failure(
+                                        src,
+                                        env.ty,
+                                        runtime_max_handler_retries(),
+                                    );
+                                }
+                                local_delivery_error.get_or_insert(error);
+                            }
+                        }
+                    }
+                }
+
+                if let Some(guard) = admission {
+                    guard.begin_commit(local_delivery_error.is_none())?;
+                }
+
+                if item.src.is_some()
+                    && had_local_delivery
+                    && local_delivery_error.is_none()
+                    && targets_local
+                    && (is_reliable_type(env.ty) || !env.target_senders.is_empty())
+                    && !(has_remote
+                        && self
+                            .item_targets_router_as_intermediate_hop(&item.data, &env.endpoints)?)
+                {
+                    let packet_id = if let Some(guard) = admission {
+                        guard.packet_id
+                    } else {
+                        wire_format::packet_id_from_wire_unchecked(bytes.as_ref()).or_else(
+                            |_| {
+                                pkt_opt
+                                    .as_ref()
+                                    .map(Packet::packet_id)
+                                    .ok_or(TelemetryError::Unpack("missing packet id"))
+                            },
+                        )?
+                    };
+                    self.queue_admitted_end_to_end_ack(
+                        packet_id,
+                        &env.sender,
+                        called_from_queue,
+                        admission,
+                    )?;
+                }
+
+                if let Some(guard) = admission {
+                    guard.check()?;
+                }
+                if has_remote {
+                    let relay_item = match pkt_opt {
+                        Some(ref p) => RouterItem::Packet(p.clone()),
+                        None => RouterItem::Packed(bytes.clone()),
+                    };
+                    self.relay_send(relay_item, item.src, called_from_queue)?;
+                }
+
+                // Do not ACK or retain successful-delivery dedupe after a
+                // refused local handoff. Other destinations still receive their
+                // forwarding attempt; the origin can retry this same identity.
+                local_delivery_error.map_or(Ok(()), Err)
+            }
+        }
+    }
+
+    pub(super) fn dispatch_local_for_item(
+        &self,
+        item: &RouterItem,
+        called_from_queue: bool,
+    ) -> TelemetryResult<()> {
+        match item {
+            RouterItem::Packet(pkt) => {
+                pkt.validate()?;
+                if is_internal_control_type(pkt.data_type()) {
+                    return Ok(());
+                }
+                self.ensure_e2e_policy_supported_for_type(pkt.data_type())?;
+                if !self.item_targets_local_sender(item)? {
+                    return Ok(());
+                }
+
+                let mut eps: Vec<DataEndpoint> = pkt.endpoints().to_vec();
+                crate::small_sort::sort(&mut eps);
+                eps.dedup();
+
+                let has_packed_local = eps
+                    .iter()
+                    .copied()
+                    .any(|ep| self.endpoint_has_packed_handler(ep));
+                let bytes_opt = if has_packed_local {
+                    Some(wire_format::pack_packet(pkt))
+                } else {
+                    None
+                };
+
+                for dest in eps {
+                    for h in self.cfg.handlers().iter().filter(|h| h.endpoint == dest) {
+                        match (&h.handler, &bytes_opt) {
+                            (EndpointHandlerFn::Packed(_), Some(bytes)) => {
+                                self.call_handler_with_retries(
+                                    dest,
+                                    h,
+                                    Some(bytes.as_ref()),
+                                    Some(pkt),
+                                    None,
+                                    called_from_queue,
+                                )?;
+                            }
+                            (EndpointHandlerFn::Packed(_), None) => {
+                                let bytes = wire_format::pack_packet(pkt);
+                                self.call_handler_with_retries(
+                                    dest,
+                                    h,
+                                    Some(bytes.as_ref()),
+                                    Some(pkt),
+                                    None,
+                                    called_from_queue,
+                                )?;
+                            }
+                            (EndpointHandlerFn::Packet(_), _) => {
+                                self.call_handler_with_retries(
+                                    dest,
+                                    h,
+                                    None,
+                                    Some(pkt),
+                                    None,
+                                    called_from_queue,
+                                )?;
+                            }
+                        }
+                    }
+                }
+            }
+            RouterItem::Packed(bytes) => {
+                let env = wire_format::peek_envelope_unchecked(bytes.as_ref())?;
+                if is_internal_control_type(env.ty) {
+                    return Ok(());
+                }
+                self.ensure_e2e_policy_supported_for_type(env.ty)?;
+                if !self.item_targets_local_sender(item)? {
+                    return Ok(());
+                }
+
+                let any_packet_needed = env
+                    .endpoints
+                    .iter()
+                    .copied()
+                    .any(|ep| self.endpoint_has_packet_handler(ep));
+
+                let mut pkt_opt = if any_packet_needed {
+                    let pkt = self.unpack_packet_for_role(bytes.as_ref())?;
+                    pkt.validate()?;
+                    Some(pkt)
+                } else {
+                    None
+                };
+
+                let mut eps: Vec<DataEndpoint> = env.endpoints.iter().copied().collect();
+                crate::small_sort::sort(&mut eps);
+                eps.dedup();
+
+                for dest in eps {
+                    for h in self.cfg.handlers().iter().filter(|h| h.endpoint == dest) {
+                        match &h.handler {
+                            EndpointHandlerFn::Packed(_) => {
+                                self.call_handler_with_retries(
+                                    dest,
+                                    h,
+                                    Some(bytes.as_ref()),
+                                    pkt_opt.as_ref(),
+                                    Some(&env),
+                                    called_from_queue,
+                                )?;
+                            }
+                            EndpointHandlerFn::Packet(_) => {
+                                if pkt_opt.is_none() {
+                                    let pkt = self.unpack_packet_for_role(bytes.as_ref())?;
+                                    pkt.validate()?;
+                                    pkt_opt = Some(pkt);
+                                }
+                                let pkt_ref = pkt_opt.as_ref().expect("just set");
+                                self.call_handler_with_retries(
+                                    dest,
+                                    h,
+                                    None,
+                                    Some(pkt_ref),
+                                    Some(&env),
+                                    called_from_queue,
+                                )?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
