@@ -34,18 +34,20 @@ impl Router {
             .retain(|_, src| now_mono_ms.saturating_sub(src.last_sample_mono_ms) <= timeout_ms);
         Self::timesync_local_quality_locked(&mut st, now_mono_ns, &sender);
         let has_usable_time = Self::timesync_has_usable_time_locked(&st, now_mono_ns);
-        let leader = if let Some(tracker) = st.tracker.as_mut() {
+        let mut leader = core::mem::take(&mut st.leader_scratch);
+        if let Some(tracker) = st.tracker.as_mut() {
             let _ = tracker.refresh(now_mono_ms);
-            tracker.leader(now_mono_ms, has_usable_time)
+            tracker.leader_into(now_mono_ms, has_usable_time, &mut leader);
         } else {
-            None
-        };
+            leader = None;
+        }
         Self::reconcile_pending_timesync_request_locked(&mut st, &leader, now_mono_ms);
         if let Some(TimeSyncLeader::Remote(remote)) = leader.as_ref()
             && !st.v2.has_samples_from(&remote.sender)
         {
             Self::timesync_steer_projected_locked(&mut st, remote, now_mono_ms, now_mono_ns);
         }
+        st.leader_scratch = leader;
     }
 
     #[cfg(feature = "timesync")]

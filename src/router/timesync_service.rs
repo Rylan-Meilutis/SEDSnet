@@ -36,6 +36,9 @@ pub(super) struct TimeSyncRuntime {
     pub(super) v2: timesync_v2::TimeSyncV2,
     /// Survives configuration changes: an epoch never goes back.
     pub(super) epoch: timesync_v2::EpochState,
+    /// The leader `poll_timesync` elected last, kept so the next poll can
+    /// refresh it in place instead of copying the sender name every time.
+    pub(super) leader_scratch: Option<TimeSyncLeader>,
 }
 
 #[cfg(feature = "timesync")]
@@ -60,6 +63,7 @@ impl TimeSyncRuntime {
             clock_anchored: false,
             v2: Default::default(),
             epoch: timesync_v2::EpochState::new(epoch),
+            leader_scratch: None,
         }
     }
 }
@@ -72,10 +76,7 @@ impl Router {
         now_ns: u64,
     ) -> bool {
         let usable = Self::timesync_has_usable_time_locked(st, now_ns);
-        matches!(
-            st.tracker.as_ref().and_then(|t| t.leader(now_ms, usable)),
-            Some(TimeSyncLeader::Remote(_))
-        )
+        st.tracker.as_ref().is_some_and(|t| t.leader_is_remote(now_ms, usable))
     }
 
     #[cfg(feature = "timesync")]
@@ -443,14 +444,14 @@ impl Router {
 
             let local_anchored = Self::timesync_local_quality_locked(&mut st, now_ns, &sender);
             let has_usable_time = Self::timesync_has_usable_time_locked(&st, now_ns);
-            let (leader, announce_prio) = if let Some(tracker) = st.tracker.as_mut() {
+            let mut leader = core::mem::take(&mut st.leader_scratch);
+            let announce_prio = if let Some(tracker) = st.tracker.as_mut() {
                 let _ = tracker.refresh(now_ms);
-                (
-                    tracker.leader(now_ms, has_usable_time),
-                    tracker.local_announce_priority(now_ms, has_usable_time),
-                )
+                tracker.leader_into(now_ms, has_usable_time, &mut leader);
+                tracker.local_announce_priority(now_ms, has_usable_time)
             } else {
-                (None, None)
+                leader = None;
+                None
             };
             Self::reconcile_pending_timesync_request_locked(&mut st, &leader, now_ms);
 
@@ -486,7 +487,7 @@ impl Router {
                 }
             }
 
-            if let Some(TimeSyncLeader::Remote(remote)) = leader
+            if let Some(TimeSyncLeader::Remote(remote)) = leader.as_ref()
                 && now_ms >= st.next_request_mono_ms
                 && st.pending_request.is_none()
             {
@@ -527,10 +528,11 @@ impl Router {
                 st.pending_request = Some(PendingTimeSyncRequest {
                     seq,
                     t1_mono_ms: cookie,
-                    source: remote.sender,
+                    source: remote.sender.clone(),
                 });
                 request = Some((seq, cookie, side, Self::timesync_request_epoch_locked(&st)));
             }
+            st.leader_scratch = leader;
         }
 
         if let Some(priority) = announce_priority {
