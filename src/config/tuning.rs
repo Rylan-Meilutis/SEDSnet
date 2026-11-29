@@ -1,0 +1,430 @@
+//! Build-time constants, runtime tuning and memory budget configuration.
+
+use super::*;
+
+// -----------------------------------------------------------------------------
+// Device-/build-time constants
+// -----------------------------------------------------------------------------
+
+pub const DEVICE_IDENTIFIER: &str = match option_env!("DEVICE_IDENTIFIER") {
+    Some(val) => parse_strings(val),
+    None => "TEST_PLATFORM",
+};
+
+#[cfg(feature = "std")]
+static RUNTIME_DEVICE_IDENTIFIER: OnceLock<RwLock<String>> = OnceLock::new();
+
+pub fn runtime_device_identifier() -> String {
+    #[cfg(feature = "std")]
+    {
+        RUNTIME_DEVICE_IDENTIFIER
+            .get_or_init(|| RwLock::new(DEVICE_IDENTIFIER.to_string()))
+            .read()
+            .map(|value| value.clone())
+            .unwrap_or_else(|_| DEVICE_IDENTIFIER.to_string())
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        DEVICE_IDENTIFIER.to_string()
+    }
+}
+
+pub fn set_runtime_device_identifier(value: &str) -> TelemetryResult<()> {
+    if value.is_empty() {
+        return Err(TelemetryError::BadArg);
+    }
+    #[cfg(feature = "std")]
+    {
+        let lock =
+            RUNTIME_DEVICE_IDENTIFIER.get_or_init(|| RwLock::new(DEVICE_IDENTIFIER.to_string()));
+        let mut guard = lock
+            .write()
+            .map_err(|_| TelemetryError::Io("device id lock"))?;
+        *guard = value.to_string();
+        Ok(())
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        let _ = value;
+        Err(TelemetryError::BadArg)
+    }
+}
+
+pub const MAX_RECENT_RX_IDS: usize = match option_env!("MAX_RECENT_RX_IDS") {
+    Some(val) => parse_usize(val),
+    None => 128,
+};
+
+/// Shortest window a reliable end-to-end duplicate is recognised over, ms:
+/// the GS re-sends for 12 x 400 ms = 4.8 s, plus margin.
+pub const E2E_RX_WINDOW_MIN_MS: u64 = match option_env!("E2E_RX_WINDOW_MIN_MS") {
+    Some(val) => parse_usize(val) as u64,
+    None => 6_000,
+};
+
+/// Ordered end-to-end types whose newest delivered ids are kept, and how
+/// many ids each (8 bytes each): exact duplicate rejection for the stream.
+pub const ORDERED_RX_STREAMS: usize = match option_env!("ORDERED_RX_STREAMS") {
+    Some(val) => parse_usize(val),
+    None => 16,
+};
+pub const ORDERED_RX_HISTORY: usize = 4;
+
+/// Reliable end-to-end packets remembered for the senders' re-send window
+/// (16 bytes each), so a late re-send is not delivered twice.
+pub const E2E_RX_SEEN_SLOTS: usize = match option_env!("E2E_RX_SEEN_SLOTS") {
+    Some(val) => parse_usize(val),
+    None => 32,
+};
+
+pub const STARTING_QUEUE_SIZE: usize = match option_env!("STARTING_QUEUE_SIZE") {
+    Some(val) => parse_usize(val),
+    None => 128,
+};
+
+pub const MAX_QUEUE_BUDGET: usize = match option_env!("MAX_QUEUE_BUDGET") {
+    Some(val) => parse_usize(val),
+    None => match option_env!("MAX_QUEUE_SIZE") {
+        Some(val) => parse_usize(val),
+        None => 1024 * 100,
+    },
+};
+
+/// Read buffer used by bounded JSON schema loading. Embedded `std` builds can
+/// lower or raise it with `SCHEMA_JSON_CHUNK_BYTES`; `no_std` builds do not use
+/// a file-read buffer.
+#[cfg(feature = "std")]
+pub const SCHEMA_JSON_CHUNK_BYTES: usize = match option_env!("SCHEMA_JSON_CHUNK_BYTES") {
+    Some(value) => {
+        let parsed = parse_usize(value);
+        if parsed == 0 { 1 } else { parsed }
+    }
+    None => 512,
+};
+
+/// Maximum JSON input size relative to the retained schema budget. This permits
+/// normal formatting overhead without allowing an attacker-controlled document
+/// to drive an unbounded parser allocation.
+#[cfg(feature = "std")]
+pub(super) const SCHEMA_JSON_INPUT_MULTIPLIER: usize = 8;
+
+pub const RECENT_RX_QUEUE_BYTES: usize = {
+    let requested = MAX_RECENT_RX_IDS.saturating_mul(size_of::<u64>());
+    if requested < MAX_QUEUE_BUDGET {
+        requested
+    } else {
+        MAX_QUEUE_BUDGET
+    }
+};
+
+pub const QUEUE_GROW_STEP: f64 = match option_env!("QUEUE_GROW_STEP") {
+    Some(val) => parse_f64(val),
+    None => 3.2,
+};
+
+pub const PAYLOAD_COMPRESS_THRESHOLD: usize = match option_env!("PAYLOAD_COMPRESS_THRESHOLD") {
+    Some(val) => parse_usize(val),
+    None => 128,
+};
+
+pub const STATIC_STRING_LENGTH: usize = match option_env!("STATIC_STRING_LENGTH") {
+    Some(val) => parse_usize(val),
+    None => 1024,
+};
+
+pub const STATIC_HEX_LENGTH: usize = match option_env!("STATIC_HEX_LENGTH") {
+    Some(val) => parse_usize(val),
+    None => 1024,
+};
+
+pub const STRING_PRECISION: usize = match option_env!("STRING_PRECISION") {
+    Some(val) => parse_usize(val),
+    None => 8,
+};
+
+#[cfg(not(feature = "compact-packet-store"))]
+sedsnet_macros::define_stack_payload!(env = "MAX_STACK_PAYLOAD", default = 64);
+#[cfg(feature = "compact-packet-store")]
+#[allow(dead_code)]
+mod compact_inline_limit {
+    sedsnet_macros::define_stack_payload!(env = "MAX_STACK_PAYLOAD", default = 64);
+}
+#[cfg(feature = "compact-packet-store")]
+pub use compact_inline_limit::STACK_PAYLOAD_SIZE;
+#[cfg(feature = "compact-packet-store")]
+pub type StandardSmallPayload = crate::small_payload::SmallPayload<STACK_PAYLOAD_SIZE>;
+
+pub const MAX_HANDLER_RETRIES: usize = match option_env!("MAX_HANDLER_RETRIES") {
+    Some(val) => parse_usize(val),
+    None => 3,
+};
+
+pub const RELIABLE_RETRANSMIT_MS: u64 = match option_env!("RELIABLE_RETRANSMIT_MS") {
+    Some(val) => parse_usize(val) as u64,
+    None => 200,
+};
+
+pub const RELIABLE_MAX_RETRIES: u32 = match option_env!("RELIABLE_MAX_RETRIES") {
+    Some(val) => parse_usize(val) as u32,
+    None => 8,
+};
+
+pub const RELIABLE_MAX_PENDING: usize = match option_env!("RELIABLE_MAX_PENDING") {
+    Some(val) => parse_usize(val),
+    None => 32,
+};
+
+pub const RELIABLE_MAX_RETURN_ROUTES: usize = match option_env!("RELIABLE_MAX_RETURN_ROUTES") {
+    Some(val) => parse_usize(val),
+    // Return routes protect ACKs for packets that are still in the reliable
+    // pending window. Tying this to the unrelated RX de-duplication cache can
+    // evict a live ACK path when memory-constrained targets reduce
+    // MAX_RECENT_RX_IDS below RELIABLE_MAX_PENDING.
+    None => RELIABLE_MAX_PENDING,
+};
+
+pub const RELIABLE_MAX_END_TO_END_PENDING: usize =
+    match option_env!("RELIABLE_MAX_END_TO_END_PENDING") {
+        Some(val) => parse_usize(val),
+        None => RELIABLE_MAX_PENDING,
+    };
+
+pub const RELIABLE_MAX_END_TO_END_ACK_CACHE: usize =
+    match option_env!("RELIABLE_MAX_END_TO_END_ACK_CACHE") {
+        Some(val) => parse_usize(val),
+        None => MAX_RECENT_RX_IDS,
+    };
+
+static RUNTIME_PAYLOAD_COMPRESS_THRESHOLD: AtomicUsize =
+    AtomicUsize::new(PAYLOAD_COMPRESS_THRESHOLD);
+static RUNTIME_STATIC_STRING_LENGTH: AtomicUsize = AtomicUsize::new(STATIC_STRING_LENGTH);
+static RUNTIME_STATIC_HEX_LENGTH: AtomicUsize = AtomicUsize::new(STATIC_HEX_LENGTH);
+static RUNTIME_STRING_PRECISION: AtomicUsize = AtomicUsize::new(STRING_PRECISION);
+static RUNTIME_MAX_HANDLER_RETRIES: AtomicUsize = AtomicUsize::new(MAX_HANDLER_RETRIES);
+static RUNTIME_RELIABLE_RETRANSMIT_MS: AtomicU32 = AtomicU32::new(RELIABLE_RETRANSMIT_MS as u32);
+static RUNTIME_RELIABLE_MAX_RETRIES: AtomicU32 = AtomicU32::new(RELIABLE_MAX_RETRIES);
+static RUNTIME_RELIABLE_MAX_PENDING: AtomicUsize = AtomicUsize::new(RELIABLE_MAX_PENDING);
+static RUNTIME_RELIABLE_MAX_RETURN_ROUTES: AtomicUsize =
+    AtomicUsize::new(RELIABLE_MAX_RETURN_ROUTES);
+static RUNTIME_RELIABLE_MAX_END_TO_END_PENDING: AtomicUsize =
+    AtomicUsize::new(RELIABLE_MAX_END_TO_END_PENDING);
+static RUNTIME_RELIABLE_MAX_END_TO_END_ACK_CACHE: AtomicUsize =
+    AtomicUsize::new(RELIABLE_MAX_END_TO_END_ACK_CACHE);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuntimeTuningConfig {
+    pub payload_compress_threshold: usize,
+    pub static_string_length: usize,
+    pub static_hex_length: usize,
+    pub string_precision: usize,
+    pub max_handler_retries: usize,
+    pub reliable_retransmit_ms: u32,
+    pub reliable_max_retries: u32,
+    pub reliable_max_pending: usize,
+    pub reliable_max_return_routes: usize,
+    pub reliable_max_end_to_end_pending: usize,
+    pub reliable_max_end_to_end_ack_cache: usize,
+}
+
+impl Default for RuntimeTuningConfig {
+    fn default() -> Self {
+        Self {
+            payload_compress_threshold: PAYLOAD_COMPRESS_THRESHOLD,
+            static_string_length: STATIC_STRING_LENGTH,
+            static_hex_length: STATIC_HEX_LENGTH,
+            string_precision: STRING_PRECISION,
+            max_handler_retries: MAX_HANDLER_RETRIES,
+            reliable_retransmit_ms: RELIABLE_RETRANSMIT_MS as u32,
+            reliable_max_retries: RELIABLE_MAX_RETRIES,
+            reliable_max_pending: RELIABLE_MAX_PENDING,
+            reliable_max_return_routes: RELIABLE_MAX_RETURN_ROUTES,
+            reliable_max_end_to_end_pending: RELIABLE_MAX_END_TO_END_PENDING,
+            reliable_max_end_to_end_ack_cache: RELIABLE_MAX_END_TO_END_ACK_CACHE,
+        }
+    }
+}
+
+impl RuntimeTuningConfig {
+    pub fn validate(self) -> TelemetryResult<()> {
+        if self.static_string_length == 0
+            || self.static_hex_length == 0
+            || self.max_handler_retries == 0
+            || self.reliable_retransmit_ms == 0
+            || self.reliable_max_retries == 0
+            || self.reliable_max_pending == 0
+            || self.reliable_max_return_routes == 0
+            || self.reliable_max_end_to_end_pending == 0
+            || self.reliable_max_end_to_end_ack_cache == 0
+        {
+            return Err(TelemetryError::BadArg);
+        }
+        Ok(())
+    }
+}
+
+pub fn set_runtime_tuning_config(cfg: RuntimeTuningConfig) -> TelemetryResult<()> {
+    cfg.validate()?;
+    RUNTIME_PAYLOAD_COMPRESS_THRESHOLD.store(cfg.payload_compress_threshold, Ordering::Relaxed);
+    RUNTIME_STATIC_STRING_LENGTH.store(cfg.static_string_length, Ordering::Relaxed);
+    RUNTIME_STATIC_HEX_LENGTH.store(cfg.static_hex_length, Ordering::Relaxed);
+    RUNTIME_STRING_PRECISION.store(cfg.string_precision, Ordering::Relaxed);
+    RUNTIME_MAX_HANDLER_RETRIES.store(cfg.max_handler_retries, Ordering::Relaxed);
+    RUNTIME_RELIABLE_RETRANSMIT_MS.store(cfg.reliable_retransmit_ms, Ordering::Relaxed);
+    RUNTIME_RELIABLE_MAX_RETRIES.store(cfg.reliable_max_retries, Ordering::Relaxed);
+    RUNTIME_RELIABLE_MAX_PENDING.store(cfg.reliable_max_pending, Ordering::Relaxed);
+    RUNTIME_RELIABLE_MAX_RETURN_ROUTES.store(cfg.reliable_max_return_routes, Ordering::Relaxed);
+    RUNTIME_RELIABLE_MAX_END_TO_END_PENDING
+        .store(cfg.reliable_max_end_to_end_pending, Ordering::Relaxed);
+    RUNTIME_RELIABLE_MAX_END_TO_END_ACK_CACHE
+        .store(cfg.reliable_max_end_to_end_ack_cache, Ordering::Relaxed);
+    Ok(())
+}
+
+pub fn runtime_tuning_config() -> RuntimeTuningConfig {
+    RuntimeTuningConfig {
+        payload_compress_threshold: runtime_payload_compress_threshold(),
+        static_string_length: runtime_static_string_length(),
+        static_hex_length: runtime_static_hex_length(),
+        string_precision: runtime_string_precision(),
+        max_handler_retries: runtime_max_handler_retries(),
+        reliable_retransmit_ms: runtime_reliable_retransmit_ms() as u32,
+        reliable_max_retries: runtime_reliable_max_retries(),
+        reliable_max_pending: runtime_reliable_max_pending(),
+        reliable_max_return_routes: runtime_reliable_max_return_routes(),
+        reliable_max_end_to_end_pending: runtime_reliable_max_end_to_end_pending(),
+        reliable_max_end_to_end_ack_cache: runtime_reliable_max_end_to_end_ack_cache(),
+    }
+}
+
+#[inline]
+pub fn runtime_payload_compress_threshold() -> usize {
+    RUNTIME_PAYLOAD_COMPRESS_THRESHOLD.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_static_string_length() -> usize {
+    RUNTIME_STATIC_STRING_LENGTH.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_static_hex_length() -> usize {
+    RUNTIME_STATIC_HEX_LENGTH.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_string_precision() -> usize {
+    RUNTIME_STRING_PRECISION.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_max_handler_retries() -> usize {
+    RUNTIME_MAX_HANDLER_RETRIES.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_reliable_retransmit_ms() -> u64 {
+    u64::from(RUNTIME_RELIABLE_RETRANSMIT_MS.load(Ordering::Relaxed))
+}
+
+#[inline]
+pub fn runtime_reliable_max_retries() -> u32 {
+    RUNTIME_RELIABLE_MAX_RETRIES.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_reliable_max_pending() -> usize {
+    RUNTIME_RELIABLE_MAX_PENDING.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_reliable_max_return_routes() -> usize {
+    RUNTIME_RELIABLE_MAX_RETURN_ROUTES.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_reliable_max_end_to_end_pending() -> usize {
+    RUNTIME_RELIABLE_MAX_END_TO_END_PENDING.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_reliable_max_end_to_end_ack_cache() -> usize {
+    RUNTIME_RELIABLE_MAX_END_TO_END_ACK_CACHE.load(Ordering::Relaxed)
+}
+
+/// Runtime memory limits for router/relay queue-backed state.
+///
+/// Compile-time environment values remain the defaults for embedded builds, but applications using
+/// prebuilt binaries can now choose per-instance budgets at construction time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+/// Memory limits shared by receive, transmit, and incomplete side transfers.
+///
+/// Reassembly leaves a bounded inline enqueue allowance within the existing
+/// `max_queue_budget`, capped by `starting_queue_size`. The allowance applies
+/// when the budget left after protected metadata can fit two full inline queue
+/// items; tighter configurations retain their active-transfer progress path.
+///
+/// This supports bounded inline/one-endpoint queue admission, including transit.
+/// It does not increase allocator capacity, guarantee arbitrary payload/fanout
+/// admission, or grant application-origin permission to forwarding-only roles.
+pub struct RuntimeMemoryConfig {
+    pub max_queue_budget: usize,
+    pub max_recent_rx_ids: usize,
+    pub starting_queue_size: usize,
+    pub queue_grow_step: f64,
+}
+
+impl RuntimeMemoryConfig {
+    pub const fn default_const() -> Self {
+        Self {
+            max_queue_budget: MAX_QUEUE_BUDGET,
+            max_recent_rx_ids: MAX_RECENT_RX_IDS,
+            starting_queue_size: STARTING_QUEUE_SIZE,
+            queue_grow_step: QUEUE_GROW_STEP,
+        }
+    }
+
+    pub fn new(
+        max_queue_budget: usize,
+        max_recent_rx_ids: usize,
+        starting_queue_size: usize,
+        queue_grow_step: f64,
+    ) -> TelemetryResult<Self> {
+        let cfg = Self {
+            max_queue_budget,
+            max_recent_rx_ids,
+            starting_queue_size,
+            queue_grow_step,
+        };
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn validate(self) -> TelemetryResult<()> {
+        if self.max_queue_budget == 0 {
+            return Err(TelemetryError::BadArg);
+        }
+        if self.max_recent_rx_ids == 0 {
+            return Err(TelemetryError::BadArg);
+        }
+        if self.starting_queue_size == 0 || self.starting_queue_size > self.max_queue_budget {
+            return Err(TelemetryError::BadArg);
+        }
+        if !self.queue_grow_step.is_finite() || self.queue_grow_step < 1.0 {
+            return Err(TelemetryError::BadArg);
+        }
+        Ok(())
+    }
+
+    pub fn recent_rx_queue_bytes(self) -> usize {
+        self.max_recent_rx_ids
+            .saturating_mul(size_of::<u64>())
+            .min(self.max_queue_budget)
+            .max(1)
+    }
+}
+
+impl Default for RuntimeMemoryConfig {
+    fn default() -> Self {
+        Self::default_const()
+    }
+}
