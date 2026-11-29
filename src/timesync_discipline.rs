@@ -630,10 +630,16 @@ impl ClockDiscipline {
         pending_ns: u64,
     ) -> (SyncState, u64) {
         let (state, bound) = self.peek_quality(now_mono_ns, source_live, pending_ns);
+        self.commit_quality_state(state);
+        (state, bound)
+    }
+
+    /// Commits the lock hysteresis for a state [`Self::peek_quality`]
+    /// returned, as [`Self::quality`] does with the same arguments.
+    pub(crate) fn commit_quality_state(&mut self, state: SyncState) {
         if state != SyncState::Unsynced {
             self.was_locked = state.is_synced();
         }
-        (state, bound)
     }
 
     /// [`Self::quality`] without updating the lock hysteresis: what a status

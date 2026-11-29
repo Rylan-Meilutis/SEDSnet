@@ -74,16 +74,35 @@ impl TimeSyncTracker {
     /// priority, stratum and sender ID. Sources that follow this node, or exceed
     /// [`TIMESYNC_MAX_STRATUM`], are never selected.
     pub fn best_active_source(&self, now_ms: u64) -> Option<&TimeSyncSource> {
-        self.sources
-            .values()
-            .filter(|src| self.is_candidate(src, now_ms))
-            .min_by(|a, b| {
-                a.quality()
-                    .rank()
-                    .cmp(&b.quality().rank())
-                    .then_with(|| a.sender.cmp(&b.sender))
-            })
-            .map(AsRef::as_ref)
+        Self::best_of(&self.sources, &self.cfg, self.local_tag, now_ms)
+    }
+
+    /// [`Self::best_active_source`] over the tracker's fields, so a caller
+    /// holding the result may still update the other fields.
+    fn best_of<'a>(
+        sources: &'a OrdMap<String, Box<TimeSyncSource>>,
+        cfg: &TimeSyncConfig,
+        local_tag: u32,
+        now_ms: u64,
+    ) -> Option<&'a TimeSyncSource> {
+        let mut best: Option<(&'a TimeSyncSource, _)> = None;
+        for src in sources.values() {
+            let quality = src.quality();
+            if !(Self::source_is_active(src, now_ms, cfg.source_timeout_ms)
+                && quality.upstream != local_tag
+                && quality.stratum <= TIMESYNC_MAX_STRATUM)
+            {
+                continue;
+            }
+            let rank = quality.rank();
+            // Lowest rank, then lowest sender; the first of equals wins (as min_by).
+            if best.is_none_or(|(b, b_rank)| {
+                rank.cmp(&b_rank).then_with(|| src.sender.cmp(&b.sender)).is_lt()
+            }) {
+                best = Some((src, rank));
+            }
+        }
+        best.map(|(src, _)| src)
     }
 
     fn is_candidate(&self, src: &TimeSyncSource, now_ms: u64) -> bool {
@@ -93,20 +112,22 @@ impl TimeSyncTracker {
             && quality.stratum <= TIMESYNC_MAX_STRATUM
     }
 
-    fn remote_may_lead(&self, now_ms: u64) -> bool {
-        // Local UTC also outranks an unanchored remote for opportunistic roles.
-        self.best_active_source(now_ms)
-            .is_some_and(|src| !self.local_anchored || src.quality().anchored)
-    }
-
     /// Returns the effective local candidate priority if the node may lead at `now_ms`.
     pub fn local_candidate_priority(&self, now_ms: u64, has_usable_time: bool) -> Option<u64> {
+        self.local_candidate_priority_with(self.best_active_source(now_ms), has_usable_time)
+    }
+
+    /// [`Self::local_candidate_priority`] given the best active source.
+    fn local_candidate_priority_with(
+        &self,
+        best: Option<&TimeSyncSource>,
+        has_usable_time: bool,
+    ) -> Option<u64> {
+        // Local UTC also outranks an unanchored remote for opportunistic roles.
+        let remote_may_lead = || best.is_some_and(|src| !self.local_anchored || src.quality().anchored);
         match self.cfg.role {
             TimeSyncRole::Consumer => {
-                if has_usable_time
-                    && self.cfg.consumer_promotion_enabled
-                    && !self.remote_may_lead(now_ms)
-                {
+                if has_usable_time && self.cfg.consumer_promotion_enabled && !remote_may_lead() {
                     Some(self.cfg.priority)
                 } else {
                     None
@@ -114,7 +135,7 @@ impl TimeSyncTracker {
             }
             TimeSyncRole::Source => Some(self.cfg.priority),
             TimeSyncRole::Auto => {
-                if has_usable_time && !self.remote_may_lead(now_ms) {
+                if has_usable_time && !remote_may_lead() {
                     Some(self.cfg.priority)
                 } else {
                     None
@@ -139,19 +160,7 @@ impl TimeSyncTracker {
         has_usable_time: bool,
         out: &mut Option<TimeSyncLeader>,
     ) {
-        match self.leader_ref(now_ms, has_usable_time) {
-            None => *out = None,
-            Some(LeaderRef::Local { priority }) => *out = Some(TimeSyncLeader::Local { priority }),
-            Some(LeaderRef::Remote(src)) => match out {
-                Some(TimeSyncLeader::Remote(dst)) => {
-                    dst.sender.clone_from(&src.sender);
-                    dst.priority = src.priority;
-                    dst.last_announce_ms = src.last_announce_ms;
-                    dst.last_time_ms = src.last_time_ms;
-                }
-                _ => *out = Some(TimeSyncLeader::Remote(src.clone())),
-            },
-        }
+        Self::store_leader(self.leader_ref(now_ms, has_usable_time).as_ref(), out);
     }
 
     /// Whether [`Self::leader`] is a remote source (no allocation).
@@ -161,8 +170,16 @@ impl TimeSyncTracker {
 
     /// [`Self::leader`] without copying the remote source (no allocation).
     fn leader_ref(&self, now_ms: u64, has_usable_time: bool) -> Option<LeaderRef<'_>> {
-        let local_priority = self.local_candidate_priority(now_ms, has_usable_time);
-        let remote = self.best_active_source(now_ms);
+        self.leader_ref_with(self.best_active_source(now_ms), has_usable_time)
+    }
+
+    /// [`Self::leader_ref`] given the best active source.
+    fn leader_ref_with<'a>(
+        &self,
+        remote: Option<&'a TimeSyncSource>,
+        has_usable_time: bool,
+    ) -> Option<LeaderRef<'a>> {
+        let local_priority = self.local_candidate_priority_with(remote, has_usable_time);
         match (local_priority, remote) {
             (Some(priority), Some(remote)) => {
                 let local = (!self.local_anchored, priority, 0);
@@ -186,17 +203,58 @@ impl TimeSyncTracker {
         let Some(LeaderRef::Local { priority }) = self.leader_ref(now_ms, has_usable_time) else {
             return None;
         };
+        Some(self.announce_priority_for(priority, now_ms))
+    }
+
+    /// The announce priority while leading locally at `priority`.
+    fn announce_priority_for(&self, priority: u64, now_ms: u64) -> u64 {
         let tie_exists = self
             .sources
             .values()
             .filter(|src| self.is_candidate(src, now_ms))
             .map(|src| src.quality())
             .any(|q| q.priority == priority && q.stratum == 0 && q.anchored == self.local_anchored);
-        Some(if tie_exists {
-            priority.saturating_sub(1)
-        } else {
-            priority
-        })
+        if tie_exists { priority.saturating_sub(1) } else { priority }
+    }
+
+    /// One poll's election: [`Self::refresh`], then [`Self::leader`] into
+    /// `leader` (reusing its sender buffer) and returns
+    /// [`Self::local_announce_priority`], selecting the best source once.
+    pub(crate) fn poll_election(
+        &mut self,
+        now_ms: u64,
+        has_usable_time: bool,
+        leader: &mut Option<TimeSyncLeader>,
+    ) -> Option<u64> {
+        let timeout_ms = self.cfg.source_timeout_ms;
+        self.sources
+            .retain(|_, src| Self::source_is_active(src, now_ms, timeout_ms));
+        let best = Self::best_of(&self.sources, &self.cfg, self.local_tag, now_ms);
+        if best.map(|src| src.sender.as_str()) != self.current_source.as_deref() {
+            self.current_source = best.map(|src| src.sender.clone());
+        }
+        let elected = self.leader_ref_with(best, has_usable_time);
+        Self::store_leader(elected.as_ref(), leader);
+        match elected {
+            Some(LeaderRef::Local { priority }) => Some(self.announce_priority_for(priority, now_ms)),
+            _ => None,
+        }
+    }
+
+    fn store_leader(elected: Option<&LeaderRef<'_>>, out: &mut Option<TimeSyncLeader>) {
+        match elected {
+            None => *out = None,
+            Some(&LeaderRef::Local { priority }) => *out = Some(TimeSyncLeader::Local { priority }),
+            Some(&LeaderRef::Remote(src)) => match out {
+                Some(TimeSyncLeader::Remote(dst)) => {
+                    dst.sender.clone_from(&src.sender);
+                    dst.priority = src.priority;
+                    dst.last_announce_ms = src.last_announce_ms;
+                    dst.last_time_ms = src.last_time_ms;
+                }
+                _ => *out = Some(TimeSyncLeader::Remote(src.clone())),
+            },
+        }
     }
 
     /// Returns `true` when the local node should currently emit announce packets.

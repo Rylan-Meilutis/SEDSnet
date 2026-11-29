@@ -446,9 +446,7 @@ impl Router {
             let has_usable_time = Self::timesync_has_usable_time_locked(&st, now_ns);
             let mut leader = core::mem::take(&mut st.leader_scratch);
             let announce_prio = if let Some(tracker) = st.tracker.as_mut() {
-                let _ = tracker.refresh(now_ms);
-                tracker.leader_into(now_ms, has_usable_time, &mut leader);
-                tracker.local_announce_priority(now_ms, has_usable_time)
+                tracker.poll_election(now_ms, has_usable_time, &mut leader)
             } else {
                 leader = None;
                 None

@@ -207,12 +207,12 @@ impl Router {
         leader: Option<&TimeSyncLeader>,
         now_mono_ns: u64,
     ) -> TimeSyncStatus {
-        let (status, discipline_evaluated) =
-            Self::timesync_status_peek_locked(st, leader, now_mono_ns);
-        if discipline_evaluated {
-            let pending = st.disciplined_clock.pending_ns(now_mono_ns);
-            let live = matches!(leader, Some(TimeSyncLeader::Remote(_)));
-            let _ = st.v2.discipline.quality(now_mono_ns, live, pending);
+        let (status, discipline_state) = Self::timesync_status_peek_locked(st, leader, now_mono_ns);
+        if let Some(state) = discipline_state {
+            // The peek evaluated the discipline with the same time, liveness
+            // and pending correction a commit would use: commit its state
+            // instead of evaluating the error bound a second time.
+            st.v2.discipline.commit_quality_state(state);
         }
         if matches!(leader, Some(TimeSyncLeader::Remote(_))) {
             st.v2.stratum = status.stratum;
@@ -223,13 +223,13 @@ impl Router {
     }
 
     /// Quality of this node's network time without changing any state, and
-    /// whether the discipline's quality was evaluated (its hysteresis is what
+    /// the discipline's state when it was evaluated (its hysteresis is what
     /// [`Self::timesync_status_locked`] commits).
     fn timesync_status_peek_locked(
         st: &TimeSyncRuntime,
         leader: Option<&TimeSyncLeader>,
         now_mono_ns: u64,
-    ) -> (TimeSyncStatus, bool) {
+    ) -> (TimeSyncStatus, Option<SyncState>) {
         let pending = st.disciplined_clock.pending_ns(now_mono_ns);
         let offset_ns = st.disciplined_clock.pending_signed_ns(now_mono_ns);
         let rate_ppb = st.disciplined_clock.rate_ppb();
@@ -239,21 +239,21 @@ impl Router {
             .newest_mono_ns()
             .map_or(u64::MAX, |m| now_mono_ns.saturating_sub(m) / 1_000_000);
         let local_reference = st.v2.local_reference;
-        let mut evaluated = false;
+        let mut evaluated = None;
         let (state, error_bound_ns, stratum, is_reference) = match leader {
             Some(TimeSyncLeader::Local { .. }) if local_reference => {
                 (SyncState::Locked, pending, 0, true)
             }
             Some(TimeSyncLeader::Local { .. }) => {
-                evaluated = true;
                 let (state, bound) = st.v2.discipline.peek_quality(now_mono_ns, false, pending);
+                evaluated = Some(state);
                 (state, bound, st.v2.stratum, true)
             }
             Some(TimeSyncLeader::Remote(remote)) => {
                 let stratum = remote.quality().stratum.saturating_add(1);
                 if st.v2.has_samples_from(&remote.sender) {
-                    evaluated = true;
                     let (state, bound) = st.v2.discipline.peek_quality(now_mono_ns, true, pending);
+                    evaluated = Some(state);
                     (state, bound, stratum, false)
                 } else if st.disciplined_clock.is_initialized() {
                     (SyncState::Acquiring, u64::MAX, stratum, false)
@@ -262,8 +262,8 @@ impl Router {
                 }
             }
             None if !st.v2.discipline.is_empty() => {
-                evaluated = true;
                 let (state, bound) = st.v2.discipline.peek_quality(now_mono_ns, false, pending);
+                evaluated = Some(state);
                 (state, bound, st.v2.stratum, false)
             }
             None => (SyncState::Unsynced, u64::MAX, 0, false),
