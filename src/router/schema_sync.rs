@@ -332,6 +332,23 @@ impl Router {
         }
     }
 
+    /// False when [`Self::poll_schema_response_on_side`] would return
+    /// `Ok(false)` without acting (its early exits, minus the queue scan).
+    pub(super) fn schema_response_may_be_due_locked(
+        st: &RouterInner,
+        side: RouterSideId,
+        now_ms: impl FnOnce() -> u64,
+    ) -> bool {
+        let Some(throttle) = st.discovery_side_throttle.get(&side) else {
+            return false;
+        };
+        if throttle.schema_response_active() {
+            throttle.schema_response_phase == SchemaResponsePhase::CatalogWaiting
+        } else {
+            throttle.schema_response_pending() && now_ms() >= throttle.next_schema_response_ms
+        }
+    }
+
     pub(super) fn poll_schema_response_on_side(&self, side: RouterSideId) -> TelemetryResult<bool> {
         let waiting = {
             let st = self.state.lock();

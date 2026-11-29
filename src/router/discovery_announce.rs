@@ -66,9 +66,11 @@ impl Router {
 
     pub(super) fn poll_discovery_announce(&self) -> TelemetryResult<bool> {
         let now_ms = self.clock.now_ms();
+        // One lock serves the whole poll unless a recovery request has to be
+        // sent (sending takes the lock itself).
+        let mut st = self.state.lock();
         #[cfg(feature = "std")]
         {
-            let mut st = self.state.lock();
             let dirty = st
                 .local_services
                 .as_ref()
@@ -84,7 +86,6 @@ impl Router {
         // baseline. Recover a lost bootstrap without waiting 120 seconds or
         // discarding existing routes. Coalesce all missing peers on one side.
         let recovery_sides = {
-            let mut st = self.state.lock();
             let mut due = Vec::new();
             for side in 0..st.sides.len() {
                 let (heard, heard_requests) = st
@@ -179,21 +180,24 @@ impl Router {
             due
         };
         let recovering = !recovery_sides.is_empty();
-        for side in recovery_sides {
-            let pkt =
-                discovery::build_discovery_topology_request(self.sender_arc().as_ref(), now_ms)?;
-            self.emit_internal_tx(
-                RouterTxItem::ToSide {
-                    src: None,
-                    dst: side,
-                    data: RouterItem::Packet(pkt),
-                },
-                true,
-                true,
-            )?;
+        if recovering {
+            drop(st);
+            for side in recovery_sides {
+                let pkt =
+                    discovery::build_discovery_topology_request(self.sender_arc().as_ref(), now_ms)?;
+                self.emit_internal_tx(
+                    RouterTxItem::ToSide {
+                        src: None,
+                        dst: side,
+                        data: RouterItem::Packet(pkt),
+                    },
+                    true,
+                    true,
+                )?;
+            }
+            st = self.state.lock();
         }
         let schema_recovery_sides = {
-            let mut st = self.state.lock();
             let mut due = Vec::new();
             for side in 0..st.sides.len() {
                 // Eligibility cannot change a future grace/retry deadline. Avoid
@@ -225,41 +229,45 @@ impl Router {
             }
             due
         };
-        let recovering = recovering || !schema_recovery_sides.is_empty();
-        for side in schema_recovery_sides {
-            let (addresses, count, legacy) = {
-                let st = self.state.lock();
-                Self::missing_schema_request_targets(&st, side, now_ms)
-            };
-            if count == 0 && !legacy {
-                continue;
+        let schema_recovering = !schema_recovery_sides.is_empty();
+        let recovering = recovering || schema_recovering;
+        if schema_recovering {
+            drop(st);
+            for side in schema_recovery_sides {
+                let (addresses, count, legacy) = {
+                    let st = self.state.lock();
+                    Self::missing_schema_request_targets(&st, side, now_ms)
+                };
+                if count == 0 && !legacy {
+                    continue;
+                }
+                let pkt = if legacy {
+                    discovery::build_discovery_schema_request(self.sender_arc().as_ref(), now_ms)?
+                } else {
+                    discovery::build_scoped_discovery_schema_request(
+                        self.sender_arc().as_ref(),
+                        now_ms,
+                        &addresses[..count],
+                    )?
+                };
+                self.emit_internal_tx(
+                    RouterTxItem::ToSide {
+                        src: None,
+                        dst: side,
+                        data: RouterItem::Packet(pkt),
+                    },
+                    true,
+                    true,
+                )?;
+                if !legacy
+                    && let Some(throttle) = self.state.lock().discovery_side_throttle.get_mut(&side)
+                {
+                    throttle.schema_request_cursor = addresses[count - 1];
+                }
             }
-            let pkt = if legacy {
-                discovery::build_discovery_schema_request(self.sender_arc().as_ref(), now_ms)?
-            } else {
-                discovery::build_scoped_discovery_schema_request(
-                    self.sender_arc().as_ref(),
-                    now_ms,
-                    &addresses[..count],
-                )?
-            };
-            self.emit_internal_tx(
-                RouterTxItem::ToSide {
-                    src: None,
-                    dst: side,
-                    data: RouterItem::Packet(pkt),
-                },
-                true,
-                true,
-            )?;
-            if !legacy
-                && let Some(throttle) = self.state.lock().discovery_side_throttle.get_mut(&side)
-            {
-                throttle.schema_request_cursor = addresses[count - 1];
-            }
+            st = self.state.lock();
         }
         let due = {
-            let mut st = self.state.lock();
             let removed = Self::prune_discovery_routes_locked(&mut st, now_ms);
             if removed {
                 self.reconcile_end_to_end_reliable_destinations_locked(&mut st)?;
@@ -293,6 +301,7 @@ impl Router {
             }
             st.discovery_cadence.due(now_ms)
         };
+        drop(st);
         if !due {
             return Ok(recovering);
         }

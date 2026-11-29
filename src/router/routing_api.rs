@@ -366,11 +366,24 @@ impl Router {
     pub fn poll_discovery(&self) -> TelemetryResult<bool> {
         // Keep ordinary route/liveness cadence independent of schema pressure.
         let mut emitted = self.poll_discovery_announce()?;
-        let side_count = self.state.lock().sides.len();
-        for side in 0..side_count {
-            if self.state.lock().sides[side].is_some() {
-                emitted |= self.poll_schema_response_on_side(side)?;
-            }
+        // Find the sides whose schema response may be due under one lock;
+        // only those take poll_schema_response_on_side (which re-checks).
+        // Idle, this is one lock per poll instead of two per side.
+        let mut next = 0;
+        loop {
+            let due = {
+                let st = self.state.lock();
+                let mut now = None;
+                (next..st.sides.len()).find(|&side| {
+                    st.sides[side].is_some()
+                        && Self::schema_response_may_be_due_locked(&st, side, || {
+                            *now.get_or_insert_with(|| self.clock.now_ms())
+                        })
+                })
+            };
+            let Some(side) = due else { break };
+            emitted |= self.poll_schema_response_on_side(side)?;
+            next = side + 1;
         }
         Ok(emitted)
     }
