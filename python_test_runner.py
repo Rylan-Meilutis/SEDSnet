@@ -13,7 +13,7 @@ SHARED_SCRIPT_MODULES = frozenset({
     'test_cmake_inputs', 'test_embedded_path_remaps', 'test_publish_crates',
     'test_publisher_token_handling', 'test_python_campaign_loader',
     'test_release_credential_store', 'test_release_redaction',
-    'test_telemetry_config_editor',
+    'test_source_file_size', 'test_telemetry_config_editor',
 })
 
 def binding_suite(suite: unittest.TestSuite) -> unittest.TestSuite:
