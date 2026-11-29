@@ -16,8 +16,7 @@
 
 use sedsnet::config::DataType;
 use sedsnet::router::{
-    P2pStreamEventKind, Router, RouterConfig, RouterSideId, RouterSideOptions,
-    SideTransportProfile,
+    P2pStreamEventKind, Router, RouterConfig, RouterSideId, RouterSideOptions, SideTransportProfile,
 };
 use std::collections::{HashMap, VecDeque};
 use std::sync::{
@@ -236,12 +235,18 @@ fn tally(frames: &[Vec<u8>]) -> Tally {
                     .flatten()
                     .collect();
                 let packet = sedsnet::wire_format::unpack_packet(&whole).unwrap();
-                t.canonical
-                    .push((Some(packet.data_type()), whole.len(), packet.payload().len()));
+                t.canonical.push((
+                    Some(packet.data_type()),
+                    whole.len(),
+                    packet.payload().len(),
+                ));
             }
         } else if let Ok(packet) = sedsnet::wire_format::unpack_packet(frame) {
-            t.canonical
-                .push((Some(packet.data_type()), frame.len(), packet.payload().len()));
+            t.canonical.push((
+                Some(packet.data_type()),
+                frame.len(),
+                packet.payload().len(),
+            ));
         } else {
             t.canonical.push((None, frame.len(), 0));
         }
@@ -354,14 +359,27 @@ fn report(row: &Row) {
         per(envelope, n),
         per(p2p_headers, n),
         per(d.chunk_header_bytes, n),
-        if d.chunk_frames == 0 { 0.0 } else { per(d.chunk_header_bytes, d.chunk_frames) },
+        if d.chunk_frames == 0 {
+            0.0
+        } else {
+            per(d.chunk_header_bytes, d.chunk_frames)
+        },
         per(d.frames * LINK_HEADER, n),
     );
     // Largest body that fits k radio frames with this per-message overhead.
     let fixed = per(envelope + p2p_headers, n);
-    let chunk_header = if d.chunk_frames == 0 { 0.0 } else { per(d.chunk_header_bytes, d.chunk_frames) };
+    let chunk_header = if d.chunk_frames == 0 {
+        0.0
+    } else {
+        per(d.chunk_header_bytes, d.chunk_frames)
+    };
     let fits: Vec<String> = (2..=7)
-        .map(|k| format!("{k}:{:.0}", k as f64 * (RADIO_FRAME as f64 - chunk_header) - fixed))
+        .map(|k| {
+            format!(
+                "{k}:{:.0}",
+                k as f64 * (RADIO_FRAME as f64 - chunk_header) - fixed
+            )
+        })
         .collect();
     println!("  largest body per k radio frames: {}", fits.join(" "));
     println!(
@@ -369,7 +387,11 @@ fn report(row: &Row) {
         per(u.bytes, n),
         per(u.frames, n),
         acks.len(),
-        if acks.is_empty() { 0.0 } else { per(ack_bytes, acks.len()) },
+        if acks.is_empty() {
+            0.0
+        } else {
+            per(ack_bytes, acks.len())
+        },
     );
 }
 

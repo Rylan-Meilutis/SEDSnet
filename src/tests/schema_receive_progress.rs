@@ -61,7 +61,10 @@ fn frame(v: &serde_json::Value) -> Vec<u8> {
         .map(|b| b.as_u64().unwrap() as u8)
         .collect();
     // Captured from a SEDSnet 6 station and re-encoded (tools/wire_v6_to_v7.py).
-    assert_eq!(legacy.first(), Some(&crate::side_transport::SIDE_TRANSPORT_KIND_CHUNK));
+    assert_eq!(
+        legacy.first(),
+        Some(&crate::side_transport::SIDE_TRANSPORT_KIND_CHUNK)
+    );
     legacy
 }
 #[test]
@@ -306,7 +309,10 @@ fn progressive_catalog_closed_loop_avoids_a_second_full_response() {
         .unwrap()
         .iter()
         .flat_map(|v| {
-            crate::side_transport::test_parse_chunk_frame(&frame(v)).unwrap().3.to_vec()
+            crate::side_transport::test_parse_chunk_frame(&frame(v))
+                .unwrap()
+                .3
+                .to_vec()
         })
         .collect();
     let initial = wire_format::unpack_packet(&canonical).unwrap();

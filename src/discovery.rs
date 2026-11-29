@@ -242,15 +242,23 @@ pub const fn is_discovery_endpoint(ep: DataEndpoint) -> bool {
 /// Keep schema, requests, managed values and application reliability unchanged.
 #[inline]
 pub(crate) const fn is_announcer_bootstrap_type(ty: DataType) -> bool {
-    matches!(ty, DataType::DiscoveryAddress | DataType::DiscoveryAnnounce
-        | DataType::DiscoveryTimeSyncSources | DataType::DiscoveryTopology)
+    matches!(
+        ty,
+        DataType::DiscoveryAddress
+            | DataType::DiscoveryAnnounce
+            | DataType::DiscoveryTimeSyncSources
+            | DataType::DiscoveryTopology
+    )
 }
 
 /// Baseline repair reissues these idempotent network queries. This transport
 /// policy does not cover managed GET, values, commands or application data.
 #[inline]
 pub(crate) const fn is_periodic_discovery_request_type(ty: DataType) -> bool {
-    matches!(ty,DataType::DiscoveryTopologyRequest|DataType::DiscoverySchemaRequest)
+    matches!(
+        ty,
+        DataType::DiscoveryTopologyRequest | DataType::DiscoverySchemaRequest
+    )
 }
 
 /// Returns `true` when the data type is a discovery control packet type.
@@ -1030,24 +1038,40 @@ struct TopologyScratchViews<'a, 'f> {
 }
 impl<'a, 'f> TopologyScratchViews<'a, 'f> {
     fn new(peer_at: &'f dyn Fn(usize) -> Option<TopologyScratchPeer<'a>>) -> Self {
-        Self { peer_at, next_peer: 0, current: None, next_board: 0, finished: false }
+        Self {
+            peer_at,
+            next_peer: 0,
+            current: None,
+            next_board: 0,
+            finished: false,
+        }
     }
 }
 impl<'a> Iterator for TopologyScratchViews<'a, '_> {
     type Item = TopologyScratchView<'a>;
     fn next(&mut self) -> Option<Self::Item> {
-        if self.finished { return None; }
+        if self.finished {
+            return None;
+        }
         loop {
             if let Some((name, endpoints, sources, boards)) = self.current {
                 if boards.is_empty() {
                     self.current = None;
-                    return Some(TopologyScratchView { name, endpoints, sources, connections: &[], backlink: true });
+                    return Some(TopologyScratchView {
+                        name,
+                        endpoints,
+                        sources,
+                        connections: &[],
+                        backlink: true,
+                    });
                 }
                 if let Some(board) = boards.get(self.next_board) {
                     self.next_board += 1;
                     return Some(TopologyScratchView {
-                        name: &board.sender_id, endpoints: &board.reachable_endpoints,
-                        sources: &board.reachable_timesync_sources, connections: &board.connections,
+                        name: &board.sender_id,
+                        endpoints: &board.reachable_endpoints,
+                        sources: &board.reachable_timesync_sources,
+                        connections: &board.connections,
                         backlink: board.sender_id == name,
                     });
                 }
@@ -1056,8 +1080,14 @@ impl<'a> Iterator for TopologyScratchViews<'a, '_> {
             let peer = (self.peer_at)(self.next_peer);
             self.next_peer = self.next_peer.saturating_add(1);
             match peer {
-                Some(peer) => { self.current = Some(peer); self.next_board = 0; }
-                None => { self.finished = true; return None; }
+                Some(peer) => {
+                    self.current = Some(peer);
+                    self.next_board = 0;
+                }
+                None => {
+                    self.finished = true;
+                    return None;
+                }
             }
         }
     }
@@ -1071,20 +1101,30 @@ enum ScratchPriorQuery<'a> {
     Backlink(&'a str),
 }
 #[cfg_attr(not(feature = "std"), inline(never))]
-fn prior_scratch_view_matches(views: TopologyScratchViews<'_, '_>, limit: usize,
-    name: &str, query: ScratchPriorQuery<'_>) -> bool {
+fn prior_scratch_view_matches(
+    views: TopologyScratchViews<'_, '_>,
+    limit: usize,
+    name: &str,
+    query: ScratchPriorQuery<'_>,
+) -> bool {
     for old in views.take(limit) {
-        if old.name != name { continue; }
+        if old.name != name {
+            continue;
+        }
         let matches = match query {
             ScratchPriorQuery::Any => true,
             ScratchPriorQuery::Endpoint(endpoint) => old.endpoints.contains(endpoint),
             ScratchPriorQuery::Source(source) => old.sources.contains(source),
-            ScratchPriorQuery::Connection(connection, sender) =>
-                old.connections.contains(connection) || (old.backlink && connection == sender),
-            ScratchPriorQuery::Backlink(sender) =>
-                old.backlink || old.connections.iter().any(|value| value == sender),
+            ScratchPriorQuery::Connection(connection, sender) => {
+                old.connections.contains(connection) || (old.backlink && connection == sender)
+            }
+            ScratchPriorQuery::Backlink(sender) => {
+                old.backlink || old.connections.iter().any(|value| value == sender)
+            }
         };
-        if matches { return true; }
+        if matches {
+            return true;
+        }
     }
     false
 }
@@ -1128,7 +1168,9 @@ fn topology_snapshot_scratch_impl<'a>(
     // scratch. Overlapping peer catalogs retain each node and field only once.
     let views = TopologyScratchViews::new(peer_at);
     for (index, node) in views.clone().enumerate() {
-        if node.name != sender && !prior_scratch_view_matches(views.clone(), index, node.name, ScratchPriorQuery::Any) {
+        if node.name != sender
+            && !prior_scratch_view_matches(views.clone(), index, node.name, ScratchPriorQuery::Any)
+        {
             nodes = nodes.saturating_add(1);
             graph = graph
                 .saturating_add(node_size)
@@ -1136,13 +1178,23 @@ fn topology_snapshot_scratch_impl<'a>(
             wire = wire.saturating_add(20).saturating_add(node.name.len());
         }
         for endpoint in node.endpoints {
-            if !prior_scratch_view_matches(views.clone(), index, node.name, ScratchPriorQuery::Endpoint(endpoint)) {
+            if !prior_scratch_view_matches(
+                views.clone(),
+                index,
+                node.name,
+                ScratchPriorQuery::Endpoint(endpoint),
+            ) {
                 graph = graph.saturating_add(4);
                 wire = wire.saturating_add(4);
             }
         }
         for source in node.sources {
-            if !prior_scratch_view_matches(views.clone(), index, node.name, ScratchPriorQuery::Source(source)) {
+            if !prior_scratch_view_matches(
+                views.clone(),
+                index,
+                node.name,
+                ScratchPriorQuery::Source(source),
+            ) {
                 graph = graph
                     .saturating_add(string_size)
                     .saturating_add(source.len());
@@ -1151,8 +1203,12 @@ fn topology_snapshot_scratch_impl<'a>(
         }
         for connection in node.connections {
             if connection != node.name
-                && !prior_scratch_view_matches(views.clone(), index, node.name,
-                    ScratchPriorQuery::Connection(connection, sender))
+                && !prior_scratch_view_matches(
+                    views.clone(),
+                    index,
+                    node.name,
+                    ScratchPriorQuery::Connection(connection, sender),
+                )
             {
                 graph = graph
                     .saturating_add(string_size)
@@ -1163,8 +1219,12 @@ fn topology_snapshot_scratch_impl<'a>(
         if node.backlink
             && node.name != sender
             && !node.connections.iter().any(|value| value == sender)
-            && !prior_scratch_view_matches(views.clone(), index, node.name,
-                ScratchPriorQuery::Backlink(sender))
+            && !prior_scratch_view_matches(
+                views.clone(),
+                index,
+                node.name,
+                ScratchPriorQuery::Backlink(sender),
+            )
         {
             graph = graph
                 .saturating_add(string_size)
@@ -2614,6 +2674,6 @@ mod bounded_decode_tests {
     }
 }
 
-#[cfg(all(test,feature="std"))]
-#[path="tests/topology_scratch_sharing_equivalence.rs"]
+#[cfg(all(test, feature = "std"))]
+#[path = "tests/topology_scratch_sharing_equivalence.rs"]
 mod topology_scratch_sharing_equivalence;

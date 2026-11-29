@@ -1,7 +1,7 @@
 //! Compact bundles: round trip, negotiation, mixed old/new routers, fuzzing.
 use super::*;
-use crate::wire_bundle::{BUNDLE_MARKER, frame_bundleable, pack_bundle, unpack_bundle_frames};
 use crate::router::{RouterItem, RouterSideId};
+use crate::wire_bundle::{BUNDLE_MARKER, frame_bundleable, pack_bundle, unpack_bundle_frames};
 use crate::wire_format::{self, ReliableHeader};
 use crate::{MessageClass, MessageDataType, MessageElement, ReliableMode, discovery};
 use std::sync::Mutex;
@@ -35,7 +35,14 @@ fn blob() -> DataType {
     )
 }
 fn packet(t: DataType, sender: &str, ts: u64, payload: Vec<u8>) -> Packet {
-    Packet::new(t, &[DataEndpoint::named("RADIO")], sender, ts, Arc::<[u8]>::from(payload)).unwrap()
+    Packet::new(
+        t,
+        &[DataEndpoint::named("RADIO")],
+        sender,
+        ts,
+        Arc::<[u8]>::from(payload),
+    )
+    .unwrap()
 }
 
 /// A realistic mix: templated-type telemetry, reliable headers, frozen
@@ -45,12 +52,19 @@ fn mixed_frames() -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = Vec::new();
     let ts0 = 1_767_225_607_518u64;
     for i in 0..3u64 {
-        out.push(wire_format::pack_packet(&packet(imu(), "FC", ts0 + i * 20, vec![i as u8; 24])).to_vec());
+        out.push(
+            wire_format::pack_packet(&packet(imu(), "FC", ts0 + i * 20, vec![i as u8; 24]))
+                .to_vec(),
+        );
     }
     out.push(
         wire_format::pack_packet_with_reliable(
             &packet(battery(), "PB", ts0 + 5, vec![1, 2, 3, 4]),
-            ReliableHeader { flags: 0, seq: 77, ack: 3 },
+            ReliableHeader {
+                flags: 0,
+                seq: 77,
+                ack: 3,
+            },
         )
         .to_vec(),
     );
@@ -58,7 +72,11 @@ fn mixed_frames() -> Vec<Vec<u8>> {
     out.push(
         wire_format::pack_packet_with_wire_contract(
             &targeted,
-            Some(ReliableHeader { flags: 0, seq: 78, ack: 0 }),
+            Some(ReliableHeader {
+                flags: 0,
+                seq: 78,
+                ack: 0,
+            }),
             None,
             &[0x1122_3344_5566_7788, 0x99AA_BBCC_DDEE_FF00],
         )
@@ -68,7 +86,11 @@ fn mixed_frames() -> Vec<Vec<u8>> {
     out.push(
         wire_format::pack_packet_with_wire_contract(
             &packet(battery(), "PB", ts0 - 39, vec![8, 8, 8, 8]),
-            Some(ReliableHeader { flags: 0, seq: 79, ack: 0 }),
+            Some(ReliableHeader {
+                flags: 0,
+                seq: 79,
+                ack: 0,
+            }),
             None,
             &[0x1122_3344_5566_7788, 0x99AA_BBCC_DDEE_FF00],
         )
@@ -77,8 +99,11 @@ fn mixed_frames() -> Vec<Vec<u8>> {
     );
     out.push(wire_format::pack_reliable_ack("GS", battery(), ts0 + 1, 77).to_vec());
     out.push(
-        wire_format::pack_packet(&discovery::build_discovery_announce("RF", ts0, &[DataEndpoint::named("RADIO")]).unwrap())
-            .to_vec(),
+        wire_format::pack_packet(
+            &discovery::build_discovery_announce("RF", ts0, &[DataEndpoint::named("RADIO")])
+                .unwrap(),
+        )
+        .to_vec(),
     );
     // Explicit endpoint list (not the schema default) and a large compressible payload.
     let multi = Packet::new(
@@ -97,8 +122,14 @@ fn mixed_frames() -> Vec<Vec<u8>> {
 #[test]
 fn round_trip_rebuilds_every_canonical_frame_byte_for_byte() {
     let frames = mixed_frames();
-    assert!(frames.iter().any(|f| f[0] & 0x01 != 0), "fixture needs a compressed frame");
-    assert!(frames.iter().any(|f| f[0] & 0x60 == 0x40), "fixture needs an endpoint list");
+    assert!(
+        frames.iter().any(|f| f[0] & 0x01 != 0),
+        "fixture needs a compressed frame"
+    );
+    assert!(
+        frames.iter().any(|f| f[0] & 0x60 == 0x40),
+        "fixture needs an endpoint list"
+    );
     for f in &frames {
         assert!(frame_bundleable(f));
     }
@@ -121,12 +152,17 @@ fn round_trip_rebuilds_every_canonical_frame_byte_for_byte() {
 fn bundling_shrinks_a_telemetry_train() {
     let ts0 = 1_767_225_607_518u64;
     let frames: Vec<Vec<u8>> = (0..4u64)
-        .map(|i| wire_format::pack_packet(&packet(imu(), "FC", ts0 + i * 20, vec![i as u8; 24])).to_vec())
+        .map(|i| {
+            wire_format::pack_packet(&packet(imu(), "FC", ts0 + i * 20, vec![i as u8; 24])).to_vec()
+        })
         .collect();
     let refs: Vec<&[u8]> = frames.iter().map(Vec::as_slice).collect();
     let legacy: usize = frames.iter().map(|f| f.len() + 4).sum(); // + UART header each
     let bundled = pack_bundle(&refs).unwrap().len() + 4;
-    assert!(bundled * 4 < legacy * 3, "bundle {bundled} vs legacy {legacy}");
+    assert!(
+        bundled * 4 < legacy * 3,
+        "bundle {bundled} vs legacy {legacy}"
+    );
     // Per record after the first: len, flags, elide, ts delta, nonce delta, payload.
     let one = pack_bundle(&refs[..1]).unwrap().len();
     let two = pack_bundle(&refs[..2]).unwrap().len();
@@ -237,7 +273,10 @@ fn fuzz_decoder_behind_a_valid_crc() {
             }
         }
     }
-    assert!(accepted > 0, "fuzz never reached the record parser's accept path");
+    assert!(
+        accepted > 0,
+        "fuzz never reached the record parser's accept path"
+    );
 }
 
 // ---------------------------------------------------------------- node table
@@ -266,9 +305,14 @@ fn ack_and_battery_frames() -> Vec<Vec<u8>> {
         )
         .unwrap();
         out.push(
-            wire_format::pack_packet_with_wire_contract(&ack, None, None, &[gs, if i == 1 { 0x55AA } else { pb }])
-                .unwrap()
-                .to_vec(),
+            wire_format::pack_packet_with_wire_contract(
+                &ack,
+                None,
+                None,
+                &[gs, if i == 1 { 0x55AA } else { pb }],
+            )
+            .unwrap()
+            .to_vec(),
         );
     }
     out.push(wire_format::pack_packet(&packet(imu(), "PB", ts0 + 9, vec![3; 24])).to_vec());
@@ -288,7 +332,10 @@ fn node_table_indices_round_trip_and_shrink_acks() {
     // Each indexed ACK record: no 16-byte target list, no 5-byte source.
     let one = pack_bundle(&refs[..1]).unwrap().len();
     let legacy = frames[0].len() + 4;
-    assert!(one + 16 <= legacy, "indexed ACK bundle {one} B vs {legacy} B");
+    assert!(
+        one + 16 <= legacy,
+        "indexed ACK bundle {one} B vs {legacy} B"
+    );
 }
 
 /// A receiver whose node table differs drops the bundle; it never guesses.
@@ -318,7 +365,9 @@ fn a_different_node_table_drops_the_bundle() {
 type Frames = Arc<Mutex<Vec<Vec<u8>>>>;
 
 fn opts(bundle: bool) -> RouterSideOptions {
-    let mut o = RouterSideOptions::default().with_small_packet_transport(1024).with_point_to_point();
+    let mut o = RouterSideOptions::default()
+        .with_small_packet_transport(1024)
+        .with_point_to_point();
     o.compact_bundle = bundle;
     o
 }
@@ -348,7 +397,9 @@ fn receiver_node() -> (Router, RouterSideId, Received) {
     let cfg = RouterConfig::new([EndpointHandler::new_packet_handler(
         DataEndpoint::named("RADIO"),
         move |p: &Packet| {
-            log.lock().unwrap().push((p.data_type(), p.payload().to_vec()));
+            log.lock()
+                .unwrap()
+                .push((p.data_type(), p.payload().to_vec()));
             Ok(())
         },
     )])
@@ -359,8 +410,13 @@ fn receiver_node() -> (Router, RouterSideId, Received) {
 }
 
 fn emit(node: &Router, side: RouterSideId, item: &RouterItem) {
-    let handler = node.state.lock().sides[side].as_ref().unwrap().tx_handler.clone();
-    node.call_side_tx_handler(side, &handler, item, false).unwrap();
+    let handler = node.state.lock().sides[side]
+        .as_ref()
+        .unwrap()
+        .tx_handler
+        .clone();
+    node.call_side_tx_handler(side, &handler, item, false)
+        .unwrap();
 }
 
 /// The writer the boards and GS run: bundle consecutive bundleable frames.
@@ -391,12 +447,21 @@ fn a_bundle_side_hands_its_writer_canonical_frames() {
         assert_eq!(tx.side_compact_bundle_active(side), bundle);
         out.lock().unwrap().clear();
         for i in 0..4u64 {
-            emit(&tx, side, &RouterItem::Packet(packet(imu(), "RF", 100 + i, vec![1; 24])));
+            emit(
+                &tx,
+                side,
+                &RouterItem::Packet(packet(imu(), "RF", 100 + i, vec![1; 24])),
+            );
         }
         let frames = out.lock().unwrap().clone();
         assert_eq!(frames.len(), 4);
         assert_eq!(frames.iter().all(|f| frame_bundleable(f)), bundle);
-        assert_eq!(frames.iter().any(|f| crate::side_transport::side_frame_kind(f).is_some()), !bundle);
+        assert_eq!(
+            frames
+                .iter()
+                .any(|f| crate::side_transport::side_frame_kind(f).is_some()),
+            !bundle
+        );
     }
     let (tx, side, _) = sender_node(false);
     tx.set_side_compact_bundle(side, true).unwrap();
@@ -415,7 +480,10 @@ fn routers_deliver_every_packet_through_bundles() {
             _ => packet(imu(), "PB", 1_000 + i * 20 - 50, vec![0xEE; 24]),
         })
         .collect();
-    let mut want: Vec<(DataType, Vec<u8>)> = stream.iter().map(|p| (p.data_type(), p.payload().to_vec())).collect();
+    let mut want: Vec<(DataType, Vec<u8>)> = stream
+        .iter()
+        .map(|p| (p.data_type(), p.payload().to_vec()))
+        .collect();
     want.sort();
     for queued in [false, true] {
         let (tx, tx_side, out) = sender_node(true);

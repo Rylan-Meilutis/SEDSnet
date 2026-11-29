@@ -786,8 +786,8 @@ fn prepared_p2p_inconsistent_packet_name_and_address_never_touch_session() {
         let stream =
             Router::encode_p2p_stream_payload(P2P_STREAM_DATA, a, id, 1, b"mismatched-metadata")
                 .unwrap();
-        let outer =
-            Router::encode_p2p_stream_message("CLIENT_A", address, 91, 90, stream.as_ref()).unwrap();
+        let outer = Router::encode_p2p_stream_message("CLIENT_A", address, 91, 90, stream.as_ref())
+            .unwrap();
         let packet = Packet::new(
             DataType::P2pMessage,
             &[DataEndpoint::Discovery],

@@ -19,7 +19,9 @@ fn full_general_transport_does_not_hide_a_free_receipt_slot() {
     let received = receipt_at.clone();
     let frames = Arc::new(RouterMutex::new(Vec::new()));
     let capture = frames.clone();
-    let options = RouterSideOptions::default().with_small_packet_transport(128).with_point_to_point();
+    let options = RouterSideOptions::default()
+        .with_small_packet_transport(128)
+        .with_point_to_point();
     let side = node.add_side_packed_with_priority_and_options(
         "finite-transport",
         move |bytes, priority| {
@@ -291,7 +293,9 @@ fn schema_response_partial_fragments_survive_bursts_and_refresh_only_at_start() 
             capture.lock().push(bytes.to_vec());
             Ok(())
         },
-        RouterSideOptions::default().with_small_packet_transport(128).with_point_to_point(),
+        RouterSideOptions::default()
+            .with_small_packet_transport(128)
+            .with_point_to_point(),
     );
     let request = discovery::build_discovery_schema_request("PEER", 1).unwrap();
     router
@@ -456,7 +460,9 @@ fn coalesced_restarts_receive_full_headers_after_pending_dispatch() {
         RouterConfig::default().with_sender("DAQ"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     ));
-    let opts = RouterSideOptions::default().with_small_packet_transport(0).with_point_to_point();
+    let opts = RouterSideOptions::default()
+        .with_small_packet_transport(0)
+        .with_point_to_point();
     let callback_opts = opts.clone();
     let callback_app = application.clone();
     let side_index = Arc::new(AtomicUsize::new(usize::MAX));
@@ -637,14 +643,19 @@ fn refused_reliable_replay_keeps_priority_ahead_of_partial_schema() {
                 capture.lock().push(bytes.to_vec());
                 Ok(())
             },
-            RouterSideOptions::default().with_small_packet_transport(192).with_point_to_point(),
+            RouterSideOptions::default()
+                .with_small_packet_transport(192)
+                .with_point_to_point(),
         );
         let catalog = discovery::build_discovery_schema("GS", 0).unwrap();
         assert!(matches!(
             router.send_reliable_to_side(side, RouterItem::Packet(catalog.clone()), false),
             Err(TelemetryError::Io(_))
         ));
-        assert_eq!(frames.lock()[0][0], crate::side_transport::SIDE_TRANSPORT_KIND_CHUNK);
+        assert_eq!(
+            frames.lock()[0][0],
+            crate::side_transport::SIDE_TRANSPORT_KIND_CHUNK
+        );
         router
             .tx_queue_item_with_flags(
                 RouterTxItem::ToSide {
@@ -765,7 +776,9 @@ fn refused_ordinary_turn_survives_until_admission_during_partial_schema() {
             capture.lock().push(bytes.to_vec());
             Ok(())
         },
-        RouterSideOptions::default().with_small_packet_transport(192).with_point_to_point(),
+        RouterSideOptions::default()
+            .with_small_packet_transport(192)
+            .with_point_to_point(),
     );
     let catalog = discovery::build_discovery_schema("RF", 0).unwrap();
     assert!(matches!(
@@ -811,7 +824,9 @@ fn refused_ordinary_turn_survives_until_admission_during_partial_schema() {
     let decode_side = decoder.add_side_packed_with_options(
         "trace",
         |_| Ok(()),
-        RouterSideOptions::default().with_small_packet_transport(192).with_point_to_point(),
+        RouterSideOptions::default()
+            .with_small_packet_transport(192)
+            .with_point_to_point(),
     );
     let mut delivered = false;
     for frame in frames.lock().iter() {
@@ -1060,7 +1075,9 @@ fn one_partial_schema_request_completes_without_inventing_another_generation() {
                 capture.lock().push(bytes.to_vec());
                 Ok(())
             },
-            RouterSideOptions::default().with_small_packet_transport(192).with_point_to_point(),
+            RouterSideOptions::default()
+                .with_small_packet_transport(192)
+                .with_point_to_point(),
         );
         let request = discovery::build_discovery_schema_request("PEER", 1000).unwrap();
         node.learn_discovery_packet(&request, Some(side), true)
@@ -1114,7 +1131,9 @@ fn one_partial_schema_request_completes_without_inventing_another_generation() {
         let rx = decoder.add_side_packed_with_options(
             "trace",
             |_| Ok(()),
-            RouterSideOptions::default().with_small_packet_transport(192).with_point_to_point(),
+            RouterSideOptions::default()
+                .with_small_packet_transport(192)
+                .with_point_to_point(),
         );
         let mut catalogs = 0;
         for frame in frames.lock().iter() {
@@ -1270,7 +1289,9 @@ fn lost_partial_schema_owner_can_recover_after_clear_eviction_or_readmission_fai
                 }
                 Ok(())
             },
-            RouterSideOptions::default().with_small_packet_transport(192).with_point_to_point(),
+            RouterSideOptions::default()
+                .with_small_packet_transport(192)
+                .with_point_to_point(),
         );
         let request = discovery::build_discovery_schema_request("PEER", 1000).unwrap();
         node.learn_discovery_packet(&request, Some(side), true)

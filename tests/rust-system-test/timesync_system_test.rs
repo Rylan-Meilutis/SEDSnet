@@ -8,10 +8,9 @@ mod timesync_system_test {
     use sedsnet::packet::Packet;
     use sedsnet::router::{Clock, EndpointHandler, Router, RouterConfig};
     use sedsnet::timesync::{
-        encode_v2_receive_word, encode_v2_transmit_word,
         PartialNetworkTime, TimeSyncConfig, TimeSyncRole, TimeSyncTracker,
         build_timesync_announce_with_sender, build_timesync_request, build_timesync_response,
-        compute_offset_delay,
+        compute_offset_delay, encode_v2_receive_word, encode_v2_transmit_word,
     };
     use sedsnet::wire_format;
     use sedsnet::{MessageClass, MessageDataType, MessageElement, ReliableMode};
@@ -501,7 +500,9 @@ mod timesync_system_test {
             .unwrap()
         };
         let (seq2, cookie2) = request_seqs.lock().unwrap()[1];
-        router.rx(&respond(seq2, cookie2, 1_700_000_001_550, None)).unwrap();
+        router
+            .rx(&respond(seq2, cookie2, 1_700_000_001_550, None))
+            .unwrap();
         now.store(2_600, Ordering::SeqCst);
         // SRC_B keeps announcing (1 s source timeout); its next request goes out.
         let again_b = build_timesync_announce_with_sender("SRC_B", 2, 1_700_000_002_650).unwrap();
@@ -511,7 +512,12 @@ mod timesync_system_test {
         assert_ne!(seq3, seq2);
         let before_response = router.network_time_ms().expect("network time unavailable");
         router
-            .rx(&respond(seq3, cookie3, 1_700_000_002_650, Some((seq2, 1_700_000_001_550))))
+            .rx(&respond(
+                seq3,
+                cookie3,
+                1_700_000_002_650,
+                Some((seq2, 1_700_000_001_550)),
+            ))
             .unwrap();
         now.store(2_700, Ordering::SeqCst);
         let after_response = router.network_time_ms().expect("network time unavailable");

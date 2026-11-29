@@ -129,7 +129,8 @@ fn shared_bus_switches_to_canonical_frames_without_forgetting_rx_dictionary() {
     // Address17 publishers alone must not change point-to-point framing.
     for peer in ["PEER_A", "PEER_B"] {
         let announcement = crate::discovery::build_discovery_announce(peer, 0, &[]).unwrap();
-        node.receive_physical_announcement(announcement, side).unwrap();
+        node.receive_physical_announcement(announcement, side)
+            .unwrap();
     }
     for _ in 0..64 {
         let mut frames = node

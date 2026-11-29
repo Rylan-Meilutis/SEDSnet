@@ -837,15 +837,33 @@ fn runtime_stats_snapshot_to_pydict(
         snap.reliable.end_to_end_acked_cache_count,
     )?;
     let exhausted = PyDict::new(py);
-    exhausted.set_item("end_to_end_ordered", snap.reliable.exhausted.end_to_end_ordered)?;
-    exhausted.set_item("end_to_end_unordered", snap.reliable.exhausted.end_to_end_unordered)?;
+    exhausted.set_item(
+        "end_to_end_ordered",
+        snap.reliable.exhausted.end_to_end_ordered,
+    )?;
+    exhausted.set_item(
+        "end_to_end_unordered",
+        snap.reliable.exhausted.end_to_end_unordered,
+    )?;
     exhausted.set_item("hop_ordered", snap.reliable.exhausted.hop_ordered)?;
     exhausted.set_item("hop_unordered", snap.reliable.exhausted.hop_unordered)?;
     for (key, value) in [
-        ("silent_owner_retired_ordered", snap.reliable.exhausted.silent_owner_retired_ordered),
-        ("silent_owner_retired_unordered", snap.reliable.exhausted.silent_owner_retired_unordered),
-        ("silent_owner_completed_ordered", snap.reliable.exhausted.silent_owner_completed_ordered),
-        ("silent_owner_completed_unordered", snap.reliable.exhausted.silent_owner_completed_unordered),
+        (
+            "silent_owner_retired_ordered",
+            snap.reliable.exhausted.silent_owner_retired_ordered,
+        ),
+        (
+            "silent_owner_retired_unordered",
+            snap.reliable.exhausted.silent_owner_retired_unordered,
+        ),
+        (
+            "silent_owner_completed_ordered",
+            snap.reliable.exhausted.silent_owner_completed_ordered,
+        ),
+        (
+            "silent_owner_completed_unordered",
+            snap.reliable.exhausted.silent_owner_completed_unordered,
+        ),
     ] {
         exhausted.set_item(key, value)?;
     }
@@ -864,7 +882,10 @@ fn runtime_stats_snapshot_to_pydict(
 
     out.set_item("total_handler_failures", snap.total_handler_failures)?;
     out.set_item("total_handler_retries", snap.total_handler_retries)?;
-    out.set_item("timesync_sub_minimum_rejects", snap.timesync_sub_minimum_rejects)?;
+    out.set_item(
+        "timesync_sub_minimum_rejects",
+        snap.timesync_sub_minimum_rejects,
+    )?;
     Ok(out.unbind())
 }
 
@@ -2179,8 +2200,16 @@ impl PyRouter {
     /// `("newer_epoch", since_ms)` (ms since this node first heard of a newer
     /// epoch), `("older_epoch", None)`, `("no_time", None)`.
     #[cfg(feature = "timesync")]
-    fn network_stamp_age_ms(&self, time_epoch: u16, timestamp_ms: u64) -> (&'static str, Option<i64>) {
-        match self.inner.as_ref().network_stamp_age_ms(time_epoch, timestamp_ms) {
+    fn network_stamp_age_ms(
+        &self,
+        time_epoch: u16,
+        timestamp_ms: u64,
+    ) -> (&'static str, Option<i64>) {
+        match self
+            .inner
+            .as_ref()
+            .network_stamp_age_ms(time_epoch, timestamp_ms)
+        {
             crate::timesync::NetworkStampAge::Age(age) => ("age", Some(age)),
             crate::timesync::NetworkStampAge::NewerEpoch { since_ms } => {
                 ("newer_epoch", Some(since_ms.min(i64::MAX as u64) as i64))
@@ -2193,10 +2222,19 @@ impl PyRouter {
     /// Command-validity window: the stamp is at most `max_age_ms` old and at
     /// most `max_ahead_ms` ahead of this node's network time, across steps.
     #[cfg(feature = "timesync")]
-    fn network_stamp_is_fresh(&self, time_epoch: u16, timestamp_ms: u64, max_age_ms: u64, max_ahead_ms: u64) -> bool {
-        self.inner
-            .as_ref()
-            .network_stamp_is_fresh(time_epoch, timestamp_ms, max_age_ms, max_ahead_ms)
+    fn network_stamp_is_fresh(
+        &self,
+        time_epoch: u16,
+        timestamp_ms: u64,
+        max_age_ms: u64,
+        max_ahead_ms: u64,
+    ) -> bool {
+        self.inner.as_ref().network_stamp_is_fresh(
+            time_epoch,
+            timestamp_ms,
+            max_age_ms,
+            max_ahead_ms,
+        )
     }
 
     /// Raise this node's time-base epoch to at least `min_epoch` (no clock
@@ -2215,8 +2253,14 @@ impl PyRouter {
     /// Change the step threshold / reference slew rate in place (None keeps).
     #[cfg(feature = "timesync")]
     #[pyo3(signature = (step_threshold_ms=None, reference_slew_ppm=None))]
-    fn set_timesync_step_policy(&self, step_threshold_ms: Option<u64>, reference_slew_ppm: Option<u32>) -> bool {
-        self.inner.as_ref().set_timesync_step_policy(step_threshold_ms, reference_slew_ppm)
+    fn set_timesync_step_policy(
+        &self,
+        step_threshold_ms: Option<u64>,
+        reference_slew_ppm: Option<u32>,
+    ) -> bool {
+        self.inner
+            .as_ref()
+            .set_timesync_step_policy(step_threshold_ms, reference_slew_ppm)
     }
 
     /// Time sync quality as a dict, or None when time sync is not configured.
@@ -2226,19 +2270,28 @@ impl PyRouter {
             return Ok(None);
         };
         let out = PyDict::new(py);
-        out.set_item("state", match st.state {
-            crate::timesync_discipline::SyncState::Unsynced => "unsynced",
-            crate::timesync_discipline::SyncState::Acquiring => "acquiring",
-            crate::timesync_discipline::SyncState::Locked => "locked",
-            crate::timesync_discipline::SyncState::Holdover => "holdover",
-        })?;
+        out.set_item(
+            "state",
+            match st.state {
+                crate::timesync_discipline::SyncState::Unsynced => "unsynced",
+                crate::timesync_discipline::SyncState::Acquiring => "acquiring",
+                crate::timesync_discipline::SyncState::Locked => "locked",
+                crate::timesync_discipline::SyncState::Holdover => "holdover",
+            },
+        )?;
         out.set_item("synced", st.state.is_synced())?;
         out.set_item("stratum", st.stratum)?;
         out.set_item("is_reference", st.is_reference)?;
-        out.set_item("error_bound_ns", (st.error_bound_ns != u64::MAX).then_some(st.error_bound_ns))?;
+        out.set_item(
+            "error_bound_ns",
+            (st.error_bound_ns != u64::MAX).then_some(st.error_bound_ns),
+        )?;
         out.set_item("offset_ns", st.offset_ns)?;
         out.set_item("rate_ppb", st.rate_ppb)?;
-        out.set_item("last_sample_age_ms", (st.last_sample_age_ms != u64::MAX).then_some(st.last_sample_age_ms))?;
+        out.set_item(
+            "last_sample_age_ms",
+            (st.last_sample_age_ms != u64::MAX).then_some(st.last_sample_age_ms),
+        )?;
         out.set_item("epoch", st.epoch)?;
         out.set_item("newest_seen_epoch", st.newest_seen_epoch)?;
         out.set_item("holding", st.holding)?;

@@ -274,10 +274,11 @@ mod tests {
         let stepped = make(plain).with_time_epoch(3);
         assert!(packet_owner(&stepped, 0).is_some());
         assert!(packed_owner(&wire_format::pack_packet(&stepped), 0).is_some());
-        let template =
-            crate::side_transport::extract_side_header_template(&wire_format::pack_packet(&stepped))
-                .unwrap()
-                .template;
+        let template = crate::side_transport::extract_side_header_template(
+            &wire_format::pack_packet(&stepped),
+        )
+        .unwrap()
+        .template;
         assert!(compact_incoming(&template).is_some());
         let packet = make(reliable);
         assert!(packet_owner(&packet, 0).is_none());

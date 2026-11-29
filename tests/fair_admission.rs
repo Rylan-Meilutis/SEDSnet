@@ -190,7 +190,9 @@ fn compact_report_pressure(ep: sedsnet::config::DataEndpoint, ty: sedsnet::confi
             output.lock().unwrap().push(bytes.to_vec());
             Ok(())
         },
-        RouterSideOptions::default().with_small_packet_transport(128).with_point_to_point(),
+        RouterSideOptions::default()
+            .with_small_packet_transport(128)
+            .with_point_to_point(),
     );
     sender.tx(packet("VALVE_COMPACT", 0, 0.0)).unwrap();
     sender.tx(packet("VALVE_COMPACT", 12, 3.0)).unwrap();
@@ -217,7 +219,9 @@ fn compact_report_pressure(ep: sedsnet::config::DataEndpoint, ty: sedsnet::confi
     let side = router.add_side_packed_with_options(
         "can",
         |_| Ok(()),
-        RouterSideOptions::default().with_small_packet_transport(128).with_point_to_point(),
+        RouterSideOptions::default()
+            .with_small_packet_transport(128)
+            .with_point_to_point(),
     );
     router.rx_packed_from_side(&full, side).unwrap();
     seen.lock().unwrap().clear();
@@ -251,7 +255,9 @@ fn compact_report_pressure(ep: sedsnet::config::DataEndpoint, ty: sedsnet::confi
     let input = relay.add_side_packed_with_options(
         "can",
         |_| Ok(()),
-        RelaySideOptions::default().with_small_packet_transport(128).with_point_to_point(),
+        RelaySideOptions::default()
+            .with_small_packet_transport(128)
+            .with_point_to_point(),
     );
     let output_side = relay.add_side_packet("pico", move |p| {
         if p.data_type() == ty {

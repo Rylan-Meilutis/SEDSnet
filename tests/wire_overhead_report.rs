@@ -11,8 +11,12 @@
 
 use sedsnet::config::{DataEndpoint, DataType};
 use sedsnet::packet::Packet;
-use sedsnet::router::{EndpointHandler, Router, RouterConfig, RouterSideId, RouterSideOptions, SideTransportProfile};
-use sedsnet::wire_format::{ReliableHeader, pack_packet, pack_packet_with_reliable, pack_reliable_ack};
+use sedsnet::router::{
+    EndpointHandler, Router, RouterConfig, RouterSideId, RouterSideOptions, SideTransportProfile,
+};
+use sedsnet::wire_format::{
+    ReliableHeader, pack_packet, pack_packet_with_reliable, pack_reliable_ack,
+};
 use sedsnet::{MessageClass, MessageDataType, MessageElement, ReliableMode};
 use std::collections::VecDeque;
 use std::sync::{
@@ -78,7 +82,11 @@ fn vector_packet(ts: u64) -> Packet {
 }
 
 fn words(values: &[u64]) -> Arc<[u8]> {
-    values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>().into()
+    values
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect::<Vec<_>>()
+        .into()
 }
 
 fn timesync_packet(ty: DataType, payload: Arc<[u8]>) -> Packet {
@@ -94,10 +102,16 @@ fn canonical_rows() -> Vec<(&'static str, usize, usize)> {
     let mut rows = Vec::new();
     let v = vector_packet(NOW_MS);
     rows.push(("telemetry f32x3", pack_packet(&v).len(), v.payload().len()));
-    let cmd = Packet::new(s.command, &[s.actuator], "NODE_B", NOW_MS, Arc::from([1u8, 0]))
-        .unwrap()
-        .with_nonce(0)
-        .with_time_epoch(1);
+    let cmd = Packet::new(
+        s.command,
+        &[s.actuator],
+        "NODE_B",
+        NOW_MS,
+        Arc::from([1u8, 0]),
+    )
+    .unwrap()
+    .with_nonce(0)
+    .with_time_epoch(1);
     let rel = ReliableHeader {
         flags: 0,
         seq: 42,
@@ -118,13 +132,21 @@ fn canonical_rows() -> Vec<(&'static str, usize, usize)> {
         pack_reliable_ack("NODE_A", s.command, NOW_MS, 42).len(),
         0,
     ));
-    let announce = timesync_packet(DataType::TimeSyncAnnounce, words(&[0x8000_0000_0001_0203, NOW_MS]));
+    let announce = timesync_packet(
+        DataType::TimeSyncAnnounce,
+        words(&[0x8000_0000_0001_0203, NOW_MS]),
+    );
     rows.push(("time sync announce", pack_packet(&announce).len(), 16));
     let request = timesync_packet(DataType::TimeSyncRequest, words(&[17, 123_456]));
     rows.push(("time sync request", pack_packet(&request).len(), 16));
     let response = timesync_packet(
         DataType::TimeSyncResponse,
-        words(&[17, 123_456, (1 << 63) | (NOW_MS * 1000 - 3), (5 << 56) | (NOW_MS * 1000 - 900)]),
+        words(&[
+            17,
+            123_456,
+            (1 << 63) | (NOW_MS * 1000 - 3),
+            (5 << 56) | (NOW_MS * 1000 - 900),
+        ]),
     );
     rows.push(("time sync response", pack_packet(&response).len(), 32));
     rows
@@ -197,11 +219,15 @@ impl Pair {
         for _ in 0..ms {
             self.clock.fetch_add(1, Ordering::Relaxed);
             loop {
-                let Some(frame) = self.a_out.lock().unwrap().pop_front() else { break };
+                let Some(frame) = self.a_out.lock().unwrap().pop_front() else {
+                    break;
+                };
                 let _ = self.b.rx_packed_from_side(&frame, self.b_side);
             }
             loop {
-                let Some(frame) = self.b_out.lock().unwrap().pop_front() else { break };
+                let Some(frame) = self.b_out.lock().unwrap().pop_front() else {
+                    break;
+                };
                 let _ = self.a.rx_packed_from_side(&frame, self.a_side);
             }
             for r in [&self.a, &self.b] {
@@ -237,8 +263,14 @@ fn templated_bytes_per_packet(count: usize) -> (f64, usize, usize) {
         .collect();
     let mut sent = 0;
     for _ in 0..count {
-        let pkt = Packet::new(s.vector, &[s.sink], "NODE_A", p.clock.load(Ordering::Relaxed), Arc::from(payload.clone()))
-            .unwrap();
+        let pkt = Packet::new(
+            s.vector,
+            &[s.sink],
+            "NODE_A",
+            p.clock.load(Ordering::Relaxed),
+            Arc::from(payload.clone()),
+        )
+        .unwrap();
         p.a.tx(pkt).unwrap();
         sent += 1;
         p.pump(100, false);
@@ -292,7 +324,10 @@ fn wire_overhead_table() {
     }
     println!("--- canonical frames (shared CAN bus) ---");
     for (name, len, payload) in canonical_rows() {
-        println!("{name:44} {len:4} B  (payload {payload:3}, overhead {:3})", len - payload);
+        println!(
+            "{name:44} {len:4} B  (payload {payload:3}, overhead {:3})",
+            len - payload
+        );
     }
     let (templated, frames, largest) = templated_bytes_per_packet(90);
     println!("--- point-to-point templated link (UART / radio frames) ---");
@@ -339,8 +374,18 @@ fn wire_overhead_table() {
     );
     // Budgets (SEDSnet 7): fail on a regression.
     let rows = canonical_rows();
-    assert!(rows[0].1 <= 37, "telemetry canonical frame grew: {}", rows[0].1);
-    assert!(templated <= 23.0, "templated telemetry grew: {templated:.2} B");
+    assert!(
+        rows[0].1 <= 37,
+        "telemetry canonical frame grew: {}",
+        rows[0].1
+    );
+    assert!(
+        templated <= 23.0,
+        "templated telemetry grew: {templated:.2} B"
+    );
     assert!(per_record <= 15.5, "bundle record grew: {per_record:.2} B");
-    assert!(bundled >= 42, "radio turn holds only {bundled} bundled packets");
+    assert!(
+        bundled >= 42,
+        "radio turn holds only {bundled} bundled packets"
+    );
 }

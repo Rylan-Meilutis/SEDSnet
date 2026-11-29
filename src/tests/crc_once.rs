@@ -102,8 +102,14 @@ fn bridge(egress_busy: bool, local_handler: bool) -> Node {
 fn frame(ty: &str, sender: &str, timestamp: u64) -> Arc<[u8]> {
     let ty = DataType::try_named(ty).unwrap();
     let len = crate::get_needed_message_size(ty);
-    let packet =
-        Packet::new(ty, &[sd(), radio()], sender, timestamp, Arc::from(vec![0x5A; len])).unwrap();
+    let packet = Packet::new(
+        ty,
+        &[sd(), radio()],
+        sender,
+        timestamp,
+        Arc::from(vec![0x5A; len]),
+    )
+    .unwrap();
     wire_format::pack_packet(&packet)
 }
 
@@ -150,7 +156,9 @@ fn retained_reliable_frames_are_not_rehashed_while_awaiting_receipts() {
     let (calls_before, _) = crate::crc32::counters::snapshot();
     let before = verifications();
     for i in 0..3 {
-        n.node.log_ts(ty, 2000 + i, &[1.0f32, 2.0, i as f32]).unwrap();
+        n.node
+            .log_ts(ty, 2000 + i, &[1.0f32, 2.0, i as f32])
+            .unwrap();
     }
     // Let every new frame go out once.
     for _ in 0..4 {
@@ -171,9 +179,16 @@ fn retained_reliable_frames_are_not_rehashed_while_awaiting_receipts() {
         n.time.fetch_add(1, Ordering::Relaxed);
         let _ = n.node.process_all_queues();
     }
-    assert_eq!(n.egress_frames.lock().unwrap().len(), sent, "no retransmission yet");
     assert_eq!(
-        (verifications() - before, crate::crc32::counters::snapshot().0 - calls_mid),
+        n.egress_frames.lock().unwrap().len(),
+        sent,
+        "no retransmission yet"
+    );
+    assert_eq!(
+        (
+            verifications() - before,
+            crate::crc32::counters::snapshot().0 - calls_mid
+        ),
         (0, 0),
         "(verifications, CRCs while polling): locally built frames ({built} CRCs \
          to build and send) are never re-verified or re-hashed"
@@ -194,7 +209,11 @@ fn delivered_and_forwarded_frame_is_crc_checked_exactly_once() {
             n.node.rx_packed_from_side(&bytes, n.ingress).unwrap();
         }
         poll(&n, POLLS);
-        assert_eq!(n.local_hits.load(Ordering::Relaxed), hits + 1, "delivered locally");
+        assert_eq!(
+            n.local_hits.load(Ordering::Relaxed),
+            hits + 1,
+            "delivered locally"
+        );
         assert!(battery_frames(&n) > sent, "forwarded, queued={queued}");
         assert_eq!(verifications() - before, 1, "queued={queued}");
     }
@@ -215,7 +234,10 @@ fn assert_nothing_admitted(n: &Node, path: &str) {
     let st = n.node.state.lock();
     assert_eq!(st.received_queue.len(), 0, "{path}: queued");
     assert!(
-        n.node.isr_rx_queue.as_ref().is_none_or(|q| q.try_lock().is_ok_and(|q| q.is_empty())),
+        n.node
+            .isr_rx_queue
+            .as_ref()
+            .is_none_or(|q| q.try_lock().is_ok_and(|q| q.is_empty())),
         "{path}: ISR queued"
     );
 }
@@ -253,33 +275,53 @@ fn corrupted_frames_are_rejected_at_every_ingress() {
     let mut paths: Vec<(&str, &[u8], Ingress)> = vec![
         ("rx_packed", &bad, |n, b| n.node.rx_packed(b)),
         ("rx_packed_queue", &bad, |n, b| n.node.rx_packed_queue(b)),
-        ("rx_packed_queue_isr", &bad, |n, b| n.node.rx_packed_queue_isr(b)),
-        ("rx_packed_from_side", &bad, |n, b| n.node.rx_packed_from_side(b, n.ingress)),
+        ("rx_packed_queue_isr", &bad, |n, b| {
+            n.node.rx_packed_queue_isr(b)
+        }),
+        ("rx_packed_from_side", &bad, |n, b| {
+            n.node.rx_packed_from_side(b, n.ingress)
+        }),
         ("rx_packed_queue_from_side", &bad, |n, b| {
             n.node.rx_packed_queue_from_side(b, n.ingress)
         }),
         ("rx_packed_queue_from_side_isr", &bad, |n, b| {
             n.node.rx_packed_queue_from_side_isr(b, n.ingress)
         }),
-        ("side FULL", &full, |n, b| n.node.rx_packed_from_side(b, n.ingress)),
-        ("side FULL queued", &full, |n, b| n.node.rx_packed_queue_from_side(b, n.ingress)),
-        ("side wrapper", &wrapper, |n, b| n.node.rx_packed_from_side(b, n.ingress)),
+        ("side FULL", &full, |n, b| {
+            n.node.rx_packed_from_side(b, n.ingress)
+        }),
+        ("side FULL queued", &full, |n, b| {
+            n.node.rx_packed_queue_from_side(b, n.ingress)
+        }),
+        ("side wrapper", &wrapper, |n, b| {
+            n.node.rx_packed_from_side(b, n.ingress)
+        }),
         ("chunks", &chunks[0], |n, b| {
             n.node.rx_packed_from_side(b, n.ingress)?;
-            n.node.rx_packed_from_side(&corrupt_chunk_tail(b), n.ingress)
+            n.node
+                .rx_packed_from_side(&corrupt_chunk_tail(b), n.ingress)
         }),
         ("chunks queued", &chunks[0], |n, b| {
             n.node.rx_packed_queue_from_side(b, n.ingress)?;
-            n.node.rx_packed_queue_from_side(&corrupt_chunk_tail(b), n.ingress)
+            n.node
+                .rx_packed_queue_from_side(&corrupt_chunk_tail(b), n.ingress)
         }),
         ("tx_packed", &bad, |n, b| n.node.tx_packed(Arc::from(b))),
-        ("tx_packed_queue", &bad, |n, b| n.node.tx_packed_queue(Arc::from(b))),
+        ("tx_packed_queue", &bad, |n, b| {
+            n.node.tx_packed_queue(Arc::from(b))
+        }),
     ];
     // Compact bundles exist only with that feature.
     #[cfg(feature = "compact-bundle")]
     paths.extend([
-        ("bundle", &bundle[..], (|n, b| n.node.rx_packed_from_side(b, n.ingress)) as Ingress),
-        ("bundle queued", &bundle[..], |n, b| n.node.rx_packed_queue_from_side(b, n.ingress)),
+        (
+            "bundle",
+            &bundle[..],
+            (|n, b| n.node.rx_packed_from_side(b, n.ingress)) as Ingress,
+        ),
+        ("bundle queued", &bundle[..], |n, b| {
+            n.node.rx_packed_queue_from_side(b, n.ingress)
+        }),
     ]);
     // The second chunk is looked up by content rather than captured.
     CHUNK_TAIL.with(|tail| *tail.borrow_mut() = chunks[1].clone());
@@ -292,8 +334,7 @@ fn corrupted_frames_are_rejected_at_every_ingress() {
         let n = bridge(false, true);
         let intact: Vec<u8> = match path {
             "side FULL" | "side FULL queued" | "side wrapper" => {
-                crate::side_transport::encode_full_frame(&good, 1, 0, 0)
-                .to_vec()
+                crate::side_transport::encode_full_frame(&good, 1, 0, 0).to_vec()
             }
             #[cfg(feature = "compact-bundle")]
             "bundle" | "bundle queued" => crate::wire_bundle::pack_bundle(&[&good]).unwrap(),
@@ -321,10 +362,17 @@ fn corrupted_frames_are_rejected_at_every_ingress() {
     });
     assert!(relay.rx_packed_from_side(a, &bad).is_err());
     let _ = relay.process_all_queues();
-    assert_eq!(out.load(Ordering::Relaxed), 0, "relay forwarded a corrupted frame");
+    assert_eq!(
+        out.load(Ordering::Relaxed),
+        0,
+        "relay forwarded a corrupted frame"
+    );
     relay.rx_packed_from_side(a, &good).unwrap();
     let _ = relay.process_all_queues();
-    assert!(out.load(Ordering::Relaxed) > 0, "relay forwards the intact frame");
+    assert!(
+        out.load(Ordering::Relaxed) > 0,
+        "relay forwards the intact frame"
+    );
 }
 
 std::thread_local! {

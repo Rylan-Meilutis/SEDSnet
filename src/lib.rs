@@ -170,8 +170,8 @@ mod c_api;
 pub mod config;
 pub mod crc32;
 pub mod crypto;
-pub mod diagnostics;
 mod diag_text;
+pub mod diagnostics;
 pub mod discovery;
 mod lock;
 mod macros;
@@ -179,10 +179,10 @@ pub mod memory_admission;
 pub mod packet;
 mod payload_codec;
 // zstd internals SEDSnet never enables; see the module for the contract.
+mod shared_bytes;
 #[cfg(feature = "zstd-lean")]
 #[allow(non_snake_case)]
 mod zstd_lean;
-mod shared_bytes;
 pub use shared_bytes::SharedBytes;
 #[cfg(feature = "compact-packet-store")]
 pub mod packet_store;
@@ -190,18 +190,18 @@ mod queue;
 pub mod relay;
 pub mod router;
 pub mod routing_config;
-mod side_transport;
 pub mod side_peek;
+mod side_transport;
 #[cfg(any(test, all(feature = "embedded", not(feature = "std"))))]
 mod small_map;
 // Crate-internal ordered tables. Embedded no_std builds use one sorted-`Vec`
 // implementation instead of monomorphizing B-tree code per key/value pair (a
 // large flash cost); desktop/std production builds keep `BTreeMap`/`BTreeSet`.
 // Tests use the embedded variant so its behavior is exercised on the host.
-#[cfg(any(test, all(feature = "embedded", not(feature = "std"))))]
-pub(crate) use small_map::{SmallMap as OrdMap, SmallSet as OrdSet};
 #[cfg(not(any(test, all(feature = "embedded", not(feature = "std")))))]
 pub(crate) use alloc::collections::{BTreeMap as OrdMap, BTreeSet as OrdSet};
+#[cfg(any(test, all(feature = "embedded", not(feature = "std"))))]
+pub(crate) use small_map::{SmallMap as OrdMap, SmallSet as OrdSet};
 mod small_payload;
 mod small_sort;
 #[cfg(feature = "timesync")]
@@ -210,9 +210,9 @@ pub mod timesync;
 pub mod timesync_discipline;
 mod type_stats;
 mod varint;
-pub mod wire_format;
 #[cfg(feature = "compact-bundle")]
 pub mod wire_bundle;
+pub mod wire_format;
 // ============================================================================
 //  Schema-derived global constants
 // ============================================================================

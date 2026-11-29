@@ -96,7 +96,16 @@ impl Sim {
             nodes.push(node);
             applied.push(seen);
         }
-        let mut sim = Self { now, nodes, sides: Vec::new(), ty, ep, applied, relayed: 0, mute: Vec::new() };
+        let mut sim = Self {
+            now,
+            nodes,
+            sides: Vec::new(),
+            ty,
+            ep,
+            applied,
+            relayed: 0,
+            mute: Vec::new(),
+        };
         // Neither hop runs hop-by-hop receipts: delivery is end to end, as on
         // a gateway between a polled serial link and a CAN FD bus.
         for (node, name, opts) in [
@@ -117,7 +126,12 @@ impl Sim {
                 },
                 opts,
             );
-            sim.sides.push(Side { node, id, out, peers: Vec::new() });
+            sim.sides.push(Side {
+                node,
+                id,
+                out,
+                peers: Vec::new(),
+            });
         }
         sim.sides[0].peers = vec![1];
         sim.sides[1].peers = vec![0];
@@ -175,13 +189,21 @@ impl Sim {
 
     fn write(&mut self, value: u8) {
         let ts = self.now.load(Ordering::SeqCst);
-        let pkt = Packet::new(self.ty, &[self.ep], NAMES[WRITER], ts, Arc::<[u8]>::from([value]))
-            .unwrap();
+        let pkt = Packet::new(
+            self.ty,
+            &[self.ep],
+            NAMES[WRITER],
+            ts,
+            Arc::<[u8]>::from([value]),
+        )
+        .unwrap();
         self.nodes[WRITER].set_network_variable(pkt).unwrap();
     }
 
     fn value(&self, node: usize) -> Option<u8> {
-        self.nodes[node].cached_managed_variable(self.ty).map(|p| p.payload()[0])
+        self.nodes[node]
+            .cached_managed_variable(self.ty)
+            .map(|p| p.payload()[0])
     }
 
     fn applied(&self, node: usize) -> Vec<u8> {
@@ -206,10 +228,21 @@ fn burst_values(spacing_ms: u64, values: &[u8]) {
         }
     }
     sim.run(10_000);
-    let report: Vec<_> = (1..NAMES.len()).map(|n| (NAMES[n], sim.applied(n))).collect();
+    let report: Vec<_> = (1..NAMES.len())
+        .map(|n| (NAMES[n], sim.applied(n)))
+        .collect();
     for (node, name) in NAMES.iter().enumerate().skip(1) {
-        assert_eq!(sim.value(node), values.last().copied(), "{name} ends on the last write: {report:?}");
-        assert_eq!(sim.applied(node), values, "{name} applied every write in order: {report:?} (relayed {})", sim.relayed);
+        assert_eq!(
+            sim.value(node),
+            values.last().copied(),
+            "{name} ends on the last write: {report:?}"
+        );
+        assert_eq!(
+            sim.applied(node),
+            values,
+            "{name} applied every write in order: {report:?} (relayed {})",
+            sim.relayed
+        );
     }
 }
 
@@ -255,16 +288,29 @@ fn burst_with_quiet_node(spacing_ms: u64) {
     // At most two exhaustion windows (default 200 ms x 8 retries) after the
     // last write: the one it may queue behind and its own.
     sim.run(4_000);
-    let report: Vec<_> = (1..NAMES.len()).map(|n| (NAMES[n], sim.applied(n))).collect();
+    let report: Vec<_> = (1..NAMES.len())
+        .map(|n| (NAMES[n], sim.applied(n)))
+        .collect();
     for node in [2, 3] {
-        assert_eq!(sim.applied(node), values, "{} applied every write in order: {report:?}", NAMES[node]);
+        assert_eq!(
+            sim.applied(node),
+            values,
+            "{} applied every write in order: {report:?}",
+            NAMES[node]
+        );
     }
     // The quiet node hears the bus (only its own frames are lost) and ends on
     // the last write too, whatever it missed of the tracked retries.
     assert_eq!(sim.value(4), Some(8), "{report:?}");
     let relay = sim.nodes[RELAY].export_runtime_stats().reliable.exhausted;
-    assert!(relay.end_to_end_ordered > 0, "the relay owns the quiet node's exhaustion: {relay:?}");
-    assert!(relay.silent_owner_retired_ordered > 0, "and retires it from the queued writes: {relay:?}");
+    assert!(
+        relay.end_to_end_ordered > 0,
+        "the relay owns the quiet node's exhaustion: {relay:?}"
+    );
+    assert!(
+        relay.silent_owner_retired_ordered > 0,
+        "and retires it from the queued writes: {relay:?}"
+    );
     assert_eq!(
         sim.nodes[WRITER].export_runtime_stats().reliable.exhausted,
         writer_before,

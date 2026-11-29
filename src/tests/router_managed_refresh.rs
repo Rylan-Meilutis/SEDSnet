@@ -129,7 +129,9 @@ impl Fixture {
             })
             .unwrap();
         }
-        let opts = RouterSideOptions::default().with_small_packet_transport(192).with_point_to_point();
+        let opts = RouterSideOptions::default()
+            .with_small_packet_transport(192)
+            .with_point_to_point();
         let priorities = Arc::new(Mutex::new(Vec::new()));
         let mut links = Vec::new();
         let mut adjacent = Vec::new();
@@ -866,7 +868,9 @@ fn generic_managed_refresh_cycle_is_bounded_and_keeps_warm_observers() {
 }
 
 fn add_warm_link(f: &mut Fixture, left: usize, right: usize) {
-    let opts = RouterSideOptions::default().with_small_packet_transport(192).with_point_to_point();
+    let opts = RouterSideOptions::default()
+        .with_small_packet_transport(192)
+        .with_point_to_point();
     let a: Wire = Arc::default();
     let b: Wire = Arc::default();
     let out = a.clone();

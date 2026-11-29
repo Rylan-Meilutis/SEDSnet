@@ -38,7 +38,9 @@ struct LocalGroupUnwind<'a> {
 }
 impl Drop for LocalGroupUnwind<'_> {
     fn drop(&mut self) {
-        if !self.armed { return; }
+        if !self.armed {
+            return;
+        }
         let mut st = self.router.state.lock();
         for (_, claim) in self.work {
             if let Some(index) = st.claim_index(claim.token)
@@ -303,9 +305,11 @@ impl Router {
     ) -> TelemetryResult<Option<Vec<(RouterTxItem, TxClaim)>>> {
         let temporary_bytes = sides
             .len()
-            .checked_mul(size_of::<(TxQueued, usize)>()
-                .saturating_add(size_of::<usize>())
-                .saturating_add(size_of::<(RouterTxItem, TxClaim)>()))
+            .checked_mul(
+                size_of::<(TxQueued, usize)>()
+                    .saturating_add(size_of::<usize>())
+                    .saturating_add(size_of::<(RouterTxItem, TxClaim)>()),
+            )
             .ok_or(TelemetryError::Io("memory pressure"))?;
         crate::memory_admission::check(temporary_bytes, temporary_bytes)?;
         let mut children = Vec::new();
@@ -367,8 +371,8 @@ impl Router {
             Self::side_ref(&st, *side)?;
         }
         #[cfg(feature = "std")]
-        let schema = crate::config::ordinary_schema_guard()
-            .ok_or(TelemetryError::Io("memory pressure"))?;
+        let schema =
+            crate::config::ordinary_schema_guard().ok_or(TelemetryError::Io("memory pressure"))?;
         #[cfg(feature = "std")]
         let used = st.queued_packet_budget_used(&schema);
         #[cfg(not(feature = "std"))]
@@ -391,10 +395,15 @@ impl Router {
         // refuses the original intact; tokens never wrap into retired work.
         let mut next_token = st.ordered_claim_seq;
         for (n, (child, _)) in children.iter_mut().enumerate() {
-            let token = if n == 0 { claim.token } else {
+            let token = if n == 0 {
+                claim.token
+            } else {
                 loop {
-                    next_token = next_token.checked_add(1).ok_or(
-                        TelemetryError::HandlerError("local ordered claim tokens exhausted"))?;
+                    next_token = next_token
+                        .checked_add(1)
+                        .ok_or(TelemetryError::HandlerError(
+                            "local ordered claim tokens exhausted",
+                        ))?;
                     if next_token != claim.token && st.claim_index(next_token).is_none() {
                         break next_token;
                     }
@@ -402,11 +411,20 @@ impl Router {
             };
             child.delivery_state = if since.is_some() {
                 QueuedDelivery::ClaimedAnchoredLocalOrderedSide
-            } else { QueuedDelivery::ClaimedLocalOrderedSide };
+            } else {
+                QueuedDelivery::ClaimedLocalOrderedSide
+            };
             child.deferred_since_ms = u64::from(token);
             child.accepted_type = ty;
             child.priority = priority;
-            work.push((child.item.clone(), TxClaim { token, ordered: true, side_retry: false }));
+            work.push((
+                child.item.clone(),
+                TxClaim {
+                    token,
+                    ordered: true,
+                    side_retry: false,
+                },
+            ));
         }
         st.transmit_queue
             .replace_prepared_group(index, children, |row| row.priority);
@@ -429,7 +447,11 @@ impl Router {
         let claim = context.claim.expect("checked original claim");
         match self.admit_local_ordered_group(&data, sides, claim, context.since) {
             Ok(Some(work)) => {
-                let mut unwind = LocalGroupUnwind { router: self, work: &work, armed: true };
+                let mut unwind = LocalGroupUnwind {
+                    router: self,
+                    work: &work,
+                    armed: true,
+                };
                 let mut result = Ok(());
                 for (item, claim) in &work {
                     let mut child = DispatchContext {
@@ -440,15 +462,24 @@ impl Router {
                         latest_service: context.latest_service,
                         ..DispatchContext::default()
                     };
-                    let sent = self.dispatch_local_side_work(item.clone(), &mut child, called_from_queue);
+                    let sent =
+                        self.dispatch_local_side_work(item.clone(), &mut child, called_from_queue);
                     context.admitted |= child.admitted;
-                    if child.refused() { context.mark_refused(); }
-                    if sent.is_err() { result = sent; break; }
+                    if child.refused() {
+                        context.mark_refused();
+                    }
+                    if sent.is_err() {
+                        result = sent;
+                        break;
+                    }
                 }
-                if result.is_err() { context.mark_terminal(); }
-                else { unwind.armed = false; }
+                if result.is_err() {
+                    context.mark_terminal();
+                } else {
+                    unwind.armed = false;
+                }
                 result
-            },
+            }
             Ok(None) => Err(Self::local_ordered_retired()),
             Err(error) if Self::is_transient_tx_error(&error) => {
                 self.defer_accepted_original(context)
@@ -620,7 +651,11 @@ impl Router {
         let service = context.egress_service();
         let reporting_data = data.clone();
         let result = self.send_reliable_to_admitted_side_with_service(
-            &admission, data, false, &mut context.admitted, service,
+            &admission,
+            data,
+            false,
+            &mut context.admitted,
+            service,
         );
         // Diagnostic callbacks may reenter the router. Release the admitted
         // side first, exactly as the legacy Broadcast caller did on return.
@@ -633,7 +668,12 @@ impl Router {
                     }
                     RouterItem::Packed(bytes) => {
                         if let Ok(env) = wire_format::peek_envelope_unchecked(bytes.as_ref()) {
-                            let _ = self.handle_callback_error_from_env(&env, None, error, called_from_queue);
+                            let _ = self.handle_callback_error_from_env(
+                                &env,
+                                None,
+                                error,
+                                called_from_queue,
+                            );
                         }
                     }
                 }

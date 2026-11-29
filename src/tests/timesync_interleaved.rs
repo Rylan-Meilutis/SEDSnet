@@ -28,7 +28,11 @@ impl Clock for Osc {
 
 fn cfg(source: bool) -> TimeSyncConfig {
     TimeSyncConfig {
-        role: if source { TimeSyncRole::Source } else { TimeSyncRole::Consumer },
+        role: if source {
+            TimeSyncRole::Source
+        } else {
+            TimeSyncRole::Consumer
+        },
         priority: if source { 50 } else { 100 },
         source_timeout_ms: 5_000,
         announce_interval_ms: 1_000,
@@ -57,12 +61,22 @@ impl Pair {
     fn new(rf_skew_ppm: i64) -> Self {
         let now = Arc::new(AtomicU64::new(5_000_000_000));
         let gs = Router::new_with_clock(
-            RouterConfig::default().with_sender("GS").with_timesync(cfg(true)),
-            Box::new(Osc { now_ns: now.clone(), skew_ppm: 0 }),
+            RouterConfig::default()
+                .with_sender("GS")
+                .with_timesync(cfg(true)),
+            Box::new(Osc {
+                now_ns: now.clone(),
+                skew_ppm: 0,
+            }),
         );
         let rf = Router::new_with_clock(
-            RouterConfig::default().with_sender("RF").with_timesync(cfg(false)),
-            Box::new(Osc { now_ns: now.clone(), skew_ppm: rf_skew_ppm }),
+            RouterConfig::default()
+                .with_sender("RF")
+                .with_timesync(cfg(false)),
+            Box::new(Osc {
+                now_ns: now.clone(),
+                skew_ppm: rf_skew_ppm,
+            }),
         );
         let gs_out: Out = Arc::default();
         let rf_out: Out = Arc::default();
@@ -79,7 +93,16 @@ impl Pair {
         // The link's physical minimum one-way delay: the tests' 25 ms path
         // (the bound rests on it).
         rf.set_side_timesync_min_delay(rf_side, 25_000_000);
-        Self { now, gs, rf, gs_side, rf_side, gs_out, rf_out, flight: Vec::new() }
+        Self {
+            now,
+            gs,
+            rf,
+            gs_side,
+            rf_side,
+            gs_out,
+            rf_out,
+            flight: Vec::new(),
+        }
     }
 
     fn true_ns(&self) -> u64 {
@@ -104,7 +127,8 @@ impl Pair {
             self.flight.push((t + gs_queue_ns + one_way_ns, true, b));
         }
         for b in std::mem::take(&mut *self.rf_out.lock().unwrap()) {
-            self.rf.note_frame_sent(self.rf_side, &b, self.rf_local_ns());
+            self.rf
+                .note_frame_sent(self.rf_side, &b, self.rf_local_ns());
             self.flight.push((t + one_way_ns, false, b));
         }
         // GS transmit-complete stamps when a queued frame leaves.
@@ -117,7 +141,9 @@ impl Pair {
         self.flight.retain(|f| f.0 > t);
         for (_, to_rf, b) in due {
             if to_rf {
-                let _ = self.rf.rx_packed_from_side_at(&b, self.rf_side, self.rf_local_ns());
+                let _ = self
+                    .rf
+                    .rx_packed_from_side_at(&b, self.rf_side, self.rf_local_ns());
                 let _ = self.rf.drain_queues_with_timeout(0);
             } else {
                 let _ = self.gs.rx_packed_from_side_at(&b, self.gs_side, t);
@@ -165,11 +191,21 @@ fn interleaved_exchange_ignores_a_seven_second_responder_queue() {
         p.step(25_000_000, 7_000_000_000);
     }
     let err = p.rf_error_ns();
-    assert!(err.abs() < 2_000_000, "RF error {err} ns with a 7 s GS queue");
+    assert!(
+        err.abs() < 2_000_000,
+        "RF error {err} ns with a 7 s GS queue"
+    );
     let st = p.rf.timesync_status().unwrap();
     assert!(st.state.is_synced(), "{st:?}");
-    assert!(st.error_bound_ns >= err.unsigned_abs() as u64, "bound {st:?} vs {err}");
-    assert!(st.rate_ppb < -7_000_000 && st.rate_ppb > -9_000_000, "rate {}", st.rate_ppb);
+    assert!(
+        st.error_bound_ns >= err.unsigned_abs() as u64,
+        "bound {st:?} vs {err}"
+    );
+    assert!(
+        st.rate_ppb < -7_000_000 && st.rate_ppb > -9_000_000,
+        "rate {}",
+        st.rate_ppb
+    );
 }
 
 #[test]
@@ -200,9 +236,6 @@ fn frames_keep_their_word_counts_and_flags() {
     }
     assert!(seen_request && seen_interleaved_response);
 }
-
-
-
 
 #[test]
 fn quality_moves_from_unsynced_to_locked_and_holds_over() {
@@ -235,7 +268,10 @@ fn urgent_types_outrank_network_control_which_outranks_data() {
     assert!(!crate::type_is_urgent(abort));
     assert!(crate::set_type_scheduling_class(abort, -1));
     assert_eq!(crate::transport_priority(abort), 255);
-    assert_eq!(crate::transport_priority(DataType::TimeSyncRequest), crate::NETWORK_CONTROL_PRIORITY);
+    assert_eq!(
+        crate::transport_priority(DataType::TimeSyncRequest),
+        crate::NETWORK_CONTROL_PRIORITY
+    );
     assert_eq!(crate::transport_priority(DataType::TimeSyncAnnounce), 254);
     assert_eq!(crate::transport_priority(DataType::DiscoveryAnnounce), 255);
     assert_eq!(crate::transport_priority(DataType::ReliableAck), 255);
@@ -271,5 +307,8 @@ fn utc_reports_ride_in_the_request_cookie_and_never_wrap() {
     assert!(p.rf_error_ns().abs() < 3_000_000);
     // An offset that does not fit 41 bits is not sent at all.
     assert!(encode_utc_report_word(1 << 41, 1, 0).is_none());
-    assert_eq!(decode_utc_report_word(encode_utc_report_word(-5, 3, 9).unwrap()), (-5, 3));
+    assert_eq!(
+        decode_utc_report_word(encode_utc_report_word(-5, 3, 9).unwrap()),
+        (-5, 3)
+    );
 }

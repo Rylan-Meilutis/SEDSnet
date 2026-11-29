@@ -190,7 +190,10 @@ fn large_transit_payload_is_not_decoded_by_ack_route_checks() {
     let packet = Packet::new(ty, &[ep], "DAQ", 1, payload.clone()).unwrap();
     let packed = sedsnet::wire_format::pack_packet(&packet);
     // A frame that kept its payload raw is longer than the payload itself.
-    assert!(packed.len() > payload.len(), "fixture payload must be incompressible");
+    assert!(
+        packed.len() > payload.len(),
+        "fixture payload must be incompressible"
+    );
     let before = count.load(Ordering::Relaxed);
     LARGE.with(|n| n.set(Some(0)));
     router.rx_packed_from_side(&packed, ingress).unwrap();

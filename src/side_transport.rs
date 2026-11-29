@@ -23,10 +23,10 @@
 //! First bytes `0xE0..=0xFF` are never used by SEDSnet (link layers may use
 //! them as their own markers).
 
-use crate::{DataType, TelemetryError, TelemetryResult, packet::hash_bytes_u64, wire_format};
 use crate::OrdMap;
-use alloc::{sync::Arc, vec::Vec};
 use crate::crc32::Crc32 as Crc32Hasher;
+use crate::{DataType, TelemetryError, TelemetryResult, packet::hash_bytes_u64, wire_format};
+use alloc::{sync::Arc, vec::Vec};
 
 const SIDE_TX_PROGRESS_TIMEOUT_MS: u64 = 2000;
 /// Template definition: a canonical frame plus its template id.
@@ -61,7 +61,10 @@ pub(crate) fn pack_template_base(base: u64, generation: u8) -> u64 {
 
 #[inline]
 pub(crate) fn unpack_template_base(packed: u64) -> (u64, u8) {
-    (packed >> TEMPLATE_GEN_BITS, (packed as u8) & TEMPLATE_GEN_MASK)
+    (
+        packed >> TEMPLATE_GEN_BITS,
+        (packed as u8) & TEMPLATE_GEN_MASK,
+    )
 }
 
 /// The kind of a side frame's first byte: a side-transport kind, or `None`
@@ -72,7 +75,11 @@ pub(crate) fn side_frame_kind(bytes: &[u8]) -> Option<u8> {
     if !wire_format::is_marker_byte(first) {
         return None;
     }
-    Some(if first & 0xFC == SIDE_TRANSPORT_KIND_COMPACT { SIDE_TRANSPORT_KIND_COMPACT } else { first })
+    Some(if first & 0xFC == SIDE_TRANSPORT_KIND_COMPACT {
+        SIDE_TRANSPORT_KIND_COMPACT
+    } else {
+        first
+    })
 }
 
 #[inline]
@@ -138,7 +145,9 @@ pub(crate) fn parse_chunk_header(body: &[u8]) -> TelemetryResult<(u32, u16, u16,
 /// The body of a chunk frame (after its kind byte, before its CRC32), when
 /// its CRC32 is intact.
 pub(crate) fn checked_chunk_body(frame: &[u8]) -> TelemetryResult<&[u8]> {
-    if frame.first() != Some(&SIDE_TRANSPORT_KIND_CHUNK) || frame.len() < 1 + wire_format::CRC32_BYTES + 4 {
+    if frame.first() != Some(&SIDE_TRANSPORT_KIND_CHUNK)
+        || frame.len() < 1 + wire_format::CRC32_BYTES + 4
+    {
         return Err(TelemetryError::Unpack("short side chunk frame"));
     }
     let data_len = frame.len() - wire_format::CRC32_BYTES;
@@ -200,7 +209,10 @@ pub(crate) fn test_chunk_frame(transfer: u32, index: u16, total: u16, payload: &
 /// template id followed by a frame, built as a FULL frame.
 #[cfg(test)]
 pub(crate) fn wrap_side_transport_frame(kind: u8, body: &[u8]) -> crate::SharedBytes {
-    assert_eq!(kind, SIDE_TRANSPORT_KIND_FULL, "only FULL frames are built from a body");
+    assert_eq!(
+        kind, SIDE_TRANSPORT_KIND_FULL,
+        "only FULL frames are built from a body"
+    );
     if wire_format::verify_frame_crc(body).is_ok() && !wire_format::is_marker_byte(body[0]) {
         return crate::shared_bytes::convert(Arc::<[u8]>::from(body));
     }
@@ -494,7 +506,10 @@ pub(crate) struct SideHeaderBytes {
 
 impl Default for SideHeaderBytes {
     fn default() -> Self {
-        Self { bytes: [0; 64], len: 0 }
+        Self {
+            bytes: [0; 64],
+            len: 0,
+        }
     }
 }
 
@@ -535,7 +550,11 @@ pub(crate) fn frame_with_crc_from_parts(parts: &[&[u8]]) -> Arc<[u8]> {
         let dst = &mut bytes[off..off + part.len()];
         // SAFETY: `dst` and `part` have the same length and cannot overlap.
         unsafe {
-            core::ptr::copy_nonoverlapping(part.as_ptr(), dst.as_mut_ptr().cast::<u8>(), part.len());
+            core::ptr::copy_nonoverlapping(
+                part.as_ptr(),
+                dst.as_mut_ptr().cast::<u8>(),
+                part.len(),
+            );
         }
         off += part.len();
     }
@@ -564,20 +583,34 @@ pub(crate) fn parse_side_transport_wrapper(bytes: &[u8]) -> TelemetryResult<Opti
 
 /// Prefix of a FULL frame: kind, template id and generation, and the zigzag
 /// delta from the frame's timestamp to the template's base timestamp.
-pub(crate) fn full_frame_prefix(template_id: u32, generation: u8, base_delta: i64) -> SideHeaderBytes {
+pub(crate) fn full_frame_prefix(
+    template_id: u32,
+    generation: u8,
+    base_delta: i64,
+) -> SideHeaderBytes {
     let mut prefix = SideHeaderBytes::default();
     prefix.push(SIDE_TRANSPORT_KIND_FULL);
-    prefix.uleb128((u64::from(template_id) << TEMPLATE_GEN_BITS) | u64::from(generation & TEMPLATE_GEN_MASK));
+    prefix.uleb128(
+        (u64::from(template_id) << TEMPLATE_GEN_BITS) | u64::from(generation & TEMPLATE_GEN_MASK),
+    );
     prefix.uleb128(zigzag(base_delta));
     prefix
 }
 
 /// A FULL frame for canonical `raw`: its prefix and the canonical data, then
 /// the CRC32 of the whole frame.
-pub(crate) fn encode_full_frame(raw: &[u8], template_id: u32, generation: u8, base_delta: i64) -> crate::SharedBytes {
+pub(crate) fn encode_full_frame(
+    raw: &[u8],
+    template_id: u32,
+    generation: u8,
+    base_delta: i64,
+) -> crate::SharedBytes {
     let prefix = full_frame_prefix(template_id, generation, base_delta);
     let data_len = raw.len() - wire_format::CRC32_BYTES;
-    crate::shared_bytes::convert(frame_with_crc_from_parts(&[prefix.as_slice(), &raw[..data_len]]))
+    crate::shared_bytes::convert(frame_with_crc_from_parts(&[
+        prefix.as_slice(),
+        &raw[..data_len],
+    ]))
 }
 
 /// The CRC32 trailer of a side frame matches all its prior bytes.
@@ -606,7 +639,12 @@ pub(crate) fn template_id_and_gen(bytes: &[u8]) -> TelemetryResult<(u32, u8, usi
 /// base delta and the canonical frame with its own CRC32.
 pub(crate) fn decode_full_frame(bytes: &[u8]) -> TelemetryResult<(u32, u8, i64, Arc<[u8]>)> {
     let (template_id, generation, base_delta, view) = decode_full_frame_view(bytes)?;
-    Ok((template_id, generation, base_delta, canonical_from_full_view(view)))
+    Ok((
+        template_id,
+        generation,
+        base_delta,
+        canonical_from_full_view(view),
+    ))
 }
 
 /// A FULL frame's template id, generation and base delta, and a borrowed
@@ -634,7 +672,9 @@ pub(crate) fn canonical_from_full_view(view: &[u8]) -> Arc<[u8]> {
     frame_with_crc_from_parts(&[&view[..view.len() - wire_format::CRC32_BYTES]])
 }
 
-pub(crate) fn extract_side_header_template(bytes: &[u8]) -> TelemetryResult<SideFramePartsOwned<'_>> {
+pub(crate) fn extract_side_header_template(
+    bytes: &[u8],
+) -> TelemetryResult<SideFramePartsOwned<'_>> {
     let parts = extract_side_header_template_view(bytes)?;
     Ok(SideFramePartsOwned {
         template: parts.template.into_owned(),
@@ -646,7 +686,9 @@ pub(crate) fn extract_side_header_template(bytes: &[u8]) -> TelemetryResult<Side
 /// Split an admitted canonical frame (CRC included, not re-verified) into its
 /// template and per-packet fields. Frames with a reliable header have no
 /// template.
-pub(crate) fn extract_side_header_template_view(bytes: &[u8]) -> TelemetryResult<SideFrameParts<'_>> {
+pub(crate) fn extract_side_header_template_view(
+    bytes: &[u8],
+) -> TelemetryResult<SideFrameParts<'_>> {
     if bytes.len() < wire_format::CRC32_BYTES + 3 {
         return Err(TelemetryError::Unpack("short buffer"));
     }
@@ -654,7 +696,9 @@ pub(crate) fn extract_side_header_template_view(bytes: &[u8]) -> TelemetryResult
     let data = &bytes[..data_len];
     let header = wire_format::parse_frame_header(data)?;
     if header.reliable.is_some() {
-        return Err(TelemetryError::Unpack("reliable frames have no side template"));
+        return Err(TelemetryError::Unpack(
+            "reliable frames have no side template",
+        ));
     }
     let flags = header.flags;
     let base_flags =
@@ -696,7 +740,9 @@ pub(crate) fn compact_frame_head(
         kind |= SIDE_TRANSPORT_COMPACT_NONCE;
     }
     head.push(kind);
-    head.uleb128((u64::from(template_id) << TEMPLATE_GEN_BITS) | u64::from(generation & TEMPLATE_GEN_MASK));
+    head.uleb128(
+        (u64::from(template_id) << TEMPLATE_GEN_BITS) | u64::from(generation & TEMPLATE_GEN_MASK),
+    );
     head.uleb128(zigzag(parts.timestamp.wrapping_sub(base) as i64));
     if let Some(size) = parts.size {
         head.uleb128(size as u64);
@@ -715,7 +761,9 @@ fn compact_fields(
     off: usize,
     base: u64,
 ) -> TelemetryResult<(u8, SideHeaderBytes, usize)> {
-    let kind = *bytes.first().ok_or(TelemetryError::Unpack("short side compact frame"))?;
+    let kind = *bytes
+        .first()
+        .ok_or(TelemetryError::Unpack("short side compact frame"))?;
     let mut off = off;
     let delta = unzigzag(read_uleb128_local(bytes, &mut off)?);
     let timestamp = base.wrapping_add(delta as u64);
@@ -1066,7 +1114,9 @@ mod streamed_chunk_tests {
     fn chunk_position_round_trips_and_stays_as_short_as_two_fields() {
         let uleb = |v: u64| uleb128_len(v);
         for total in (1u16..=300).chain([1000, 16384, 40000, u16::MAX]) {
-            for index in (0..total).filter(|i| *i < 4 || u32::from(*i) + 4 > u32::from(total) || i % 97 == 0) {
+            for index in
+                (0..total).filter(|i| *i < 4 || u32::from(*i) + 4 > u32::from(total) || i % 97 == 0)
+            {
                 let position = chunk_position(index, total);
                 assert_eq!(decode_chunk_position(position), Some((index, total)));
                 // At most one byte longer than separate fields, and never
@@ -1076,9 +1126,18 @@ mod streamed_chunk_tests {
             }
         }
         assert_eq!(uleb(chunk_position(14, 15)), 1);
-        assert_eq!(decode_chunk_position(chunk_position(u16::MAX - 1, u16::MAX) + 1), None);
+        assert_eq!(
+            decode_chunk_position(chunk_position(u16::MAX - 1, u16::MAX) + 1),
+            None
+        );
         // Every chunk fits the frame, including multi-byte positions.
-        for (len, max) in [(1, 12), (3000, 1024), (2000, 64), (100_000, 64), (1053, 192)] {
+        for (len, max) in [
+            (1, 12),
+            (3000, 1024),
+            (2000, 64),
+            (100_000, 64),
+            (1053, 192),
+        ] {
             let (budget, total) = chunk_layout(len, max).unwrap();
             let longest = SIDE_TRANSPORT_CHUNK_FIXED_BYTES + uleb(chunk_position(total - 1, total));
             assert!(budget + longest <= max, "{len} {max}");
@@ -1423,10 +1482,16 @@ mod template_codec_tests {
 
     fn frame(ts: u64, nonce: u16, payload: &[u8]) -> Arc<[u8]> {
         let ep = crate::message_meta(DataType::TimeSyncAnnounce).endpoints_ref()[0];
-        let pkt = Packet::new(DataType::TimeSyncAnnounce, &[ep], "CODEC", ts, Arc::from(payload))
-            .unwrap()
-            .with_nonce(nonce)
-            .with_time_epoch(2);
+        let pkt = Packet::new(
+            DataType::TimeSyncAnnounce,
+            &[ep],
+            "CODEC",
+            ts,
+            Arc::from(payload),
+        )
+        .unwrap()
+        .with_nonce(nonce)
+        .with_time_epoch(2);
         wire_format::pack_packet(&pkt)
     }
 
@@ -1446,16 +1511,26 @@ mod template_codec_tests {
     fn full_frames_round_trip_and_every_byte_is_checked() {
         let raw = frame(1_795_000_000_000, 300, &[7; 16]);
         let full = encode_full_frame(&raw, 3, 5, -40).to_vec();
-        assert_eq!(full.len(), raw.len() + 3, "kind, one-byte id/generation, one-byte base delta");
+        assert_eq!(
+            full.len(),
+            raw.len() + 3,
+            "kind, one-byte id/generation, one-byte base delta"
+        );
         // Any hop can check the frame alone.
         check_frame_crc(&full).unwrap();
         let (id, generation, delta, back) = decode_full_frame(&full).unwrap();
-        assert_eq!((id, generation, delta, back.as_ref()), (3, 5, -40, raw.as_ref()));
+        assert_eq!(
+            (id, generation, delta, back.as_ref()),
+            (3, 5, -40, raw.as_ref())
+        );
         for at in 0..full.len() {
             for bit in 0..8 {
                 let mut bad = full.clone();
                 bad[at] ^= 1 << bit;
-                assert!(decode_full_frame(&bad).is_err(), "corruption at {at}.{bit} accepted");
+                assert!(
+                    decode_full_frame(&bad).is_err(),
+                    "corruption at {at}.{bit} accepted"
+                );
             }
         }
     }
@@ -1465,7 +1540,11 @@ mod template_codec_tests {
         let base = 1_795_000_000_000;
         let first = frame(base, 300, &[7; 16]);
         let template = extract_side_header_template(&first).unwrap().template;
-        for (ts, nonce, payload) in [(base + 100, 301, [8u8; 16]), (base - 5, 302, [9; 16]), (base, 1, [0; 16])] {
+        for (ts, nonce, payload) in [
+            (base + 100, 301, [8u8; 16]),
+            (base - 5, 302, [9; 16]),
+            (base, 1, [0; 16]),
+        ] {
             let raw = frame(ts, nonce, &payload);
             let bytes = compact(&raw, 1, 6, base);
             assert!(bytes.len() <= 1 + 1 + 3 + 3 + 16 + 4);
@@ -1476,7 +1555,10 @@ mod template_codec_tests {
                 for bit in 0..8 {
                     let mut bad = bytes.clone();
                     bad[at] ^= 1 << bit;
-                    assert!(check_frame_crc(&bad).is_err(), "corruption at {at}.{bit} accepted");
+                    assert!(
+                        check_frame_crc(&bad).is_err(),
+                        "corruption at {at}.{bit} accepted"
+                    );
                 }
             }
         }

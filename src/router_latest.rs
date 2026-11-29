@@ -2351,7 +2351,9 @@ mod tests {
             .iter()
             .map(|raw| {
                 assert!(raw.first() == Some(&0x61));
-                crate::side_transport::test_parse_chunk_frame(raw).unwrap().0
+                crate::side_transport::test_parse_chunk_frame(raw)
+                    .unwrap()
+                    .0
             })
             .collect();
         assert_eq!(
@@ -2568,7 +2570,9 @@ mod tests {
             .iter()
             .map(|raw| {
                 assert!(raw.first() == Some(&0x61));
-                crate::side_transport::test_parse_chunk_frame(raw).unwrap().0
+                crate::side_transport::test_parse_chunk_frame(raw)
+                    .unwrap()
+                    .0
             })
             .collect();
         assert!(
@@ -2803,7 +2807,9 @@ mod tests {
             .iter()
             .map(|raw| {
                 assert!(raw.first() == Some(&0x61));
-                crate::side_transport::test_parse_chunk_frame(raw).unwrap().0
+                crate::side_transport::test_parse_chunk_frame(raw)
+                    .unwrap()
+                    .0
             })
             .collect();
         assert_eq!(
@@ -2873,7 +2879,9 @@ mod tests {
             let result = router.dispatch_tx_queue_with_timeout(1);
             for frame in core::mem::take(&mut *accepted.lock().unwrap()) {
                 if frame.first() == Some(&0x61) {
-                    let transfer = crate::side_transport::test_parse_chunk_frame(&frame).unwrap().0;
+                    let transfer = crate::side_transport::test_parse_chunk_frame(&frame)
+                        .unwrap()
+                        .0;
                     if transfers.contains(&transfer) {
                         assert!(
                             !fresh_started || original_received,
@@ -3220,7 +3228,11 @@ mod tests {
         assert_eq!(prefixes.len(), 3);
         let catalog_transfers: std::collections::BTreeSet<_> = prefixes
             .iter()
-            .map(|raw| crate::side_transport::test_parse_chunk_frame(raw).unwrap().0)
+            .map(|raw| {
+                crate::side_transport::test_parse_chunk_frame(raw)
+                    .unwrap()
+                    .0
+            })
             .collect();
         assert_eq!(catalog_transfers.len(), 3);
         router.set_latest_value_side(Some(side)).unwrap();
@@ -3261,7 +3273,9 @@ mod tests {
             router.dispatch_tx_queue_with_timeout(1).unwrap();
             for raw in core::mem::take(&mut *accepted.lock().unwrap()) {
                 if raw.first() == Some(&0x61) {
-                    let transfer = crate::side_transport::test_parse_chunk_frame(&raw).unwrap().0;
+                    let transfer = crate::side_transport::test_parse_chunk_frame(&raw)
+                        .unwrap()
+                        .0;
                     if !catalog_transfers.contains(&transfer) {
                         first_transfer = Some(transfer);
                     }
@@ -3312,7 +3326,9 @@ mod tests {
         for _ in 0..5000 {
             for raw in core::mem::take(&mut pending_frames) {
                 if raw.first() == Some(&0x61) {
-                    let transfer = crate::side_transport::test_parse_chunk_frame(&raw).unwrap().0;
+                    let transfer = crate::side_transport::test_parse_chunk_frame(&raw)
+                        .unwrap()
+                        .0;
                     let is_fresh = if control_first {
                         !catalog_transfers.contains(&transfer) && transfer != first_transfer
                     } else {

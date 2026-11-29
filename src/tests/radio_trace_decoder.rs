@@ -27,7 +27,9 @@ fn decoder() -> (Router, RouterSideId, Arc<AtomicU64>) {
         RouterConfig::default().with_sender("TRACE_DECODER"),
         Box::new(move || clock.load(Ordering::Relaxed)),
     );
-    let mut options = RouterSideOptions::default().with_small_packet_transport(192).with_point_to_point();
+    let mut options = RouterSideOptions::default()
+        .with_small_packet_transport(192)
+        .with_point_to_point();
     options.max_side_transport_templates = 64;
     let side = router.add_side_packed_with_options("trace", |_| Ok(()), options);
     (router, side, now)
@@ -321,10 +323,22 @@ fn decode_capture_files(input: &Path, output: &Path) {
     {
         // Bundles that use the node table decode only against the same table.
         let names: Vec<String> = manifest["node_table"].as_array().map_or_else(
-            || ["GS", "RRLS", "RF", "FC", "PB", "AB", "VB", "GB", "DAQ"].map(String::from).to_vec(),
-            |names| names.iter().map(|n| n.as_str().unwrap().to_owned()).collect(),
+            || {
+                ["GS", "RRLS", "RF", "FC", "PB", "AB", "VB", "GB", "DAQ"]
+                    .map(String::from)
+                    .to_vec()
+            },
+            |names| {
+                names
+                    .iter()
+                    .map(|n| n.as_str().unwrap().to_owned())
+                    .collect()
+            },
         );
-        let names: Vec<&'static str> = names.into_iter().map(|n| &*Box::leak(n.into_boxed_str())).collect();
+        let names: Vec<&'static str> = names
+            .into_iter()
+            .map(|n| &*Box::leak(n.into_boxed_str()))
+            .collect();
         crate::wire_bundle::set_node_table(Box::leak(names.into_boxed_slice()));
     }
     let streams = manifest["streams"].as_array().unwrap();
@@ -376,7 +390,9 @@ fn self_contained_trace_fixture() {
         )));
     fs::create_dir(&directory.0).unwrap();
     let tx = Router::new_with_clock(RouterConfig::default(), Box::new(|| 0));
-    let options = RouterSideOptions::default().with_small_packet_transport(64).with_point_to_point();
+    let options = RouterSideOptions::default()
+        .with_small_packet_transport(64)
+        .with_point_to_point();
     let side = tx.add_side_packed_with_options("fixture", |_| Ok(()), options.clone());
     let packet = Packet::new(
         DataType::TelemetryError,
@@ -501,7 +517,9 @@ fn capture_argument_pair_selects_fixture_only_when_both_are_absent() {
 fn exact_side_codec_reconstructs_bootstrap_chunks_and_compact_followup() {
     crate::tests::ensure_common_test_schema();
     let tx = Router::new_with_clock(RouterConfig::default(), Box::new(|| 0));
-    let opts = RouterSideOptions::default().with_small_packet_transport(64).with_point_to_point();
+    let opts = RouterSideOptions::default()
+        .with_small_packet_transport(64)
+        .with_point_to_point();
     let a = tx.add_side_packed_with_options("wire", |_| Ok(()), opts.clone());
     let (rx, b, _) = decoder();
     let packet = Packet::new(

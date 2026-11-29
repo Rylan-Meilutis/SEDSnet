@@ -279,7 +279,8 @@ impl Router {
             let key = packet.data_type().as_u32();
             let old = latest.get(&key);
             if old.is_some_and(|e| {
-                e.sender_address == item.sender_address && super::managed_stamp_is_older(packet, &e.packet)
+                e.sender_address == item.sender_address
+                    && super::managed_stamp_is_older(packet, &e.packet)
             }) {
                 return Err(TryManagedBatchError::OriginalValueObsolete);
             }

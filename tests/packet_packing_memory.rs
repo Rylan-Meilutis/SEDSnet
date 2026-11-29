@@ -85,7 +85,10 @@ fn assert_stays_uncompressed(payload: &Arc<[u8]>) {
     )
     .unwrap();
     let packed = sedsnet::wire_format::pack_packet(&packet);
-    assert!(packed.len() > payload.len(), "fixture payload must be incompressible");
+    assert!(
+        packed.len() > payload.len(),
+        "fixture payload must be incompressible"
+    );
 }
 
 #[test]
@@ -161,7 +164,9 @@ fn schema_chunks_do_not_allocate_body_and_wrapper_copies() {
 /// A compression-eligible user type: the packer tries zstd, finds no gain and
 /// keeps the raw payload. Discovery types above skip the attempt entirely.
 fn user_binary_type(name: &str) -> (DataType, DataEndpoint) {
-    use sedsnet::config::{register_data_type_with_description, register_endpoint_with_description};
+    use sedsnet::config::{
+        register_data_type_with_description, register_endpoint_with_description,
+    };
     use sedsnet::{MessageClass, MessageDataType, MessageElement, ReliableMode};
     let ep = register_endpoint_with_description(&format!("{name}_SINK"), "", false).unwrap();
     let ty = register_data_type_with_description(
@@ -186,12 +191,18 @@ fn incompressible_user_payload_packing_allocates_only_one_frame_sized_buffer() {
     let packed = sedsnet::wire_format::pack_packet(&packet);
     let allocations = LARGE.with(|n| n.replace(None).unwrap());
     let (live, peak) = LARGE_LIVE.with(|n| n.replace(None).unwrap());
-    assert!(packed.len() > payload.len(), "fixture payload must be incompressible");
+    assert!(
+        packed.len() > payload.len(),
+        "fixture payload must be incompressible"
+    );
     // Measured: the compression attempt borrows one payload-sized output
     // buffer and frees it when zstd finds no gain, then the frame is built.
     // Discovery types (above) skip the attempt and allocate only the frame.
     assert_eq!(allocations, 2, "compression attempt scratch plus the frame");
-    assert_eq!(peak, 1, "the failed compression scratch outlived the attempt");
+    assert_eq!(
+        peak, 1,
+        "the failed compression scratch outlived the attempt"
+    );
     assert_eq!(live, 1, "only the packed frame stays allocated");
     let decoded = sedsnet::wire_format::unpack_packet(&packed).unwrap();
     assert_eq!(decoded.payload(), payload.as_ref());
@@ -226,9 +237,18 @@ fn incompressible_user_payload_chunks_do_not_allocate_body_and_wrapper_copies() 
     let large = LARGE.with(|n| n.replace(None).unwrap());
     let count = CHUNK.with(|n| n.replace(None).unwrap());
     let (live, peak) = CHUNK_LIVE.with(|n| n.replace(None).unwrap());
-    assert!(sent.load(std::sync::atomic::Ordering::Relaxed) >= 4, "frame was not chunked out");
+    assert!(
+        sent.load(std::sync::atomic::Ordering::Relaxed) >= 4,
+        "frame was not chunked out"
+    );
     assert_eq!(live, 0);
     assert_eq!(peak, 1, "all outgoing chunks were retained at once");
-    assert_eq!(count, 3, "each full chunk must allocate only its final shared frame");
-    assert!(large <= 1, "chunked payload allocated duplicate full frames: {large}");
+    assert_eq!(
+        count, 3,
+        "each full chunk must allocate only its final shared frame"
+    );
+    assert!(
+        large <= 1,
+        "chunked payload allocated duplicate full frames: {large}"
+    );
 }

@@ -6,16 +6,15 @@
 
 use super::*;
 use crate::timesync::{
-    NetworkStampAge, TIMESYNC_UTC_REPORT, TimeSyncLastStep, TimeSyncStepReason, encode_utc_report_word,
-    TIMESYNC_SEQ_COUNTER_MASK, TimeSyncStatus,
-    decode_v2_receive_word, decode_v2_transmit_word, encode_v2_receive_word,
-    encode_v2_transmit_word,
+    NetworkStampAge, TIMESYNC_SEQ_COUNTER_MASK, TIMESYNC_UTC_REPORT, TimeSyncLastStep,
+    TimeSyncStatus, TimeSyncStepReason, decode_v2_receive_word, decode_v2_transmit_word,
+    encode_utc_report_word, encode_v2_receive_word, encode_v2_transmit_word,
 };
 #[cfg(feature = "std")]
 use crate::timesync::{UtcReferenceReport, decode_utc_report_word};
 use crate::timesync_discipline::{
-    ClockDiscipline, SyncState, TIMESYNC_MIN_DELAY_TOLERANCE_NS, decode_error_code, encode_error_code,
-    exchange_sample, mul_div,
+    ClockDiscipline, SyncState, TIMESYNC_MIN_DELAY_TOLERANCE_NS, decode_error_code,
+    encode_error_code, exchange_sample, mul_div,
 };
 
 /// Requests a follower keeps open for interleaved answers.
@@ -140,7 +139,8 @@ impl EpochState {
 
     /// Milliseconds since this node first heard of an epoch newer than its own.
     fn newer_since_ms(&self, now_ns: u64) -> u64 {
-        self.newer_since_ns.map_or(0, |at| now_ns.saturating_sub(at) / 1_000_000)
+        self.newer_since_ns
+            .map_or(0, |at| now_ns.saturating_sub(at) / 1_000_000)
     }
 
     fn record(&mut self, to: u16, delta_ns: i64, reason: TimeSyncStepReason, now_ns: u64) {
@@ -159,13 +159,23 @@ impl EpochState {
             }
         }
         self.steps = self.steps.saturating_add(1);
-        self.last_step = Some(StepRecord { delta_ns, reason, from_epoch: from, to_epoch: to, at_mono_ns: now_ns });
+        self.last_step = Some(StepRecord {
+            delta_ns,
+            reason,
+            from_epoch: from,
+            to_epoch: to,
+            at_mono_ns: now_ns,
+        });
     }
 
     /// Next epoch for a step of this node's own clock: newer than every epoch
     /// it has seen, so no other time base can already carry the number.
     fn next_epoch(&self) -> u16 {
-        self.epoch.max(self.newest_seen).max(self.subtree).saturating_add(1).min(crate::packet::MAX_TIME_EPOCH)
+        self.epoch
+            .max(self.newest_seen)
+            .max(self.subtree)
+            .saturating_add(1)
+            .min(crate::packet::MAX_TIME_EPOCH)
     }
 
     /// Translates a stamp taken in `epoch` into this node's current time base:
@@ -177,7 +187,10 @@ impl EpochState {
             if at == self.epoch {
                 return Some(total);
             }
-            let link = self.links.iter().find(|l| l.from == at && l.to != l.from && l.to > at)?;
+            let link = self
+                .links
+                .iter()
+                .find(|l| l.from == at && l.to != l.from && l.to > at)?;
             total = total.saturating_add(link.delta_ns);
             at = link.to;
         }
@@ -397,7 +410,10 @@ impl TimeSyncV2 {
     /// absent (`None` when every slot is taken).
     fn path_entry_mut(&mut self, side: RouterSideId) -> Option<&mut (RouterSideId, u32, u32)> {
         let len = usize::from(self.min_delay_len);
-        if let Some(i) = self.min_delay[..len].iter().position(|(s, _, _)| *s == side) {
+        if let Some(i) = self.min_delay[..len]
+            .iter()
+            .position(|(s, _, _)| *s == side)
+        {
             return Some(&mut self.min_delay[i]);
         }
         if len >= ASYMMETRY_SIDES {
@@ -415,7 +431,11 @@ impl TimeSyncV2 {
     /// Receive instant of the frame being processed synchronously: the
     /// transport's stamp when given, else `now`.
     fn rx_instant(&self, now_mono_ns: u64) -> u64 {
-        if self.rx_override != 0 { self.rx_override } else { now_mono_ns }
+        if self.rx_override != 0 {
+            self.rx_override
+        } else {
+            now_mono_ns
+        }
     }
 
     pub(super) fn discipline_is_empty(&self) -> bool {
@@ -439,7 +459,11 @@ impl TimeSyncV2 {
     /// Physical minimum round trip of one exchange (both one-way minima at
     /// their frame sizes), ns; 0 when the side's minimum is not described.
     fn min_round_trip_ns(&self, side: Option<RouterSideId>, ex: &Exchange) -> u64 {
-        let Some(fixed) = self.path_entry(side).map(|(min, _)| u64::from(min)).filter(|&m| m != 0) else {
+        let Some(fixed) = self
+            .path_entry(side)
+            .map(|(min, _)| u64::from(min))
+            .filter(|&m| m != 0)
+        else {
             return 0;
         };
         let byte_ns = self.asymmetry[..usize::from(self.asymmetry_len)]
@@ -510,7 +534,12 @@ impl TimeSyncV2 {
                 self.served_head = ((head + 1) % SERVED) as u8;
                 head
             });
-        self.served[slot] = Served { used: true, counter, tag, t3_net_us };
+        self.served[slot] = Served {
+            used: true,
+            counter,
+            tag,
+            t3_net_us,
+        };
     }
 
     /// Forgets every exchange and transmit stamp: they were taken in a time
@@ -568,8 +597,8 @@ fn exchange_words(data: &RouterItem) -> Option<(DataType, u32, u64, u64)> {
             owned = crate::shared_bytes::with_slice(bytes, |raw| {
                 wire_format::unpack_packet_with_role_unchecked(raw, false)
             })
-                .ok()?
-                .ok()?;
+            .ok()?
+            .ok()?;
             &owned
         }
         #[cfg(not(feature = "std"))]
@@ -613,7 +642,11 @@ impl Router {
         .min(usize::from(u16::MAX)) as u16;
         let mut st = runtime.lock();
         let v2 = &mut st.v2;
-        let rx_mono_ns = if v2.rx_override != 0 { v2.rx_override } else { rx_mono_ns };
+        let rx_mono_ns = if v2.rx_override != 0 {
+            v2.rx_override
+        } else {
+            rx_mono_ns
+        };
         let slot = v2.rx_marks.iter().position(|m| !m.used).unwrap_or_else(|| {
             let head = usize::from(v2.rx_head);
             v2.rx_head = ((head + 1) % RX_MARKS) as u8;
@@ -644,20 +677,27 @@ impl Router {
         let now_ns = self.monotonic_now_ns();
         let mut st = runtime.lock();
         let Some(idx) = st.v2.tx_marks.iter().position(|m| {
-            m.state == MarkState::Queued && m.response == response && m.word0 == word0 && m.word1 == word1
+            m.state == MarkState::Queued
+                && m.response == response
+                && m.word0 == word0
+                && m.word1 == word1
         }) else {
             return;
         };
         st.v2.tx_marks[idx].state = MarkState::Handed;
         st.v2.tx_marks[idx].side = side;
         Self::timesync_apply_tx_stamp_locked(&mut st, idx, now_ns);
-        self.timesync_tx_arm
-            .store((side << 8) | (idx + 1), core::sync::atomic::Ordering::Release);
+        self.timesync_tx_arm.store(
+            (side << 8) | (idx + 1),
+            core::sync::atomic::Ordering::Release,
+        );
     }
 
     /// Keys the armed handoff to the exact transport frame bytes.
     pub(super) fn timesync_note_handed_frame(&self, side: RouterSideId, bytes: &[u8]) {
-        let arm = self.timesync_tx_arm.load(core::sync::atomic::Ordering::Acquire);
+        let arm = self
+            .timesync_tx_arm
+            .load(core::sync::atomic::Ordering::Acquire);
         if arm == 0 || arm >> 8 != side {
             return;
         }
@@ -677,7 +717,8 @@ impl Router {
     }
 
     pub(super) fn timesync_disarm(&self) {
-        self.timesync_tx_arm.store(0, core::sync::atomic::Ordering::Release);
+        self.timesync_tx_arm
+            .store(0, core::sync::atomic::Ordering::Release);
     }
 
     fn timesync_apply_tx_stamp_locked(st: &mut TimeSyncRuntime, idx: usize, mono_ns: u64) {
@@ -687,7 +728,8 @@ impl Router {
                 return;
             };
             let t3_us = (net_ns.max(0) / 1_000) as u64;
-            st.v2.note_served(mark.requester_tag, (mark.word0 & 0xFF) as u8, t3_us);
+            st.v2
+                .note_served(mark.requester_tag, (mark.word0 & 0xFF) as u8, t3_us);
         } else {
             let counter = (mark.word0 & TIMESYNC_SEQ_COUNTER_MASK) as u32;
             if let Some(ex) = st
@@ -770,7 +812,12 @@ impl Router {
         }
     }
 
-    pub fn set_side_timesync_path(&self, side: RouterSideId, byte_ns: u32, fixed_asymmetry_ns: i32) {
+    pub fn set_side_timesync_path(
+        &self,
+        side: RouterSideId,
+        byte_ns: u32,
+        fixed_asymmetry_ns: i32,
+    ) {
         let Some(runtime) = self.timesync.as_ref() else {
             return;
         };
@@ -799,7 +846,11 @@ impl Router {
             // The follower's own sync error adds to the reference's.
             let own = st.v2.discipline.error_bound_ns(now_ns).unwrap_or(u64::MAX);
             let error = error_ns.saturating_add(own);
-            let code = if error == u64::MAX { 127 } else { encode_error_code(error) };
+            let code = if error == u64::MAX {
+                127
+            } else {
+                encode_error_code(error)
+            };
             if code != 127
                 && let Some(word) =
                     encode_utc_report_word(offset_ns / 1_000, code, (seq & 0xFFFF) as u16)
@@ -813,7 +864,14 @@ impl Router {
     /// Stores a follower's UTC report carried by a request.
     #[cfg(not(feature = "std"))]
     #[inline(always)]
-    pub(super) fn timesync_note_utc_report_locked(_: &mut TimeSyncRuntime, _: &str, _: u64, _: u64, _: u64) {}
+    pub(super) fn timesync_note_utc_report_locked(
+        _: &mut TimeSyncRuntime,
+        _: &str,
+        _: u64,
+        _: u64,
+        _: u64,
+    ) {
+    }
 
     #[cfg(feature = "std")]
     pub(super) fn timesync_note_utc_report_locked(
@@ -848,7 +906,8 @@ impl Router {
             return;
         };
         let now_ns = self.monotonic_now_ns();
-        runtime.lock().v2.utc_report = report.map(|(offset_ns, error_ns)| (offset_ns, error_ns, now_ns));
+        runtime.lock().v2.utc_report =
+            report.map(|(offset_ns, error_ns)| (offset_ns, error_ns, now_ns));
     }
 
     /// Takes the UTC reports followers sent since the last call (oldest first).
@@ -903,7 +962,10 @@ impl Router {
         status: &TimeSyncStatus,
     ) -> (u64, u64, u64, u64) {
         let tag = timesync_sender_tag(requester);
-        let rx_ns = st.v2.take_rx(tag, false, seq, t1).map_or(st.v2.rx_instant(now_mono_ns), |(ns, _)| ns);
+        let rx_ns = st
+            .v2
+            .take_rx(tag, false, seq, t1)
+            .map_or(st.v2.rx_instant(now_mono_ns), |(ns, _)| ns);
         let net_at = |st: &TimeSyncRuntime, mono: u64| {
             st.disciplined_clock.read_unix_ns_at(mono).or_else(|| {
                 st.clock
@@ -922,10 +984,9 @@ impl Router {
                 encode_error_code(status.error_bound_ns)
             },
         );
-        let w3 = st
-            .v2
-            .served_for(tag)
-            .map_or(0, |s| encode_v2_transmit_word(u64::from(s.counter), s.t3_net_us));
+        let w3 = st.v2.served_for(tag).map_or(0, |s| {
+            encode_v2_transmit_word(u64::from(s.counter), s.t3_net_us)
+        });
         let words = (seq, t1, w2, w3);
         st.v2.push_tx_mark(TxMark {
             state: MarkState::Queued,
@@ -958,7 +1019,10 @@ impl Router {
             st.v2.locked = false;
         }
         let tag = timesync_sender_tag(sender);
-        let (t4_ns, response_len) = st.v2.take_rx(tag, true, seq, t1).unwrap_or((st.v2.rx_instant(now_mono_ns), 0));
+        let (t4_ns, response_len) = st
+            .v2
+            .take_rx(tag, true, seq, t1)
+            .unwrap_or((st.v2.rx_instant(now_mono_ns), 0));
         if src_epoch != st.epoch.epoch {
             // Stamps of another time base never form a sample. A newer epoch
             // is adopted at the responder's receive stamp of this request: a
@@ -970,7 +1034,15 @@ impl Router {
             let floor_ns = TIMESYNC_UTC_FLOOR_MS as i64 * 1_000_000;
             if src_epoch > st.epoch.epoch && (target >= floor_ns || !st.clock_anchored) {
                 let target = target.saturating_add(elapsed);
-                let followed = Self::timesync_follow_locked(st, now_mono_ns, target, None, src_epoch, None, true);
+                let followed = Self::timesync_follow_locked(
+                    st,
+                    now_mono_ns,
+                    target,
+                    None,
+                    src_epoch,
+                    None,
+                    true,
+                );
                 if followed != Follow::Held {
                     st.clock_anchored = anchored && target >= floor_ns;
                     return true;
@@ -1002,53 +1074,70 @@ impl Router {
         };
         let rate = st.disciplined_clock.rate_ppb();
         let sample = {
-        let (t2_us, source_synced, code) = decode_v2_receive_word(t2);
-        // A known bound passes through whole (a source more than 1 s off
-        // says so); only an unknown one (code 127) stands in as 1 s.
-        let source_error_ns = if code == 127 { UNKNOWN_SOURCE_ERROR_NS } else { decode_error_code(code) };
-        {
-            let ex = &mut st.v2.exchanges[idx];
-            ex.answered = true;
-            ex.t4_ns = t4_ns;
+            let (t2_us, source_synced, code) = decode_v2_receive_word(t2);
+            // A known bound passes through whole (a source more than 1 s off
+            // says so); only an unknown one (code 127) stands in as 1 s.
+            let source_error_ns = if code == 127 {
+                UNKNOWN_SOURCE_ERROR_NS
+            } else {
+                decode_error_code(code)
+            };
+            {
+                let ex = &mut st.v2.exchanges[idx];
+                ex.answered = true;
+                ex.t4_ns = t4_ns;
 
-            ex.t2_net_us = t2_us;
-            ex.source_error_ns = source_error_ns;
-            ex.response_len = response_len;
-        }
-        decode_v2_transmit_word(t3).and_then(|(prev, t3_us)| {
-            let prev_idx = st.v2.exchanges.iter().position(|e| {
-                e.used && e.answered && (e.counter & 0xFF) as u8 == prev && e.t1_ns != 0
-            })?;
-            let ex = st.v2.exchanges[prev_idx];
-            st.v2.exchanges[prev_idx].used = false;
-            let asymmetry = st.v2.asymmetry_ns(side, &ex);
-            let min_round_trip = st.v2.min_round_trip_ns(side, &ex);
-            let stamp_ns = st.v2.path_entry(side).map_or(0, |(_, stamp)| stamp);
-            let (t2_ns, t3_ns) = ((ex.t2_net_us as i64).saturating_mul(1_000), (t3_us as i64).saturating_mul(1_000));
-            if t3_ns < t2_ns {
-                // The responder's own stamps are inconsistent.
-                return None;
+                ex.t2_net_us = t2_us;
+                ex.source_error_ns = source_error_ns;
+                ex.response_len = response_len;
             }
-            // Path delay (round trip less turnaround) on our stamps. Below a
-            // described physical minimum, even negative (a reply before its
-            // request), it proves one of our stamps wrong: keep the deficit as
-            // evidence and leave the exchange out; never clamp it into a
-            // direct crossing. (On an undescribed side a negative delay is
-            // dropped as before: the responder's slewing clock can cause it.)
-            let round_trip = ex.t4_ns as i64 - ex.t1_ns as i64;
-            let delay = round_trip + mul_div(round_trip, rate, 1_000_000_000) - (t3_ns - t2_ns);
-            let slack = 2 * i64::from(stamp_ns) + TIMESYNC_MIN_DELAY_TOLERANCE_NS as i64;
-            let floor = min_round_trip.min(i64::MAX as u64) as i64;
-            if floor != 0 && delay < floor - slack {
-                return Some(Err((floor - delay) as u64));
-            }
-            exchange_sample(ex.t1_ns, t2_ns, t3_ns, ex.t4_ns, ex.source_error_ns, asymmetry, rate).map(|mut sample| {
-                sample.min_half_delay_ns = (min_round_trip / 2).min(u64::from(sample.half_delay_ns)) as u32;
-                sample.stamp_error_ns = stamp_ns;
-                sample.source_unsynced = !source_synced;
-                Ok(sample)
+            decode_v2_transmit_word(t3).and_then(|(prev, t3_us)| {
+                let prev_idx = st.v2.exchanges.iter().position(|e| {
+                    e.used && e.answered && (e.counter & 0xFF) as u8 == prev && e.t1_ns != 0
+                })?;
+                let ex = st.v2.exchanges[prev_idx];
+                st.v2.exchanges[prev_idx].used = false;
+                let asymmetry = st.v2.asymmetry_ns(side, &ex);
+                let min_round_trip = st.v2.min_round_trip_ns(side, &ex);
+                let stamp_ns = st.v2.path_entry(side).map_or(0, |(_, stamp)| stamp);
+                let (t2_ns, t3_ns) = (
+                    (ex.t2_net_us as i64).saturating_mul(1_000),
+                    (t3_us as i64).saturating_mul(1_000),
+                );
+                if t3_ns < t2_ns {
+                    // The responder's own stamps are inconsistent.
+                    return None;
+                }
+                // Path delay (round trip less turnaround) on our stamps. Below a
+                // described physical minimum, even negative (a reply before its
+                // request), it proves one of our stamps wrong: keep the deficit as
+                // evidence and leave the exchange out; never clamp it into a
+                // direct crossing. (On an undescribed side a negative delay is
+                // dropped as before: the responder's slewing clock can cause it.)
+                let round_trip = ex.t4_ns as i64 - ex.t1_ns as i64;
+                let delay = round_trip + mul_div(round_trip, rate, 1_000_000_000) - (t3_ns - t2_ns);
+                let slack = 2 * i64::from(stamp_ns) + TIMESYNC_MIN_DELAY_TOLERANCE_NS as i64;
+                let floor = min_round_trip.min(i64::MAX as u64) as i64;
+                if floor != 0 && delay < floor - slack {
+                    return Some(Err((floor - delay) as u64));
+                }
+                exchange_sample(
+                    ex.t1_ns,
+                    t2_ns,
+                    t3_ns,
+                    ex.t4_ns,
+                    ex.source_error_ns,
+                    asymmetry,
+                    rate,
+                )
+                .map(|mut sample| {
+                    sample.min_half_delay_ns =
+                        (min_round_trip / 2).min(u64::from(sample.half_delay_ns)) as u32;
+                    sample.stamp_error_ns = stamp_ns;
+                    sample.source_unsynced = !source_synced;
+                    Ok(sample)
+                })
             })
-        })
         };
         let sample = match sample {
             None => return false,
@@ -1077,7 +1166,12 @@ impl Router {
         true
     }
 
-    fn timesync_discipline_steer_locked(st: &mut TimeSyncRuntime, now_mono_ns: u64, anchored: bool, src_epoch: u16) {
+    fn timesync_discipline_steer_locked(
+        st: &mut TimeSyncRuntime,
+        now_mono_ns: u64,
+        anchored: bool,
+        src_epoch: u16,
+    ) {
         let Some(target) = st.v2.discipline.target(now_mono_ns) else {
             return;
         };
@@ -1158,7 +1252,8 @@ impl Router {
             .read_unix_ns_at(now_ns)
             .map_or(0, |current| target_ns.saturating_sub(current));
         let rate = st.disciplined_clock.rate_ppb();
-        st.disciplined_clock.discipline_ns(now_ns, target_ns, rate, true);
+        st.disciplined_clock
+            .discipline_ns(now_ns, target_ns, rate, true);
         let next = st.epoch.next_epoch();
         Self::timesync_epoch_changed_locked(st, next, delta, reason, now_ns);
         st.v2.restart_acquisition();
@@ -1167,7 +1262,11 @@ impl Router {
     /// Applies a local time source reading to this node's own clock while it
     /// does not follow a remote: a step and a new epoch beyond the step
     /// threshold (steps allowed), otherwise a slew at the reference rate.
-    pub(super) fn timesync_local_steer_locked(st: &mut TimeSyncRuntime, now_ns: u64, target_ns: i64) {
+    pub(super) fn timesync_local_steer_locked(
+        st: &mut TimeSyncRuntime,
+        now_ns: u64,
+        target_ns: i64,
+    ) {
         let threshold = Self::timesync_step_threshold_ns(st);
         let current = st.disciplined_clock.read_unix_ns_at(now_ns);
         match current {
@@ -1175,14 +1274,20 @@ impl Router {
                 if st.epoch.steps_allowed
                     && target_ns.saturating_sub(current).unsigned_abs() > threshold =>
             {
-                Self::timesync_local_step_locked(st, now_ns, target_ns, TimeSyncStepReason::LocalSource);
+                Self::timesync_local_step_locked(
+                    st,
+                    now_ns,
+                    target_ns,
+                    TimeSyncStepReason::LocalSource,
+                );
             }
             _ => {
                 let ppm = st.cfg.map_or(
                     crate::timesync::TIMESYNC_DEFAULT_REFERENCE_SLEW_PPM,
                     |cfg| cfg.reference_slew_ppm,
                 );
-                st.disciplined_clock.steer_unix_ns_at_rate(now_ns, target_ns, ppm);
+                st.disciplined_clock
+                    .steer_unix_ns_at_rate(now_ns, target_ns, ppm);
             }
         }
     }
@@ -1224,16 +1329,28 @@ impl Router {
         if src_epoch > own {
             let step = error.is_none_or(|e| e.unsigned_abs() > ACQUIRE_STEP_NS);
             if step {
-                st.disciplined_clock.discipline_ns(now_ns, target_ns, rate, true);
+                st.disciplined_clock
+                    .discipline_ns(now_ns, target_ns, rate, true);
             } else if rate_ppb.is_some() {
-                st.disciplined_clock.discipline_ns(now_ns, target_ns, rate, false);
+                st.disciplined_clock
+                    .discipline_ns(now_ns, target_ns, rate, false);
             } else {
                 st.disciplined_clock.steer_unix_ns(now_ns, target_ns);
             }
             let delta = if step { error.unwrap_or(0) } else { 0 };
-            Self::timesync_epoch_changed_locked(st, src_epoch, delta, TimeSyncStepReason::SourceEpoch, now_ns);
+            Self::timesync_epoch_changed_locked(
+                st,
+                src_epoch,
+                delta,
+                TimeSyncStepReason::SourceEpoch,
+                now_ns,
+            );
             st.v2.restart_acquisition();
-            return if step { Follow::Stepped } else { Follow::Steered };
+            return if step {
+                Follow::Stepped
+            } else {
+                Follow::Steered
+            };
         }
         // Before it first locks in this epoch a node's stamps are marked
         // unsynced, and it may still step either way (as when acquiring).
@@ -1245,30 +1362,41 @@ impl Router {
             {
                 // The samples describe the source, which did not change: only
                 // this node's clock (and the stamps it served) moved.
-                st.disciplined_clock.discipline_ns(now_ns, target_ns, rate, true);
+                st.disciplined_clock
+                    .discipline_ns(now_ns, target_ns, rate, true);
                 Self::timesync_epoch_changed_locked(st, own, e, TimeSyncStepReason::Resync, now_ns);
                 Follow::Stepped
             }
             Some(e)
                 if e < 0
                     && locked_before
-                    && target_bound_ns
-                        .is_some_and(|bound| e.unsigned_abs() > threshold.saturating_add(bound)) =>
+                    && target_bound_ns.is_some_and(|bound| {
+                        e.unsigned_abs() > threshold.saturating_add(bound)
+                    }) =>
             {
                 // Stepping back inside this epoch would let this node's later
                 // stamps sort before its earlier ones. Name a newer epoch
                 // instead; the source adopts it from the next request.
                 let next = st.epoch.next_epoch();
-                Self::timesync_epoch_changed_locked(st, next, 0, TimeSyncStepReason::Diverged, now_ns);
+                Self::timesync_epoch_changed_locked(
+                    st,
+                    next,
+                    0,
+                    TimeSyncStepReason::Diverged,
+                    now_ns,
+                );
                 st.epoch.holding = true;
                 Follow::Held
             }
             _ => {
                 match rate_ppb {
-                    Some(rate) => st.disciplined_clock.discipline_ns(now_ns, target_ns, rate, allow_step),
+                    Some(rate) => st
+                        .disciplined_clock
+                        .discipline_ns(now_ns, target_ns, rate, allow_step),
                     None if allow_step => {
                         let rate = st.disciplined_clock.rate_ppb();
-                        st.disciplined_clock.discipline_ns(now_ns, target_ns, rate, true);
+                        st.disciplined_clock
+                            .discipline_ns(now_ns, target_ns, rate, true);
                     }
                     None => st.disciplined_clock.steer_unix_ns(now_ns, target_ns),
                 }
@@ -1309,7 +1437,13 @@ impl Router {
         let current = st.disciplined_clock.read_unix_ms(now_ns);
         let agrees = current.is_some_and(|now_ms| now_ms.abs_diff(req_stamp_ms) <= threshold_ms);
         if agrees {
-            Self::timesync_epoch_changed_locked(st, req_epoch, 0, TimeSyncStepReason::Renamed, now_ns);
+            Self::timesync_epoch_changed_locked(
+                st,
+                req_epoch,
+                0,
+                TimeSyncStepReason::Renamed,
+                now_ns,
+            );
             return;
         }
         if !fresh_stamp {
@@ -1322,22 +1456,43 @@ impl Router {
         // another base (one that named a divergence) steps back onto it.
         if !st.epoch.steps_allowed && !st.epoch.followed && req_stamp_ms >= TIMESYNC_UTC_FLOOR_MS {
             let target_ns = (i128::from(req_stamp_ms) * 1_000_000).min(i128::from(i64::MAX)) as i64;
-            let delta = current.map_or(0, |c| target_ns.saturating_sub((i128::from(c) * 1_000_000) as i64));
+            let delta = current.map_or(0, |c| {
+                target_ns.saturating_sub((i128::from(c) * 1_000_000) as i64)
+            });
             let rate = st.disciplined_clock.rate_ppb();
-            st.disciplined_clock.discipline_ns(now_ns, target_ns, rate, true);
+            st.disciplined_clock
+                .discipline_ns(now_ns, target_ns, rate, true);
             st.clock_anchored = true;
-            Self::timesync_epoch_changed_locked(st, req_epoch, delta, TimeSyncStepReason::Joined, now_ns);
+            Self::timesync_epoch_changed_locked(
+                st,
+                req_epoch,
+                delta,
+                TimeSyncStepReason::Joined,
+                now_ns,
+            );
             st.v2.restart_acquisition();
             return;
         }
         // A different base: a still newer epoch names this node's, and the
         // followers step onto it.
-        Self::timesync_epoch_changed_locked(st, req_epoch.saturating_add(1).min(crate::packet::MAX_TIME_EPOCH), 0, TimeSyncStepReason::Renamed, now_ns);
+        Self::timesync_epoch_changed_locked(
+            st,
+            req_epoch
+                .saturating_add(1)
+                .min(crate::packet::MAX_TIME_EPOCH),
+            0,
+            TimeSyncStepReason::Renamed,
+            now_ns,
+        );
     }
 
     /// A relay serving a request that carries a newer epoch passes it upstream
     /// in its own requests.
-    pub(super) fn timesync_note_subtree_epoch_locked(st: &mut TimeSyncRuntime, req_epoch: u16, now_ns: u64) {
+    pub(super) fn timesync_note_subtree_epoch_locked(
+        st: &mut TimeSyncRuntime,
+        req_epoch: u16,
+        now_ns: u64,
+    ) {
         st.epoch.subtree = st.epoch.subtree.max(req_epoch);
         st.epoch.see(req_epoch, now_ns);
         if req_epoch > st.epoch.epoch {
@@ -1352,7 +1507,10 @@ impl Router {
 
     /// Interval to the next announce: short while an epoch change is still
     /// being announced in a burst.
-    pub(super) fn timesync_next_announce_interval_locked(st: &mut TimeSyncRuntime, interval_ms: u64) -> u64 {
+    pub(super) fn timesync_next_announce_interval_locked(
+        st: &mut TimeSyncRuntime,
+        interval_ms: u64,
+    ) -> u64 {
         if st.epoch.announce_burst > 0 {
             st.epoch.announce_burst -= 1;
             interval_ms.min(EPOCH_ANNOUNCE_BURST_MS)
@@ -1369,8 +1527,14 @@ impl Router {
     /// after everything the network already holds from the first packet it
     /// hears rather than from the first request it serves.
     pub(super) fn timesync_note_rx_epoch(&self, epoch: u16, timestamp_ms: u64) {
-        self.timesync_heard.note(epoch, timestamp_ms, self.monotonic_now_ms());
-        if epoch == 0 || epoch <= self.timesync_epoch.load(core::sync::atomic::Ordering::Acquire) {
+        self.timesync_heard
+            .note(epoch, timestamp_ms, self.monotonic_now_ms());
+        if epoch == 0
+            || epoch
+                <= self
+                    .timesync_epoch
+                    .load(core::sync::atomic::Ordering::Acquire)
+        {
             return;
         }
         let Some(runtime) = self.timesync.as_ref() else {
@@ -1383,7 +1547,13 @@ impl Router {
             st.next_request_mono_ms = 0;
         }
         if st.cfg.is_some() && !Self::timesync_following_remote_locked(&st, now_ms, now_ns) {
-            Self::timesync_leader_note_request_epoch_locked(&mut st, epoch, timestamp_ms, now_ns, false);
+            Self::timesync_leader_note_request_epoch_locked(
+                &mut st,
+                epoch,
+                timestamp_ms,
+                now_ns,
+                false,
+            );
         }
     }
 
@@ -1403,14 +1573,21 @@ impl Router {
         let mut st = runtime.lock();
         let min_epoch = min_epoch.min(crate::packet::MAX_TIME_EPOCH);
         if min_epoch > st.epoch.epoch {
-            Self::timesync_epoch_changed_locked(&mut st, min_epoch, 0, TimeSyncStepReason::Raised, now_ns);
+            Self::timesync_epoch_changed_locked(
+                &mut st,
+                min_epoch,
+                0,
+                TimeSyncStepReason::Raised,
+                now_ns,
+            );
         }
         st.epoch.epoch
     }
 
     /// Current network time-base epoch (0 before any step was seen).
     pub fn network_time_epoch(&self) -> u16 {
-        self.timesync_epoch.load(core::sync::atomic::Ordering::Acquire)
+        self.timesync_epoch
+            .load(core::sync::atomic::Ordering::Acquire)
     }
 
     /// Current network time with its epoch, read together: a stamp to compare
@@ -1447,10 +1624,14 @@ impl Router {
             // No usable network time of our own (never synced, or no source
             // can be reached): judge against the newest stamp heard.
             return match self.timesync_heard.read(self.monotonic_now_ms()) {
-                Some((heard_epoch, heard_ms)) if epoch == heard_epoch => {
-                    NetworkStampAge::Age((i128::from(heard_ms) - i128::from(timestamp_ms)).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
+                Some((heard_epoch, heard_ms)) if epoch == heard_epoch => NetworkStampAge::Age(
+                    (i128::from(heard_ms) - i128::from(timestamp_ms))
+                        .clamp(i128::from(i64::MIN), i128::from(i64::MAX))
+                        as i64,
+                ),
+                Some((heard_epoch, _)) if epoch > heard_epoch => {
+                    NetworkStampAge::NewerEpoch { since_ms: 0 }
                 }
-                Some((heard_epoch, _)) if epoch > heard_epoch => NetworkStampAge::NewerEpoch { since_ms: 0 },
                 Some(_) => NetworkStampAge::OlderEpoch,
                 None => NetworkStampAge::NoTime,
             };
@@ -1458,13 +1639,20 @@ impl Router {
         let now_ns = self.monotonic_now_ns();
         let st = runtime.lock();
         if epoch > st.epoch.epoch {
-            let since_ms = if epoch > st.epoch.newest_seen { 0 } else { st.epoch.newer_since_ms(now_ns) };
+            let since_ms = if epoch > st.epoch.newest_seen {
+                0
+            } else {
+                st.epoch.newer_since_ms(now_ns)
+            };
             return NetworkStampAge::NewerEpoch { since_ms };
         }
         match st.epoch.translate(epoch) {
             Some(delta_ns) => {
                 let stamp = i128::from(timestamp_ms) + i128::from(delta_ns / 1_000_000);
-                NetworkStampAge::Age((i128::from(now_ms) - stamp).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
+                NetworkStampAge::Age(
+                    (i128::from(now_ms) - stamp).clamp(i128::from(i64::MIN), i128::from(i64::MAX))
+                        as i64,
+                )
             }
             None => NetworkStampAge::OlderEpoch,
         }
@@ -1478,8 +1666,15 @@ impl Router {
     /// step, accepts a command stamped in a newer epoch only while this node
     /// is still re-anchoring onto it, and refuses stamps from before steps it
     /// no longer remembers, and everything while it has no network time.
-    pub fn network_stamp_is_fresh(&self, epoch: u16, timestamp_ms: u64, max_age_ms: u64, max_ahead_ms: u64) -> bool {
-        self.network_stamp_age_ms(epoch, timestamp_ms).is_fresh(max_age_ms, max_ahead_ms)
+    pub fn network_stamp_is_fresh(
+        &self,
+        epoch: u16,
+        timestamp_ms: u64,
+        max_age_ms: u64,
+        max_ahead_ms: u64,
+    ) -> bool {
+        self.network_stamp_age_ms(epoch, timestamp_ms)
+            .is_fresh(max_age_ms, max_ahead_ms)
     }
 
     /// Allows or inhibits steps of this node's clock by local time sources
@@ -1497,7 +1692,11 @@ impl Router {
     /// configuration in place, keeping all time sync state (unlike
     /// [`Router::set_timesync_config`]). `None` keeps a value. Returns `false`
     /// when time sync is not configured.
-    pub fn set_timesync_step_policy(&self, step_threshold_ms: Option<u64>, reference_slew_ppm: Option<u32>) -> bool {
+    pub fn set_timesync_step_policy(
+        &self,
+        step_threshold_ms: Option<u64>,
+        reference_slew_ppm: Option<u32>,
+    ) -> bool {
         let Some(runtime) = self.timesync.as_ref() else {
             return false;
         };
@@ -1524,7 +1723,8 @@ impl Router {
         leader: Option<&TimeSyncLeader>,
         now_mono_ns: u64,
     ) -> TimeSyncStatus {
-        let (status, discipline_evaluated) = Self::timesync_status_peek_locked(st, leader, now_mono_ns);
+        let (status, discipline_evaluated) =
+            Self::timesync_status_peek_locked(st, leader, now_mono_ns);
         if discipline_evaluated {
             let pending = st.disciplined_clock.pending_ns(now_mono_ns);
             let live = matches!(leader, Some(TimeSyncLeader::Remote(_)));
@@ -1587,11 +1787,19 @@ impl Router {
         (
             TimeSyncStatus {
                 // A clock held for its source's newer epoch is not synced.
-                state: if st.epoch.holding && state.is_synced() { SyncState::Acquiring } else { state },
+                state: if st.epoch.holding && state.is_synced() {
+                    SyncState::Acquiring
+                } else {
+                    state
+                },
                 stratum,
                 // A held clock is off its source by more than the discipline
                 // knows: report the bound as unknown.
-                error_bound_ns: if st.epoch.holding { u64::MAX } else { error_bound_ns },
+                error_bound_ns: if st.epoch.holding {
+                    u64::MAX
+                } else {
+                    error_bound_ns
+                },
                 offset_ns,
                 rate_ppb,
                 last_sample_age_ms,
@@ -1610,7 +1818,9 @@ impl Router {
     /// Time sync exchanges rejected because their round trip measured below
     /// the side's physical minimum: some stamp was wrong.
     pub fn timesync_sub_minimum_rejects(&self) -> u64 {
-        self.timesync.as_ref().map_or(0, |runtime| u64::from(runtime.lock().v2.sub_minimum_rejects()))
+        self.timesync.as_ref().map_or(0, |runtime| {
+            u64::from(runtime.lock().v2.sub_minimum_rejects())
+        })
     }
 
     /// Current time sync quality: lock state, error bound, pending offset and
@@ -1626,7 +1836,10 @@ impl Router {
         let st = runtime.lock();
         st.cfg?;
         let has_usable_time = Self::timesync_has_usable_time_locked(&st, now_ns);
-        let leader = st.tracker.as_ref().and_then(|t| t.leader(now_ms, has_usable_time));
+        let leader = st
+            .tracker
+            .as_ref()
+            .and_then(|t| t.leader(now_ms, has_usable_time));
         Some(Self::timesync_status_peek_locked(&st, leader.as_ref(), now_ns).0)
     }
 
@@ -1669,7 +1882,12 @@ impl Router {
                 last.reason = TimeSyncStepReason::Explicit;
             }
         } else {
-            Self::timesync_local_step_locked(&mut st, now_ns, unix_ns, TimeSyncStepReason::Explicit);
+            Self::timesync_local_step_locked(
+                &mut st,
+                now_ns,
+                unix_ns,
+                TimeSyncStepReason::Explicit,
+            );
         }
         true
     }

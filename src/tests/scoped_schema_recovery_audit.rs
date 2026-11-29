@@ -960,7 +960,11 @@ fn unanswerable_catalog_requests(answer: bool) -> (Vec<u64>, u8) {
         Ok(())
     })
     .unwrap();
-    assert!(chunks.len() > 8, "catalog spans many chunks: {}", chunks.len());
+    assert!(
+        chunks.len() > 8,
+        "catalog spans many chunks: {}",
+        chunks.len()
+    );
     // Far less room than the catalog's chunk assembly needs, as on an 8 KiB
     // board receiving another board's 4-5 KiB catalog.
     let needed: usize = chunks.iter().map(|c| c.len() + 48).sum();
@@ -974,7 +978,13 @@ fn unanswerable_catalog_requests(answer: bool) -> (Vec<u64>, u8) {
         clock.store(now, Ordering::Relaxed);
         {
             let mut st = node.state.lock();
-            for state in st.discovery_routes.get_mut(&side).unwrap().announcers.values_mut() {
+            for state in st
+                .discovery_routes
+                .get_mut(&side)
+                .unwrap()
+                .announcers
+                .values_mut()
+            {
                 state.last_seen_ms = now;
             }
         }
@@ -987,7 +997,8 @@ fn unanswerable_catalog_requests(answer: bool) -> (Vec<u64>, u8) {
             .cloned()
             .collect();
         for request in &requests[handled..] {
-            let targets = scope_addresses(discovery::schema_request_targets(request.payload()).unwrap());
+            let targets =
+                scope_addresses(discovery::schema_request_targets(request.payload()).unwrap());
             assert_eq!(targets, vec![address]);
             if answer {
                 for chunk in &chunks {
@@ -1020,7 +1031,10 @@ fn refused_catalog_backs_off_instead_of_being_requested_forever() {
     assert!(refusals >= 3, "refusals {refusals}");
     // 10 minutes at the 5 s baseline retry would be about 120 requests.
     assert!(times.len() <= 12, "requests after refusals: {times:?}");
-    assert!(*times.last().unwrap() >= 400_000, "backed off, not abandoned: {times:?}");
+    assert!(
+        *times.last().unwrap() >= 400_000,
+        "backed off, not abandoned: {times:?}"
+    );
     for pair in times.windows(2) {
         assert!(pair[1] - pair[0] <= discovery::DISCOVERY_SCHEMA_REFUSED_RETRY_MAX_MS + 1000);
     }

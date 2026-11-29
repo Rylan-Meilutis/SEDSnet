@@ -104,13 +104,19 @@ impl Scene {
         );
         let wire = Arc::new(Mutex::new(Wire::default()));
         let down = Arc::new(Mutex::new(Down::Up));
-        let opts = RouterSideOptions { reliable_enabled: true, ..RouterSideOptions::default() };
+        let opts = RouterSideOptions {
+            reliable_enabled: true,
+            ..RouterSideOptions::default()
+        };
         let (out, gate) = (wire.clone(), down.clone());
         let a_side = a.add_side_packed_with_options(
             "TO_B",
             move |bytes: &[u8]| {
                 if *gate.lock().unwrap() != Down::Both {
-                    out.lock().unwrap().pending.push_back((true, bytes.to_vec()));
+                    out.lock()
+                        .unwrap()
+                        .pending
+                        .push_back((true, bytes.to_vec()));
                 }
                 Ok(())
             },
@@ -130,7 +136,18 @@ impl Scene {
             },
             opts,
         );
-        Self { a, b, a_side, b_side, now, wire, down, delivered, errors: Vec::new(), ty }
+        Self {
+            a,
+            b,
+            a_side,
+            b_side,
+            now,
+            wire,
+            down,
+            delivered,
+            errors: Vec::new(),
+            ty,
+        }
     }
 
     fn set_down(&self, down: Down) {
@@ -138,7 +155,8 @@ impl Scene {
         if down == Down::Up {
             let mut wire = self.wire.lock().unwrap();
             let held: Vec<_> = wire.held.drain(..).collect();
-            wire.pending.extend(held.into_iter().map(|bytes| (false, bytes)));
+            wire.pending
+                .extend(held.into_iter().map(|bytes| (false, bytes)));
         }
     }
 
@@ -169,7 +187,10 @@ impl Scene {
 
     /// One retransmit interval passes.
     fn tick(&mut self) {
-        self.now.fetch_add(crate::config::runtime_reliable_retransmit_ms() + 1, Ordering::Relaxed);
+        self.now.fetch_add(
+            crate::config::runtime_reliable_retransmit_ms() + 1,
+            Ordering::Relaxed,
+        );
         self.pump();
     }
 
@@ -205,9 +226,11 @@ impl Scene {
 
     /// Errors other than the one-time exhaustion reports.
     fn other_errors(&self) -> Vec<&String> {
-        self.errors.iter().filter(|e| !e.contains("delivery exhausted retries")).collect()
+        self.errors
+            .iter()
+            .filter(|e| !e.contains("delivery exhausted retries"))
+            .collect()
     }
-
 }
 
 // ---------------------------------------------------------------------------
@@ -221,9 +244,15 @@ mod schema_stream {
     fn schema_state(s: &Scene) -> (u32, usize, bool, u32) {
         let ty = DataType::DiscoverySchema.as_u32();
         let b = s.b.state.lock();
-        let tx = b.reliable_tx.get(&(s.b_side, ty)).expect("B has a Schema hop stream");
+        let tx = b
+            .reliable_tx
+            .get(&(s.b_side, ty))
+            .expect("B has a Schema hop stream");
         let a = s.a.state.lock();
-        let expected = a.reliable_rx.get(&(s.a_side, ty)).map_or(1, |rx| rx.expected_seq);
+        let expected = a
+            .reliable_rx
+            .get(&(s.a_side, ty))
+            .map_or(1, |rx| rx.expected_seq);
         (tx.next_seq, tx.sent.len(), tx.resync.is_some(), expected)
     }
 
@@ -236,16 +265,28 @@ mod schema_stream {
         s.a.request_schema().unwrap();
         s.send(2);
         s.ticks(Scene::outage_ticks());
-        assert_eq!(s.count("ordered hop delivery exhausted retries"), 1, "{:?}", s.errors);
+        assert_eq!(
+            s.count("ordered hop delivery exhausted retries"),
+            1,
+            "{:?}",
+            s.errors
+        );
         // Still down: requests for B's Schema wait instead of failing.
         s.a.request_schema().unwrap();
         s.ticks(4);
-        assert!(s.other_errors().is_empty(), "no error per frame while down: {:?}", s.errors);
+        assert!(
+            s.other_errors().is_empty(),
+            "no error per frame while down: {:?}",
+            s.errors
+        );
 
         s.set_down(Down::Up);
         s.ticks(12);
         let (next, history, resyncing, _) = schema_state(&s);
-        assert!(next != 0 && !resyncing, "Schema stream resumed: next={next}");
+        assert!(
+            next != 0 && !resyncing,
+            "Schema stream resumed: next={next}"
+        );
         assert_eq!(history, 0, "Schema stream drained");
 
         // And keeps working: two more Schema rounds reach A in order.
@@ -255,11 +296,20 @@ mod schema_stream {
             s.ticks(4);
         }
         let (next, history, resyncing, after) = schema_state(&s);
-        assert!(after > before, "A received B's Schema again ({before} -> {after})");
-        assert_eq!(after, next, "A expects exactly B's next sequence: no gap, no repeat");
+        assert!(
+            after > before,
+            "A received B's Schema again ({before} -> {after})"
+        );
+        assert_eq!(
+            after, next,
+            "A expects exactly B's next sequence: no gap, no repeat"
+        );
         assert!(!resyncing && history == 0);
         let errors = s.other_errors();
-        assert!(errors.is_empty(), "no error after the exhaustion: {errors:?}");
+        assert!(
+            errors.is_empty(),
+            "no error after the exhaustion: {errors:?}"
+        );
     }
 
     #[test]
@@ -291,7 +341,11 @@ mod application_stream {
 
     impl Hop {
         fn new() -> Self {
-            Self { s: Scene::new(), backlog: VecDeque::new(), stamp: 1 }
+            Self {
+                s: Scene::new(),
+                backlog: VecDeque::new(),
+                stamp: 1,
+            }
         }
 
         fn flush(&mut self) {
@@ -305,7 +359,11 @@ mod application_stream {
                     Arc::<[u8]>::from(value.to_le_bytes()),
                 )
                 .unwrap();
-                match self.s.a.send_reliable_to_side(self.s.a_side, RouterItem::Packet(packet), false) {
+                match self.s.a.send_reliable_to_side(
+                    self.s.a_side,
+                    RouterItem::Packet(packet),
+                    false,
+                ) {
                     Ok(()) => {
                         self.backlog.pop_front();
                     }
@@ -344,14 +402,23 @@ mod application_stream {
         h.ticks(Scene::outage_ticks());
         // A gives up on 2 and 3 once (B's own Schema stream to A may give up
         // too while A's replies are down; it resumes the same way).
-        assert_eq!(h.s.count("A:HandlerError(\"ordered hop delivery exhausted retries"), 1, "{:?}", h.s.errors);
+        assert_eq!(
+            h.s.count("A:HandlerError(\"ordered hop delivery exhausted retries"),
+            1,
+            "{:?}",
+            h.s.errors
+        );
 
         // Frames sent while still down wait (here in the backlog); nothing
         // is sent into a gap and no error is reported per frame.
         h.send(4);
         h.send(5);
         h.ticks(8);
-        assert_eq!(h.backlog.len(), 2, "frames wait while the stream resynchronises");
+        assert_eq!(
+            h.backlog.len(),
+            2,
+            "frames wait while the stream resynchronises"
+        );
 
         h.s.set_down(Down::Up);
         h.ticks(12);
@@ -365,7 +432,10 @@ mod application_stream {
         let delivered = h.s.delivered.lock().unwrap().clone();
         let expected: Vec<u32> = (1..=6).filter(|v| !lost.contains(v)).collect();
         let errors = h.s.other_errors();
-        assert!(errors.is_empty(), "no error after the exhaustion: {errors:?}");
+        assert!(
+            errors.is_empty(),
+            "no error after the exhaustion: {errors:?}"
+        );
         assert_eq!(delivered, expected, "in order, no duplicates");
         let st = h.s.a.state.lock();
         let tx = st.reliable_tx.get(&(h.s.a_side, h.s.ty.as_u32())).unwrap();

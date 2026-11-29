@@ -75,7 +75,17 @@ pub struct BoundedDeque<T> {
 #[cfg(any(feature = "std", feature = "fair-admission"))]
 const _: () = assert!(
     core::mem::size_of::<BoundedDeque<u8>>()
-        == core::mem::size_of::<(VecDeque<u8>, usize, usize, usize, usize, usize, bool, u8, usize)>()
+        == core::mem::size_of::<(
+            VecDeque<u8>,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+            bool,
+            u8,
+            usize
+        )>()
 );
 #[cfg(not(any(feature = "std", feature = "fair-admission")))]
 const _: () = assert!(
@@ -224,10 +234,14 @@ impl BulkSummary {
         let priority = tag.priority;
         match (self.best, self.resume) {
             // Earlier than every remaining candidate of its priority, or lower.
-            (Some((best, lowest)), _) if priority < lowest || (priority == lowest && index < best) => {
+            (Some((best, lowest)), _)
+                if priority < lowest || (priority == lowest && index < best) =>
+            {
                 self.best = Some((index, priority));
             }
-            (None, Some((resume, lowest))) if priority < lowest || (priority == lowest && index < resume) => {
+            (None, Some((resume, lowest)))
+                if priority < lowest || (priority == lowest && index < resume) =>
+            {
                 self.best = Some((index, priority));
                 self.resume = None;
             }
@@ -359,7 +373,9 @@ impl<T: ByteCost> BoundedDeque<T> {
 
     #[inline]
     fn lane_added(&mut self, index: usize) {
-        let Some(lane) = self.lane.as_mut() else { return };
+        let Some(lane) = self.lane.as_mut() else {
+            return;
+        };
         let len = lane.tags.len();
         let grows = len == lane.tags.capacity();
         let room = !grows
@@ -482,7 +498,9 @@ impl<T: ByteCost> BoundedDeque<T> {
         debug_assert_eq!(lane.tags.len(), self.q.len());
         lane.hint = None;
         if lane.generation != generation {
-            lane.tags.iter_mut().for_each(|tag| *tag = ItemTag::default());
+            lane.tags
+                .iter_mut()
+                .for_each(|tag| *tag = ItemTag::default());
             lane.generation = generation;
             lane.untagged = lane.tags.len();
             lane.summary = None;
@@ -507,7 +525,10 @@ impl<T: ByteCost> BoundedDeque<T> {
     /// summary, another threshold, several owners); rescan and `set_summary`.
     pub(crate) fn summary(&mut self, threshold: u8) -> Option<(BulkSummary, Option<(usize, u8)>)> {
         let lane = self.lane.as_mut()?;
-        let summary = lane.summary.as_mut().filter(|summary| summary.threshold == threshold)?;
+        let summary = lane
+            .summary
+            .as_mut()
+            .filter(|summary| summary.threshold == threshold)?;
         match summary.best(lane.tags.iter()) {
             Some(best) => Some((*summary, best)),
             None => {
@@ -531,7 +552,6 @@ impl<T: ByteCost> BoundedDeque<T> {
         debug_assert_eq!(lane.tags.len(), self.q.len());
         lane.tags.as_slices()
     }
-
 }
 
 /// Without fair admission no queue keeps arbitration tags.
@@ -836,10 +856,7 @@ impl<T: ByteCost> BoundedDeque<T> {
     {
         // A lone eligible item with no turn owed: the general selection picks
         // it, resets the burst and owes no turn (nothing ranks above it).
-        if self.fair_owed_flags == 0
-            && self.q.len() == 1
-            && eligible(&self.q, &self.q[0])
-        {
+        if self.fair_owed_flags == 0 && self.q.len() == 1 && eligible(&self.q, &self.q[0]) {
             *priority_burst = 0;
             return Some((0, false));
         }
@@ -900,7 +917,11 @@ impl<T: ByteCost> BoundedDeque<T> {
     /// The fairness rotation state (cursor, owed band, owed flags), so a
     /// selection that must not count as a service turn can be undone.
     pub(crate) fn fair_state(&self) -> (u8, u8, u8) {
-        (self.fair_priority_cursor, self.fair_owed_priority, self.fair_owed_flags)
+        (
+            self.fair_priority_cursor,
+            self.fair_owed_priority,
+            self.fair_owed_flags,
+        )
     }
 
     pub(crate) fn restore_fair_state(&mut self, (cursor, owed_priority, owed_flags): (u8, u8, u8)) {
@@ -1193,8 +1214,15 @@ impl<T: ByteCost> BoundedDeque<T> {
     /// The caller must keep exclusive queue ownership through commit.
     #[cfg(feature = "std")]
     pub(crate) fn fits_prepared_batch(&self, costs: &[usize]) -> bool {
-        let Some(len) = self.q.len().checked_add(costs.len()) else { return false; };
-        let Some(bytes) = costs.iter().try_fold(self.cur_bytes, |n, cost| n.checked_add(*cost)) else { return false; };
+        let Some(len) = self.q.len().checked_add(costs.len()) else {
+            return false;
+        };
+        let Some(bytes) = costs
+            .iter()
+            .try_fold(self.cur_bytes, |n, cost| n.checked_add(*cost))
+        else {
+            return false;
+        };
         len <= self.max_elems && len <= self.q.capacity() && bytes <= self.max_bytes
     }
 
@@ -1202,8 +1230,15 @@ impl<T: ByteCost> BoundedDeque<T> {
     /// Cached cost/priority were obtained before publication. No trait callbacks
     /// or allocator growth are introduced at this commit boundary.
     #[cfg(feature = "std")]
-    pub(crate) fn push_prepared_batch_item<F>(&mut self, value: T, cost: usize, priority: u8, priority_of: F)
-    where F: FnMut(&T) -> u8 {
+    pub(crate) fn push_prepared_batch_item<F>(
+        &mut self,
+        value: T,
+        cost: usize,
+        priority: u8,
+        priority_of: F,
+    ) where
+        F: FnMut(&T) -> u8,
+    {
         assert!(self.fits_prepared_batch(&[cost]));
         self.insert_prioritized_prepared(value, cost, priority, priority_of);
     }
@@ -1211,27 +1246,55 @@ impl<T: ByteCost> BoundedDeque<T> {
     /// Replace one retained owner with a fully charged group under one owner.
     /// No allocation, growth, parking or eviction; costs are queue metadata.
     pub(crate) fn fits_replacement_group(&self, index: usize, costs: &[usize]) -> bool {
-        let Some(old) = self.q.get(index) else { return false; };
-        let Some(extra) = costs.len().checked_sub(1) else { return false; };
-        let Some(len) = self.q.len().checked_add(extra) else { return false; };
-        let Some(bytes) = self.cur_bytes.checked_sub(old.byte_cost())
-            .and_then(|used| costs.iter().try_fold(used, |used, cost| used.checked_add(*cost)))
-        else { return false; };
+        let Some(old) = self.q.get(index) else {
+            return false;
+        };
+        let Some(extra) = costs.len().checked_sub(1) else {
+            return false;
+        };
+        let Some(len) = self.q.len().checked_add(extra) else {
+            return false;
+        };
+        let Some(bytes) = self
+            .cur_bytes
+            .checked_sub(old.byte_cost())
+            .and_then(|used| {
+                costs
+                    .iter()
+                    .try_fold(used, |used, cost| used.checked_add(*cost))
+            })
+        else {
+            return false;
+        };
         len <= self.max_elems && len <= self.q.capacity() && bytes <= self.max_bytes
     }
 
     /// Caller already checked the single replacement under the same owner.
     pub(crate) fn replace_prepared_item(&mut self, index: usize, item: T, cost: usize) {
-        let old = self.q.get(index).expect("checked retained owner").byte_cost();
-        self.cur_bytes = self.cur_bytes.checked_sub(old).unwrap().checked_add(cost).unwrap();
+        let old = self
+            .q
+            .get(index)
+            .expect("checked retained owner")
+            .byte_cost();
+        self.cur_bytes = self
+            .cur_bytes
+            .checked_sub(old)
+            .unwrap()
+            .checked_add(cost)
+            .unwrap();
         self.q[index] = item;
         self.lane_changed(index);
     }
 
     /// Caller keeps the same exclusive owner between preflight and replacement.
     pub(crate) fn replace_prepared_group<F>(
-        &mut self, index: usize, values: Vec<(T, usize)>, mut priority_of: F,
-    ) where F: FnMut(&T) -> u8 {
+        &mut self,
+        index: usize,
+        values: Vec<(T, usize)>,
+        mut priority_of: F,
+    ) where
+        F: FnMut(&T) -> u8,
+    {
         // Costs and values were checked as one transaction by the caller.
         assert!(!values.is_empty());
         let mut values = values.into_iter();
@@ -1834,8 +1897,11 @@ mod tests {
         // the optional arbitration tag lane adds one pointer.
         assert_eq!(
             core::mem::size_of::<BoundedDeque<Item>>(),
-            if cfg!(any(feature = "std", feature = "fair-admission")) { 11 } else { 10 }
-                * core::mem::size_of::<usize>()
+            if cfg!(any(feature = "std", feature = "fair-admission")) {
+                11
+            } else {
+                10
+            } * core::mem::size_of::<usize>()
         );
     }
 

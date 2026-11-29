@@ -7,7 +7,9 @@ fn relay_chunk_identity_and_loss_are_bounded() {
     let side = relay.add_side_packed_with_options(
         "CAN",
         |_| Ok(()),
-        RelaySideOptions::default().with_template_transport().with_point_to_point(),
+        RelaySideOptions::default()
+            .with_template_transport()
+            .with_point_to_point(),
     );
     // Relay full frames include a leading one-byte template ID, then a real
     // frame: a reassembled FULL body is CRC-checked as it enters.
@@ -86,7 +88,7 @@ fn unacknowledged_schema_does_not_silence_relay_liveness() {
     );
     relay.announce_discovery().unwrap();
     relay.process_tx_queue().unwrap();
-    let held_schema=relay.test_hold_schema_owner(side,0).unwrap();
+    let held_schema = relay.test_hold_schema_owner(side, 0).unwrap();
     assert!(
         relay
             .state
@@ -97,8 +99,15 @@ fn unacknowledged_schema_does_not_silence_relay_liveness() {
                 && *ty == crate::DataType::DiscoverySchema.as_u32()
                 && !tx.sent.is_empty())
     );
-    assert!(relay.state.lock().reliable_tx.get(&(side,crate::DataType::DiscoverySchema.as_u32()))
-        .and_then(|stream|stream.sent.get(&held_schema.0)).is_some_and(|sent|sent.bytes.as_ref()==held_schema.1.as_ref()));
+    assert!(
+        relay
+            .state
+            .lock()
+            .reliable_tx
+            .get(&(side, crate::DataType::DiscoverySchema.as_u32()))
+            .and_then(|stream| stream.sent.get(&held_schema.0))
+            .is_some_and(|sent| sent.bytes.as_ref() == held_schema.1.as_ref())
+    );
     emitted.lock().unwrap().clear();
     for ms in (1_000..=60_000).step_by(1_000) {
         now.store(ms, Ordering::Relaxed);
@@ -106,8 +115,15 @@ fn unacknowledged_schema_does_not_silence_relay_liveness() {
         // Hold the schema ACK outstanding; drain only new advertisements.
         drain_originals_without_reliable_timeouts(&relay).unwrap();
     }
-    assert!(relay.state.lock().reliable_tx.get(&(side,crate::DataType::DiscoverySchema.as_u32()))
-        .and_then(|stream|stream.sent.get(&held_schema.0)).is_some_and(|sent|sent.bytes.as_ref()==held_schema.1.as_ref()));
+    assert!(
+        relay
+            .state
+            .lock()
+            .reliable_tx
+            .get(&(side, crate::DataType::DiscoverySchema.as_u32()))
+            .and_then(|stream| stream.sent.get(&held_schema.0))
+            .is_some_and(|sent| sent.bytes.as_ref() == held_schema.1.as_ref())
+    );
     let frames = emitted.lock().unwrap();
     let types: Vec<_> = frames
         .iter()
@@ -144,7 +160,9 @@ fn zero_template_capacity_does_not_retain_timestamp_entries() {
     let rx = Relay::new(Box::new(|| 0));
     let opts = RelaySideOptions {
         max_side_transport_templates: 0,
-        ..RelaySideOptions::default().with_small_packet_transport(0).with_point_to_point()
+        ..RelaySideOptions::default()
+            .with_small_packet_transport(0)
+            .with_point_to_point()
     };
     let a = tx.add_side_packed_with_options("wire", |_| Ok(()), opts.clone());
     let b = rx.add_side_packed_with_options("wire", |_| Ok(()), opts.clone());
@@ -206,7 +224,9 @@ fn reliable_control_survives_a_missing_compact_dictionary() {
     ] {
         let tx = Relay::new(Box::new(|| 0));
         let rx = Relay::new(Box::new(|| 0));
-        let opts = RelaySideOptions::default().with_small_packet_transport(0).with_point_to_point();
+        let opts = RelaySideOptions::default()
+            .with_small_packet_transport(0)
+            .with_point_to_point();
         let a = tx.add_side_packed_with_options("wire", |_| Ok(()), opts.clone());
         let b = rx.add_side_packed_with_options("wire", |_| Ok(()), opts.clone());
         let packet = Packet::new(
@@ -263,7 +283,9 @@ fn restarting_peer_refreshes_relay_application_headers_without_erasing_rx() {
     .unwrap();
     for schema_request in [false, true] {
         let tx = Relay::new(Box::new(|| 100));
-        let opts = RelaySideOptions::default().with_small_packet_transport(0).with_point_to_point();
+        let opts = RelaySideOptions::default()
+            .with_small_packet_transport(0)
+            .with_point_to_point();
         let side = tx.add_side_packed_with_options("uart", |_| Ok(()), opts.clone());
         let unrelated = tx.add_side_packed_with_options("radio", |_| Ok(()), opts.clone());
         let packet = Packet::new(
@@ -408,7 +430,9 @@ fn wrapped_acks_use_reserved_headroom_during_memory_pressure() {
         }
     }
     let rx = Relay::new(Box::new(|| 0));
-    let opts = RelaySideOptions::default().with_small_packet_transport(0).with_point_to_point();
+    let opts = RelaySideOptions::default()
+        .with_small_packet_transport(0)
+        .with_point_to_point();
     let b = rx.add_side_packed_with_options("wire", |_| Ok(()), opts);
     let packet = Packet::new(
         crate::DataType::ReliableAck,
@@ -828,7 +852,9 @@ fn chunked_schema_resumes_after_transport_backpressure() {
                     .push(Arc::<[u8]>::from(bytes));
                 Ok(())
             },
-            RelaySideOptions::default().with_small_packet_transport(128).with_point_to_point(),
+            RelaySideOptions::default()
+                .with_small_packet_transport(128)
+                .with_point_to_point(),
         );
         let packet = crate::packet::Packet::new(
             crate::DataType::DiscoverySchema,
@@ -1119,7 +1145,9 @@ fn rejected_first_template_frame_is_retried_self_describing() {
     .unwrap();
     let tx = Relay::new(Box::new(|| 0u64));
     let rx = Relay::new(Box::new(|| 0u64));
-    let opts = RelaySideOptions::default().with_small_packet_transport(0).with_point_to_point();
+    let opts = RelaySideOptions::default()
+        .with_small_packet_transport(0)
+        .with_point_to_point();
     let a = tx.add_side_packed_with_options("wire", |_| Ok(()), opts.clone());
     let b = rx.add_side_packed_with_options("wire", |_| Ok(()), opts.clone());
     let packet = Packet::new(

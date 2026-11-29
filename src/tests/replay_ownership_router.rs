@@ -76,11 +76,8 @@ fn end_to_end_node() -> (Router, u64) {
     )
     .unwrap();
     let id = packet.packet_id();
-    node.register_end_to_end_reliable_tx(
-        &RouterItem::Packet(packet),
-        Some(OrdMap::from([(1, 0)])),
-    )
-    .unwrap();
+    node.register_end_to_end_reliable_tx(&RouterItem::Packet(packet), Some(OrdMap::from([(1, 0)])))
+        .unwrap();
     (node, id)
 }
 

@@ -1382,18 +1382,35 @@ pub(crate) struct PreparedSchemaGuard(std::sync::MutexGuard<'static, Registry>);
 #[cfg(feature = "std")]
 impl PreparedSchemaGuard {
     pub(crate) fn bytes_used_saturated(&self) -> usize {
-        self.0.endpoints.iter().map(|(_, meta)| endpoint_schema_byte_cost(meta.name.len(), meta.description.len()))
-            .chain(self.0.types.iter().map(|(_, meta)| type_schema_byte_cost(meta.name.len(), meta.description.len(), meta.endpoints.len())))
+        self.0
+            .endpoints
+            .iter()
+            .map(|(_, meta)| endpoint_schema_byte_cost(meta.name.len(), meta.description.len()))
+            .chain(self.0.types.iter().map(|(_, meta)| {
+                type_schema_byte_cost(
+                    meta.name.len(),
+                    meta.description.len(),
+                    meta.endpoints.len(),
+                )
+            }))
             .fold(0usize, usize::saturating_add)
     }
 
-
     pub(crate) fn matches_managed_endpoint(&self, expected: &OwnedEndpointDefinition) -> bool {
-        self.0.endpoints.iter().any(|(id, meta)| *id==expected.id && meta.name.as_ref()==expected.name.as_str() && meta.description.as_ref()==expected.description.as_str() && meta.link_local_only==expected.link_local_only)
+        self.0.endpoints.iter().any(|(id, meta)| {
+            *id == expected.id
+                && meta.name.as_ref() == expected.name.as_str()
+                && meta.description.as_ref() == expected.description.as_str()
+                && meta.link_local_only == expected.link_local_only
+        })
     }
 
     pub(crate) fn matches(&self, ty: DataType, expected: &MessageMeta) -> bool {
-        self.0.types.iter().find(|(id, _)| *id == ty).is_some_and(|(_, meta)| meta == expected)
+        self.0
+            .types
+            .iter()
+            .find(|(id, _)| *id == ty)
+            .is_some_and(|(_, meta)| meta == expected)
     }
 }
 #[cfg(feature = "std")]
@@ -1410,7 +1427,9 @@ pub(crate) fn try_prepared_schema_guard() -> Option<PreparedSchemaGuard> {
 /// publication and honest SchemaBusy. Unknown registry is not initialized here.
 #[cfg(feature = "std")]
 pub(crate) fn ordinary_schema_guard() -> Option<PreparedSchemaGuard> {
-    Some(PreparedSchemaGuard(REGISTRY.get()?.lock().expect("schema registry poisoned")))
+    Some(PreparedSchemaGuard(
+        REGISTRY.get()?.lock().expect("schema registry poisoned"),
+    ))
 }
 
 /// Schema generation: changes whenever the runtime schema may have changed.
@@ -1917,7 +1936,10 @@ pub fn schema_bytes_used() -> usize {
     if let Ok(small) = u32::try_from(bytes)
         && small != u32::MAX
     {
-        CACHED.store((u64::from(generation) << 32) | u64::from(small), Ordering::Release);
+        CACHED.store(
+            (u64::from(generation) << 32) | u64::from(small),
+            Ordering::Release,
+        );
     }
     bytes
 }
@@ -2016,7 +2038,11 @@ mod delivery_meta_cache {
     }
 
     const SLOTS: usize = 16;
-    const EMPTY: Slot = Slot { id: 0, generation: 0, meta: None };
+    const EMPTY: Slot = Slot {
+        id: 0,
+        generation: 0,
+        meta: None,
+    };
 
     std::thread_local! {
         static CACHE: Cell<[Slot; SLOTS]> = const { Cell::new([EMPTY; SLOTS]) };
@@ -2057,7 +2083,11 @@ mod delivery_meta_cache {
             });
         let _ = CACHE.try_with(|cache| {
             let mut slots = cache.get();
-            slots[index] = Slot { id: data_type.0, generation, meta: Some(meta) };
+            slots[index] = Slot {
+                id: data_type.0,
+                generation,
+                meta: Some(meta),
+            };
             cache.set(slots);
         });
         meta
@@ -3103,7 +3133,13 @@ mod embedded_type_cache {
         // SAFETY: the try-lock above grants exclusive access.
         let slots = unsafe { &mut *SHARED.slots.get() };
         if slots.is_empty() && slots.try_reserve_exact(SLOTS).is_ok() {
-            slots.resize(SLOTS, Slot { generation: 0, definition: None });
+            slots.resize(
+                SLOTS,
+                Slot {
+                    generation: 0,
+                    definition: None,
+                },
+            );
         }
         let result = (!slots.is_empty()).then(|| f(slots));
         SHARED.busy.store(false, Ordering::Release);
@@ -3126,7 +3162,10 @@ mod embedded_type_cache {
 
     pub(super) fn store(id: DataType, generation: u32, definition: &'static DataTypeDefinition) {
         let _ = with(|slots| {
-            slots[id.0 as usize % SLOTS] = Slot { generation, definition: Some(definition) };
+            slots[id.0 as usize % SLOTS] = Slot {
+                generation,
+                definition: Some(definition),
+            };
         });
     }
 }
@@ -3783,16 +3822,15 @@ pub fn get_endpoint_meta(endpoint_type: DataEndpoint) -> EndpointMeta {
 #[cfg(not(feature = "std"))]
 #[inline(never)]
 pub(crate) fn try_get_message_meta(data_type: DataType) -> Option<MessageMeta> {
-    embedded_type_definition(data_type)
-        .map(|def| MessageMeta {
-            name: def.name,
-            description: def.description,
-            element: def.element,
-            endpoints: def.endpoints,
-            reliable: def.reliable,
-            priority: def.priority,
-            e2e_encryption: def.e2e_encryption,
-        })
+    embedded_type_definition(data_type).map(|def| MessageMeta {
+        name: def.name,
+        description: def.description,
+        element: def.element,
+        endpoints: def.endpoints,
+        reliable: def.reliable,
+        priority: def.priority,
+        e2e_encryption: def.e2e_encryption,
+    })
 }
 
 #[cfg(not(feature = "std"))]

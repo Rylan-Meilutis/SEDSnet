@@ -107,7 +107,7 @@ fn actual_unreliable_radio_side_periodic_baseline_reissues_lost_requests() {
                     } else {
                         state.delivered_publications[class] += 1;
                     }
-                } else if matches!(ty,DataType::DiscoveryAnnounce|DataType::DiscoveryAddress) {
+                } else if matches!(ty, DataType::DiscoveryAnnounce | DataType::DiscoveryAddress) {
                     state.announce_delivered = true;
                 }
                 core::mem::drop(state);

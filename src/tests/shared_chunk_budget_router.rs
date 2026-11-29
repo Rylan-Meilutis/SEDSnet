@@ -489,63 +489,91 @@ fn shared_chunk_budget_busy_preserves_already_received_fragments() {
 }
 
 fn admitted_probe(name: &str, priority: u8) -> Packet {
-    let endpoint = crate::config::register_endpoint_with_description(&format!("{name}_ENDPOINT"),"caller-owned endpoint",false).unwrap();
+    let endpoint = crate::config::register_endpoint_with_description(
+        &format!("{name}_ENDPOINT"),
+        "caller-owned endpoint",
+        false,
+    )
+    .unwrap();
     let ty = crate::config::register_data_type_with_description(
-        name,"caller-owned data",crate::MessageElement::Static(1,crate::MessageDataType::UInt8,crate::MessageClass::Data),
-        &[endpoint],crate::ReliableMode::None,priority,
-    ).unwrap();
-    Packet::new(ty,&[endpoint],"APP",0,Arc::<[u8]>::from([1])).unwrap()
+        name,
+        "caller-owned data",
+        crate::MessageElement::Static(1, crate::MessageDataType::UInt8, crate::MessageClass::Data),
+        &[endpoint],
+        crate::ReliableMode::None,
+        priority,
+    )
+    .unwrap();
+    Packet::new(ty, &[endpoint], "APP", 0, Arc::<[u8]>::from([1])).unwrap()
 }
 
 #[test]
 fn metadata_prefers_unknown_partial_and_preserves_known_peer_catalog() {
     let _store_reset = StoreReset;
     let (node, unknown, known) = fixture();
-    let announced = discovery::build_discovery_announce("KNOWN_SCHEMA_PEER",0,&[]).unwrap();
-    node.rx_from_side(&announced,known).unwrap();
-    let probe = admitted_probe("LOW_PRIORITY_TRANSIT_PROTECTION",0);
-    node.rx_queue_from_side(probe,unknown).unwrap();
-    let catalog = discovery::build_discovery_schema("KNOWN_SCHEMA_PEER",0).unwrap();
+    let announced = discovery::build_discovery_announce("KNOWN_SCHEMA_PEER", 0, &[]).unwrap();
+    node.rx_from_side(&announced, known).unwrap();
+    let probe = admitted_probe("LOW_PRIORITY_TRANSIT_PROTECTION", 0);
+    node.rx_queue_from_side(probe, unknown).unwrap();
+    let catalog = discovery::build_discovery_schema("KNOWN_SCHEMA_PEER", 0).unwrap();
     let raw = wire_format::pack_packet(&catalog);
-    assert!(raw.len()>32);
-    for (side,id) in [(unknown,50),(known,60)] {
-        node.decode_side_transport_frame(side,&fragment(id,0,3,&raw[..32])).unwrap();
+    assert!(raw.len() > 32);
+    for (side, id) in [(unknown, 50), (known, 60)] {
+        node.decode_side_transport_frame(side, &fragment(id, 0, 3, &raw[..32]))
+            .unwrap();
     }
-    let mut state=node.state.lock();
-    let reliable_before=state.reliable_tx.len();
-    let schema_before=state.discovery_side_throttle.len();
-    state.memory.max_queue_budget=state.shared_queue_bytes_used();
-    state.make_shared_queue_room(1,241,Some(&RouterItem::Packet(catalog))).unwrap();
+    let mut state = node.state.lock();
+    let reliable_before = state.reliable_tx.len();
+    let schema_before = state.discovery_side_throttle.len();
+    state.memory.max_queue_budget = state.shared_queue_bytes_used();
+    state
+        .make_shared_queue_room(1, 241, Some(&RouterItem::Packet(catalog)))
+        .unwrap();
     assert!(!state.side_transport[&unknown].rx_chunks.contains_key(&50));
     assert!(state.side_transport[&known].rx_chunks.contains_key(&60));
-    assert_eq!(state.received_queue.len(),1,"admitted transit must survive network metadata growth");
-    assert!(!state.reclaim_unannounced_incomplete_chunk(),"known peer catalog must remain protected");
-    assert_eq!(state.reliable_tx.len(),reliable_before);
-    assert_eq!(state.discovery_side_throttle.len(),schema_before);
+    assert_eq!(
+        state.received_queue.len(),
+        1,
+        "admitted transit must survive network metadata growth"
+    );
+    assert!(
+        !state.reclaim_unannounced_incomplete_chunk(),
+        "known peer catalog must remain protected"
+    );
+    assert_eq!(state.reliable_tx.len(), reliable_before);
+    assert_eq!(state.discovery_side_throttle.len(), schema_before);
 }
 
 #[test]
 fn ordinary_admission_does_not_gain_control_partial_reclamation() {
-    let _store_reset=StoreReset;
-    let (node,unknown,_)=fixture();
-    node.decode_side_transport_frame(unknown,&fragment(70,0,3,&[7;32])).unwrap();
-    let mut state=node.state.lock();
-    state.memory.max_queue_budget=state.shared_queue_bytes_used();
-    assert!(state.make_shared_queue_room(1,0,None).is_err());
+    let _store_reset = StoreReset;
+    let (node, unknown, _) = fixture();
+    node.decode_side_transport_frame(unknown, &fragment(70, 0, 3, &[7; 32]))
+        .unwrap();
+    let mut state = node.state.lock();
+    state.memory.max_queue_budget = state.shared_queue_bytes_used();
+    assert!(state.make_shared_queue_room(1, 0, None).is_err());
     assert!(state.side_transport[&unknown].rx_chunks.contains_key(&70));
 }
 
 #[test]
 fn high_priority_application_data_keeps_existing_queue_victim_policy() {
-    let _store_reset=StoreReset;
-    let (node,unknown,_)=fixture();
-    let probe=admitted_probe("LOW_PRIORITY_TRANSIT_APP_CONTROL",0);
-    let incoming=admitted_probe("HIGH_PRIORITY_APP_RECLAIM_CONTROL",250);
-    node.rx_queue_from_side(probe,unknown).unwrap();
-    node.decode_side_transport_frame(unknown,&fragment(80,0,3,&[7;32])).unwrap();
-    let mut state=node.state.lock();
-    state.memory.max_queue_budget=state.shared_queue_bytes_used();
-    state.make_shared_queue_room(1,250,Some(&RouterItem::Packet(incoming))).unwrap();
+    let _store_reset = StoreReset;
+    let (node, unknown, _) = fixture();
+    let probe = admitted_probe("LOW_PRIORITY_TRANSIT_APP_CONTROL", 0);
+    let incoming = admitted_probe("HIGH_PRIORITY_APP_RECLAIM_CONTROL", 250);
+    node.rx_queue_from_side(probe, unknown).unwrap();
+    node.decode_side_transport_frame(unknown, &fragment(80, 0, 3, &[7; 32]))
+        .unwrap();
+    let mut state = node.state.lock();
+    state.memory.max_queue_budget = state.shared_queue_bytes_used();
+    state
+        .make_shared_queue_room(1, 250, Some(&RouterItem::Packet(incoming)))
+        .unwrap();
     assert!(state.side_transport[&unknown].rx_chunks.contains_key(&80));
-    assert_eq!(state.received_queue.len(),0,"application traffic must retain existing queue-victim fallback");
+    assert_eq!(
+        state.received_queue.len(),
+        0,
+        "application traffic must retain existing queue-victim fallback"
+    );
 }

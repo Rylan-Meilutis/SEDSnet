@@ -135,7 +135,9 @@ fn nodes() -> &'static [&'static str] {
         return &[];
     }
     // SAFETY: set_node_table stored a 'static slice of exactly `len` names.
-    unsafe { core::slice::from_raw_parts(NODE_PTR.load(Ordering::Acquire) as *const &'static str, len) }
+    unsafe {
+        core::slice::from_raw_parts(NODE_PTR.load(Ordering::Acquire) as *const &'static str, len)
+    }
 }
 
 fn source_of(i: usize) -> Option<u32> {
@@ -149,22 +151,32 @@ fn source_of(i: usize) -> Option<u32> {
 }
 
 fn target_of(i: usize) -> Option<u64> {
-    Some(hash_bytes_u64(0x517C_C1B7_2722_0A95, nodes().get(i)?.as_bytes()))
+    Some(hash_bytes_u64(
+        0x517C_C1B7_2722_0A95,
+        nodes().get(i)?.as_bytes(),
+    ))
 }
 
 #[inline(never)]
 fn source_index(src: u32) -> Option<u8> {
-    (0..nodes().len()).chain(64..64 + nodes().len()).find(|&i| source_of(i) == Some(src)).map(|i| i as u8)
+    (0..nodes().len())
+        .chain(64..64 + nodes().len())
+        .find(|&i| source_of(i) == Some(src))
+        .map(|i| i as u8)
 }
 
 #[inline(never)]
 fn target_index(hash: u64) -> Option<u8> {
-    (0..nodes().len()).find(|&i| target_of(i) == Some(hash)).map(|i| i as u8)
+    (0..nodes().len())
+        .find(|&i| target_of(i) == Some(hash))
+        .map(|i| i as u8)
 }
 
 /// 16-bit check of the node table carried by MARKER_TABLE bundles.
 fn table_check() -> [u8; 2] {
-    let h = nodes().iter().fold(0x6B1D_3C4F_u64, |h, name| hash_bytes_u64(h ^ 0xFF, name.as_bytes()));
+    let h = nodes().iter().fold(0x6B1D_3C4F_u64, |h, name| {
+        hash_bytes_u64(h ^ 0xFF, name.as_bytes())
+    });
     ((h ^ (h >> 16) ^ (h >> 32) ^ (h >> 48)) as u16).to_le_bytes()
 }
 
@@ -193,7 +205,10 @@ struct Reader<'a> {
 impl<'a> Reader<'a> {
     #[inline(never)]
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let end = self.off.checked_add(n).filter(|end| *end <= self.buf.len())?;
+        let end = self
+            .off
+            .checked_add(n)
+            .filter(|end| *end <= self.buf.len())?;
         let out = &self.buf[self.off..end];
         self.off = end;
         Some(out)
@@ -235,14 +250,23 @@ impl<'a> Reader<'a> {
         }
         if flags & F_CONTRACT != 0 {
             let n = self.len()?;
-            let mut c = Reader { buf: self.take(n)?, off: 0 };
+            let mut c = Reader {
+                buf: self.take(n)?,
+                off: 0,
+            };
             let contract_flags = c.byte()?;
             if contract_flags & CONTRACT_SHAPE != 0 && c.byte()? & 0x40 != 0 {
                 c.uleb()?;
             }
-            let targets = if contract_flags & CONTRACT_TARGETS != 0 { c.len()? } else { 0 };
+            let targets = if contract_flags & CONTRACT_TARGETS != 0 {
+                c.len()?
+            } else {
+                0
+            };
             let list = c.take(targets.checked_mul(if indexed { 1 } else { 8 })?)?;
-            if c.off != c.buf.len() || (indexed && list.iter().any(|&i| target_of(usize::from(i)).is_none())) {
+            if c.off != c.buf.len()
+                || (indexed && list.iter().any(|&i| target_of(usize::from(i)).is_none()))
+            {
                 return None;
             }
         }
@@ -299,10 +323,20 @@ fn contract_span(rest: &[u8], flags: u8) -> Option<(usize, usize)> {
 /// Read one frame's fields into `p`: the canonical form (`rec` false), or a
 /// bundle record relative to the previous record already in `p` (`first`
 /// when there is none; `p.ts` is then the bundle's base timestamp).
-fn read_fields<'a>(buf: &'a [u8], rec: bool, first: bool, table: bool, p: &mut Fields<'a>) -> Option<()> {
+fn read_fields<'a>(
+    buf: &'a [u8],
+    rec: bool,
+    first: bool,
+    table: bool,
+    p: &mut Fields<'a>,
+) -> Option<()> {
     let mut r = Reader { buf, off: 0 };
     let elide = if rec { r.byte()? } else { 0 };
-    let flags = if elide & E_FLAGS != 0 { p.flags } else { r.byte()? };
+    let flags = if elide & E_FLAGS != 0 {
+        p.flags
+    } else {
+        r.byte()?
+    };
     // Not canonical, sealed, or a reliable header the flags do not announce.
     if flags & F_EPS == F_EPS || flags & F_E2E != 0 {
         return None;
@@ -332,11 +366,23 @@ fn read_fields<'a>(buf: &'a [u8], rec: bool, first: bool, table: bool, p: &mut F
         p.rest = r.static_rest(flags, p.targets_indexed)?;
     }
     let ts = r.uleb()?;
-    p.ts = if rec { p.ts.wrapping_add(unzigzag(ts)) } else { ts };
-    let size = if flags & F_SIZED != 0 { Some(r.u32()?) } else { None };
+    p.ts = if rec {
+        p.ts.wrapping_add(unzigzag(ts))
+    } else {
+        ts
+    };
+    let size = if flags & F_SIZED != 0 {
+        Some(r.u32()?)
+    } else {
+        None
+    };
     if flags & F_NONCE != 0 {
         let v = r.u32()?;
-        let n = if elide & E_NONCE_DELTA != 0 { u32::from(p.nonce).wrapping_add(unzigzag32(v)) } else { v };
+        let n = if elide & E_NONCE_DELTA != 0 {
+            u32::from(p.nonce).wrapping_add(unzigzag32(v))
+        } else {
+            v
+        };
         p.nonce = u16::try_from(n).ok()?;
     } else {
         p.nonce = 0;
@@ -355,13 +401,21 @@ fn read_fields<'a>(buf: &'a [u8], rec: bool, first: bool, table: bool, p: &mut F
 /// Whether the contract in `rest` declares a reliable header.
 fn contract_declares_reliable(rest: &[u8], flags: u8) -> bool {
     contract_span(rest, flags).is_some_and(|(start, _)| {
-        let mut r = Reader { buf: rest, off: start };
-        r.len().and_then(|_| r.byte()).is_some_and(|contract_flags| contract_flags & 0x04 != 0)
+        let mut r = Reader {
+            buf: rest,
+            off: start,
+        };
+        r.len()
+            .and_then(|_| r.byte())
+            .is_some_and(|contract_flags| contract_flags & 0x04 != 0)
     })
 }
 
 fn parse_canonical(frame: &[u8]) -> Option<Fields<'_>> {
-    if frame.first().is_none_or(|first| crate::wire_format::is_marker_byte(*first)) {
+    if frame
+        .first()
+        .is_none_or(|first| crate::wire_format::is_marker_byte(*first))
+    {
         return None;
     }
     let mut f = Fields::default();
@@ -408,25 +462,44 @@ fn unzigzag32(v: u32) -> u32 {
 
 /// `rest` with each 8-byte contract target swapped for its node index (or
 /// the reverse); `None` when a target is not in the table.
-fn put_rest(out: &mut Vec<u8>, rest: &[u8], flags: u8, from_index: bool, to_index: bool) -> Option<()> {
+fn put_rest(
+    out: &mut Vec<u8>,
+    rest: &[u8],
+    flags: u8,
+    from_index: bool,
+    to_index: bool,
+) -> Option<()> {
     let Some((start, _)) = contract_span(rest, flags) else {
         put(out, rest);
         return Some(());
     };
     put(out, &rest[..start]);
-    let mut r = Reader { buf: rest, off: start };
+    let mut r = Reader {
+        buf: rest,
+        off: start,
+    };
     let len = r.len()?;
     let contract = r.take(len)?;
-    let mut c = Reader { buf: contract, off: 0 };
+    let mut c = Reader {
+        buf: contract,
+        off: 0,
+    };
     let contract_flags = c.byte()?;
     if contract_flags & CONTRACT_SHAPE != 0 && c.byte()? & 0x40 != 0 {
         c.uleb()?;
     }
-    let targets = if contract_flags & CONTRACT_TARGETS != 0 { c.len()? } else { 0 };
+    let targets = if contract_flags & CONTRACT_TARGETS != 0 {
+        c.len()?
+    } else {
+        0
+    };
     let head = &contract[..c.off];
     let width = if from_index { 1 } else { 8 };
     let list = c.take(targets.checked_mul(width)?)?;
-    put_uleb(out, (head.len() + targets * if to_index { 1 } else { 8 }) as u64);
+    put_uleb(
+        out,
+        (head.len() + targets * if to_index { 1 } else { 8 }) as u64,
+    );
     put(out, head);
     for target in list.chunks_exact(width) {
         let hash = if from_index {
@@ -461,12 +534,19 @@ fn write_fields(c: &Fields<'_>, rec: bool, p: Option<&Fields<'_>>, out: &mut Vec
                 elide |= E_NONCE_DELTA;
             }
         }
-        if c.flags & F_STATIC == p.flags & F_STATIC && p.rest == c.rest && p.targets_indexed == c.targets_indexed {
+        if c.flags & F_STATIC == p.flags & F_STATIC
+            && p.rest == c.rest
+            && p.targets_indexed == c.targets_indexed
+        {
             elide |= E_STATIC;
         }
     }
     // Node indices, when this node has a table (records only).
-    let source = if rec && elide & E_SOURCE == 0 { source_index(c.src) } else { None };
+    let source = if rec && elide & E_SOURCE == 0 {
+        source_index(c.src)
+    } else {
+        None
+    };
     if source.is_some() {
         elide |= E_SOURCE_INDEX;
     }
@@ -500,7 +580,14 @@ fn write_fields(c: &Fields<'_>, rec: bool, p: Option<&Fields<'_>>, out: &mut Vec
         put_uleb(out, u64::from(c.src));
     }
     put(out, &rest);
-    put_uleb(out, if rec { zigzag(c.ts.wrapping_sub(prev_ts)) } else { c.ts });
+    put_uleb(
+        out,
+        if rec {
+            zigzag(c.ts.wrapping_sub(prev_ts))
+        } else {
+            c.ts
+        },
+    );
     if c.flags & F_SIZED != 0 {
         put_uleb(out, u64::from(c.size));
     }
@@ -550,8 +637,15 @@ impl BundleWriter {
     /// bundle still delivers its intact records.
     pub fn new(budget: usize, record_crc: bool) -> Self {
         let mut out = Vec::new();
-        let marker = if nodes().is_empty() { BUNDLE_MARKER } else { BUNDLE_MARKER_TABLE }
-            | if record_crc { BUNDLE_MARKER_RECORD_CRC } else { 0 };
+        let marker = if nodes().is_empty() {
+            BUNDLE_MARKER
+        } else {
+            BUNDLE_MARKER_TABLE
+        } | if record_crc {
+            BUNDLE_MARKER_RECORD_CRC
+        } else {
+            0
+        };
         put(&mut out, &[marker]);
         if !nodes().is_empty() {
             put(&mut out, &table_check());
@@ -656,7 +750,10 @@ pub fn pack_bundle(frames: &[&[u8]]) -> TelemetryResult<Vec<u8>> {
 }
 
 /// [`pack_bundle`] over `count` frames that `frame(i)` returns.
-pub fn pack_bundle_with<'a>(count: usize, frame: &dyn Fn(usize) -> &'a [u8]) -> TelemetryResult<Vec<u8>> {
+pub fn pack_bundle_with<'a>(
+    count: usize,
+    frame: &dyn Fn(usize) -> &'a [u8],
+) -> TelemetryResult<Vec<u8>> {
     if count == 0 || count > MAX_BUNDLE_RECORDS {
         return Err(BAD);
     }
@@ -675,7 +772,11 @@ type FrameVisitor<'a> = &'a mut dyn FnMut(&[u8]) -> TelemetryResult<()>;
 /// Walk every record, handing each rebuilt canonical frame to `each`.
 /// `check_crc` false is only for bytes a previous walk verified. Returns
 /// (records read, records delivered).
-fn walk(bytes: &[u8], check_crc: bool, mut each: Option<FrameVisitor<'_>>) -> TelemetryResult<(usize, usize)> {
+fn walk(
+    bytes: &[u8],
+    check_crc: bool,
+    mut each: Option<FrameVisitor<'_>>,
+) -> TelemetryResult<(usize, usize)> {
     let marker = *bytes.first().filter(|_| is_bundle(bytes)).ok_or(BAD)?;
     // Per-record checks are used only when the bundle's own check failed.
     let record_crc = marker & BUNDLE_MARKER_RECORD_CRC != 0;
@@ -685,13 +786,19 @@ fn walk(bytes: &[u8], check_crc: bool, mut each: Option<FrameVisitor<'_>>) -> Te
     }
     let check_records = record_crc && !intact;
     let data = bytes.get(..bytes.len().wrapping_sub(4));
-    let mut r = Reader { buf: data.ok_or(BAD)?, off: 1 };
+    let mut r = Reader {
+        buf: data.ok_or(BAD)?,
+        off: 1,
+    };
     // A table bundle decodes only against the same node table, never a guess.
     let table = marker & (BUNDLE_MARKER_TABLE ^ BUNDLE_MARKER) != 0;
     if table && (nodes().is_empty() || r.take(2) != Some(&table_check()[..])) {
         return Err(BAD);
     }
-    let mut cur = Fields { ts: r.uleb().ok_or(BAD)?, ..Fields::default() };
+    let mut cur = Fields {
+        ts: r.uleb().ok_or(BAD)?,
+        ..Fields::default()
+    };
     let mut count = 0usize;
     let mut delivered = 0usize;
     let mut canonical = Vec::new();

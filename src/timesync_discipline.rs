@@ -101,7 +101,11 @@ pub(crate) fn mul_div_pow10(a: i64, b: i64, c: i64) -> i64 {
         return mul_div(a, b, c);
     };
     let m = p.unsigned_abs();
-    let q = if c == 1_000_000 { div_u64_1e6(m) } else { div_u64_1e9(m) };
+    let q = if c == 1_000_000 {
+        div_u64_1e6(m)
+    } else {
+        div_u64_1e9(m)
+    };
     // |p| <= 2^63 so q < 2^54 fits i64.
     if p < 0 { -(q as i64) } else { q as i64 }
 }
@@ -116,7 +120,9 @@ pub fn mul_div(a: i64, b: i64, c: i64) -> i64 {
     }
     match a.checked_mul(b) {
         Some(p) => p / c,
-        None => (a / c).saturating_mul(b).saturating_add((a % c).saturating_mul(b) / c),
+        None => (a / c)
+            .saturating_mul(b)
+            .saturating_add((a % c).saturating_mul(b) / c),
     }
 }
 
@@ -331,9 +337,16 @@ impl ClockDiscipline {
     /// much path excess on top of what its round trip shows, so it widens
     /// every sample's worst case (phase and frequency alike).
     fn stamp_error_ns(&self) -> u64 {
-        let configured = self.samples().iter().map(|s| u64::from(s.stamp_error_ns)).max().unwrap_or(0);
+        let configured = self
+            .samples()
+            .iter()
+            .map(|s| u64::from(s.stamp_error_ns))
+            .max()
+            .unwrap_or(0);
         let newest = self.newest_mono_ns().unwrap_or(0);
-        if self.stamp_deficit_ns != 0 && newest.saturating_sub(self.stamp_deficit_mono_ns) <= MAX_WINDOW_SPAN_NS {
+        if self.stamp_deficit_ns != 0
+            && newest.saturating_sub(self.stamp_deficit_mono_ns) <= MAX_WINDOW_SPAN_NS
+        {
             configured.max(self.stamp_deficit_ns + TIMESYNC_MIN_DELAY_TOLERANCE_NS)
         } else {
             configured
@@ -365,7 +378,11 @@ impl ClockDiscipline {
     }
 
     fn min_half_delay(&self) -> u32 {
-        self.samples().iter().map(|s| s.half_delay_ns).min().unwrap_or(0)
+        self.samples()
+            .iter()
+            .map(|s| s.half_delay_ns)
+            .min()
+            .unwrap_or(0)
     }
 
     /// Worst-case error of a sample's phase, us: half the round trip above
@@ -407,7 +424,12 @@ impl ClockDiscipline {
             // Popcorn filter: well above the window's best (one-sided
             // queueing) costs sample rate, not accuracy or a window slot.
             let min_half = self.min_half_delay().min(sample.half_delay_ns);
-            let best = self.samples().iter().map(|s| Self::sigma_us(s, min_half)).min().unwrap_or(0);
+            let best = self
+                .samples()
+                .iter()
+                .map(|s| Self::sigma_us(s, min_half))
+                .min()
+                .unwrap_or(0);
             if Self::sigma_us(&sample, min_half) > best.saturating_mul(2).saturating_add(2_000) {
                 self.reject_run = self.reject_run.saturating_add(1);
                 return false;
@@ -500,13 +522,15 @@ impl ClockDiscipline {
             }
             if sxx > 0 {
                 // slope in us per ms = 1e-3 -> ppb = slope * 1e6
-                self.rate_ppb = ratio_e6(sxy, sxx).clamp(-TIMESYNC_MAX_RATE_PPB, TIMESYNC_MAX_RATE_PPB);
+                self.rate_ppb =
+                    ratio_e6(sxy, sxx).clamp(-TIMESYNC_MAX_RATE_PPB, TIMESYNC_MAX_RATE_PPB);
                 // Worst case over |error_i| <= sigma_i.
                 // The true frequency error is within 1% (HSI), so the
                 // estimate is off by at most its own size plus 1%: a cap
                 // below that (a flat 1%) understated a wild early fit.
-                self.freq_uncertainty_ppb =
-                    ratio_e6(sxe, sxx).clamp(0, self.rate_ppb.saturating_abs().saturating_add(10_000_000)) as u64;
+                self.freq_uncertainty_ppb = ratio_e6(sxe, sxx)
+                    .clamp(0, self.rate_ppb.saturating_abs().saturating_add(10_000_000))
+                    as u64;
             }
         }
         // Phase at the newest sample on the fitted (or kept) frequency, and
@@ -515,9 +539,15 @@ impl ClockDiscipline {
         let (mut sa, mut se) = (0i64, 0i64);
         for (i, s) in self.samples().iter().enumerate() {
             let dx_ns = s.mono_ns as i64 - newest as i64;
-            let resid_us = (s.phi_ns.wrapping_sub(newest_phi) - mul_div(dx_ns, self.rate_ppb, 1_000_000_000)) / 1_000;
+            let resid_us = (s.phi_ns.wrapping_sub(newest_phi)
+                - mul_div(dx_ns, self.rate_ppb, 1_000_000_000))
+                / 1_000;
             sa = sa.saturating_add(w[i].saturating_mul(resid_us.clamp(-(1 << 31), 1 << 31)));
-            let carry_us = mul_div((dx_ns.unsigned_abs() / 1_000) as i64, self.freq_uncertainty_ppb as i64, 1_000_000_000);
+            let carry_us = mul_div(
+                (dx_ns.unsigned_abs() / 1_000) as i64,
+                self.freq_uncertainty_ppb as i64,
+                1_000_000_000,
+            );
             se = se.saturating_add(w[i].saturating_mul(sig[i] + stamp_us + carry_us.min(1 << 31)));
         }
         self.fit_mono_ns = newest;
@@ -530,14 +560,24 @@ impl ClockDiscipline {
         for (i, s) in self.samples().iter().enumerate() {
             if sig[i] <= best * 2 + 1_000 {
                 let dx_ns = s.mono_ns as i64 - newest as i64;
-                let fitted = self.fit_phi_ns.wrapping_add(mul_div(dx_ns, self.rate_ppb, 1_000_000_000));
+                let fitted =
+                    self.fit_phi_ns
+                        .wrapping_add(mul_div(dx_ns, self.rate_ppb, 1_000_000_000));
                 spread = spread.max(s.phi_ns.wrapping_sub(fitted).saturating_abs());
             }
         }
         // The source's own error, the worst it reported over the window: its
         // clock moves under us between samples within that bound.
-        let source = self.samples().iter().map(|s| u64::from(s.source_error_ns)).max().unwrap_or(0);
-        self.fit_error_ns = ((se / sw).saturating_mul(1_000).max(spread.saturating_mul(3)) as u64).saturating_add(source);
+        let source = self
+            .samples()
+            .iter()
+            .map(|s| u64::from(s.source_error_ns))
+            .max()
+            .unwrap_or(0);
+        self.fit_error_ns = ((se / sw)
+            .saturating_mul(1_000)
+            .max(spread.saturating_mul(3)) as u64)
+            .saturating_add(source);
     }
 
     /// Network time the clock should read at `now_mono_ns`.
@@ -573,9 +613,9 @@ impl ClockDiscipline {
         } else {
             0
         };
-        let wander = age
-            .saturating_mul(self.freq_uncertainty_ppb + TIMESYNC_DRIFT_ALLOWANCE_PPB + source_rate_ppb)
-            / 1_000_000;
+        let wander = age.saturating_mul(
+            self.freq_uncertainty_ppb + TIMESYNC_DRIFT_ALLOWANCE_PPB + source_rate_ppb,
+        ) / 1_000_000;
         Some(self.fit_error_ns.saturating_add(wander))
     }
 
@@ -583,7 +623,12 @@ impl ClockDiscipline {
     ///
     /// `source_live` is false while no source is elected (holdover).
     /// `pending_ns` is the correction the clock has not slewed out yet.
-    pub fn quality(&mut self, now_mono_ns: u64, source_live: bool, pending_ns: u64) -> (SyncState, u64) {
+    pub fn quality(
+        &mut self,
+        now_mono_ns: u64,
+        source_live: bool,
+        pending_ns: u64,
+    ) -> (SyncState, u64) {
         let (state, bound) = self.peek_quality(now_mono_ns, source_live, pending_ns);
         if state != SyncState::Unsynced {
             self.was_locked = state.is_synced();
@@ -593,7 +638,12 @@ impl ClockDiscipline {
 
     /// [`Self::quality`] without updating the lock hysteresis: what a status
     /// read reports. Only the node's own periodic evaluation commits it.
-    pub fn peek_quality(&self, now_mono_ns: u64, source_live: bool, pending_ns: u64) -> (SyncState, u64) {
+    pub fn peek_quality(
+        &self,
+        now_mono_ns: u64,
+        source_live: bool,
+        pending_ns: u64,
+    ) -> (SyncState, u64) {
         let Some(bound) = self.error_bound_ns(now_mono_ns) else {
             return (SyncState::Unsynced, u64::MAX);
         };
@@ -688,8 +738,16 @@ mod tests {
 
     #[test]
     fn symmetric_exchange_recovers_offset_exactly() {
-        let s = exchange_sample(1_000, 5_000_000_000 + 1_500, 5_000_000_000 + 9_000_000, 9_002_000, 0, 0, 0)
-            .unwrap();
+        let s = exchange_sample(
+            1_000,
+            5_000_000_000 + 1_500,
+            5_000_000_000 + 9_000_000,
+            9_002_000,
+            0,
+            0,
+            0,
+        )
+        .unwrap();
         // round trip 9.001 ms, turnaround 8.9985 ms, delay 2.5 us
         assert_eq!(s.half_delay_ns, 1_250);
         assert_eq!(s.mono_ns, 1_000 + 9_001_000 / 2);
@@ -698,7 +756,10 @@ mod tests {
     #[test]
     fn long_responder_queue_does_not_bias_the_sample() {
         // 7 s spent in the responder's radio queue: turnaround, not path delay.
-        let p = Path { skew_ppb: 0, offset_ns: 123_456_789 };
+        let p = Path {
+            skew_ppb: 0,
+            offset_ns: 123_456_789,
+        };
         let s = p.exchange(10 * S, 25 * MS, 7 * S, 25 * MS);
         assert_eq!(s.half_delay_ns as u64, 25 * MS);
         let mut d = ClockDiscipline::default();
@@ -718,17 +779,26 @@ mod tests {
 
     #[test]
     fn learns_one_percent_hsi_and_holds_over_sixty_seconds() {
-        let p = Path { skew_ppb: 10_000_000, offset_ns: 1_767_225_600_000_000_000 };
+        let p = Path {
+            skew_ppb: 10_000_000,
+            offset_ns: 1_767_225_600_000_000_000,
+        };
         let mut d = ClockDiscipline::default();
         let mut t = 0;
         // Jittery radio exchanges: 25 ms base, 0-40 ms queue noise either way.
         let mut seed = 7u64;
         let mut rnd = || {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (seed >> 33) % (40 * MS)
         };
         for i in 0..24 {
-            let (up, down) = if i % 3 == 0 { (25 * MS, 25 * MS) } else { (25 * MS + rnd(), 25 * MS + rnd()) };
+            let (up, down) = if i % 3 == 0 {
+                (25 * MS, 25 * MS)
+            } else {
+                (25 * MS + rnd(), 25 * MS + rnd())
+            };
             d.offer(p.exchange(t, up, 3 * MS, down));
             t += 5 * S;
         }
@@ -742,12 +812,18 @@ mod tests {
         assert_eq!(d.quality(p.local(t), true, 0).0, SyncState::Locked);
         let (state, bound) = d.quality(p.local(t + 60 * S), false, 0);
         assert_eq!(state, SyncState::Holdover);
-        assert!(bound as i128 >= held.abs(), "bound {bound} must cover {held}");
+        assert!(
+            bound as i128 >= held.abs(),
+            "bound {bound} must cover {held}"
+        );
     }
 
     #[test]
     fn popcorn_samples_are_rejected_until_the_path_really_changes() {
-        let p = Path { skew_ppb: 0, offset_ns: 0 };
+        let p = Path {
+            skew_ppb: 0,
+            offset_ns: 0,
+        };
         let mut d = ClockDiscipline::default();
         let mut t = 0;
         for _ in 0..4 {
@@ -770,7 +846,10 @@ mod tests {
 
     #[test]
     fn quality_flag_tracks_bound_with_hysteresis() {
-        let p = Path { skew_ppb: 0, offset_ns: 0 };
+        let p = Path {
+            skew_ppb: 0,
+            offset_ns: 0,
+        };
         let mut d = ClockDiscipline::default();
         assert_eq!(d.quality(0, true, 0).0, SyncState::Unsynced);
         let mut t = 0;
@@ -789,14 +868,20 @@ mod tests {
         assert_eq!(d.quality(p.local(t), true, 30 * MS).0, SyncState::Acquiring);
         // Long silence: holdover, then unlocked when the bound grows past 40 ms.
         assert_eq!(d.quality(p.local(t), true, 0).0, SyncState::Locked);
-        assert_eq!(d.quality(p.local(t + 30 * S), false, 0).0, SyncState::Holdover);
+        assert_eq!(
+            d.quality(p.local(t + 30 * S), false, 0).0,
+            SyncState::Holdover
+        );
         let (state, _) = d.quality(p.local(t + 3_000 * S), false, 0);
         assert_eq!(state, SyncState::Acquiring);
     }
 
     #[test]
     fn stamp_uncertainty_and_deficit_evidence_widen_the_bound() {
-        let p = Path { skew_ppb: 0, offset_ns: 0 };
+        let p = Path {
+            skew_ppb: 0,
+            offset_ns: 0,
+        };
         let mut d = ClockDiscipline::default();
         let mut t = 0;
         for _ in 0..5 {
@@ -807,11 +892,17 @@ mod tests {
         }
         let now = p.local(t);
         let base = d.error_bound_ns(now).unwrap();
-        assert!(base >= 300_000, "configured stamp uncertainty carried: {base}");
+        assert!(
+            base >= 300_000,
+            "configured stamp uncertainty carried: {base}"
+        );
         // A round trip 38 ms below the minimum: some stamp is that far off.
         d.note_stamp_deficit(38 * MS, now);
         let (state, bound) = d.quality(now, true, 0);
-        assert!(bound >= base - 300_000 + 38 * MS, "deficit carried: {bound}");
+        assert!(
+            bound >= base - 300_000 + 38 * MS,
+            "deficit carried: {bound}"
+        );
         assert_eq!(state, SyncState::Acquiring);
         // The evidence survives a source change, and lapses after the window
         // span without a new deficit.
@@ -831,7 +922,19 @@ mod tests {
 
     #[test]
     fn error_codes_round_up_and_saturate() {
-        for &ns in &[0u64, 999, 1_000, 15_000, 16_000, 17_000, 1_000_000, 12_345_678, 23_600_000, 6_000_000_000, 1_000_000_000_000] {
+        for &ns in &[
+            0u64,
+            999,
+            1_000,
+            15_000,
+            16_000,
+            17_000,
+            1_000_000,
+            12_345_678,
+            23_600_000,
+            6_000_000_000,
+            1_000_000_000_000,
+        ] {
             let code = encode_error_code(ns);
             assert!(code < 127, "{ns} saturated");
             let back = decode_error_code(code);

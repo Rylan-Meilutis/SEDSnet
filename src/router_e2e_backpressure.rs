@@ -55,9 +55,7 @@ impl Router {
         item: RouterTxItem,
         priority: u8,
         parent: u64,
-        reservation: &mut Option<
-            crate::payload_codec::QueueReservation<'_, RouterInner>,
-        >,
+        reservation: &mut Option<crate::payload_codec::QueueReservation<'_, RouterInner>>,
     ) -> TelemetryResult<()> {
         let mut st = self.state.lock();
         if let Some(reservation) = reservation {

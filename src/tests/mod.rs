@@ -83,7 +83,10 @@ impl Drop for CommonSchemaOnly {
     fn drop(&mut self) {
         let saved = core::mem::replace(
             &mut self.saved,
-            crate::config::OwnedRuntimeSchemaSnapshot { endpoints: Vec::new(), types: Vec::new() },
+            crate::config::OwnedRuntimeSchemaSnapshot {
+                endpoints: Vec::new(),
+                types: Vec::new(),
+            },
         );
         let _ = crate::config::merge_owned_schema_snapshot(saved);
     }
@@ -163,12 +166,18 @@ pub(crate) fn canonical_frame_with_payload(payload: usize, fill: u8) -> Arc<[u8]
         crate::config::register_data_type_with_description(
             &name,
             "",
-            crate::MessageElement::Static(payload, MessageDataType::UInt8, crate::MessageClass::Data),
+            crate::MessageElement::Static(
+                payload,
+                MessageDataType::UInt8,
+                crate::MessageClass::Data,
+            ),
             &[ep],
             crate::ReliableMode::None,
             0,
         )
-        .unwrap_or_else(|e| DataType::try_named(&name).unwrap_or_else(|| panic!("register {name}: {e:?}")))
+        .unwrap_or_else(|e| {
+            DataType::try_named(&name).unwrap_or_else(|| panic!("register {name}: {e:?}"))
+        })
     });
     let mut seed = 0x9E37_79B9u32 ^ u32::from(fill);
     let bytes: Vec<u8> = (0..payload)

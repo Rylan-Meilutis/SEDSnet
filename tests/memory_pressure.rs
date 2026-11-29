@@ -466,7 +466,11 @@ fn small_wire_packets_do_not_allocate_temporary_contract_buffers() {
     .unwrap();
     let reliable = Packet::from_f32_slice(reliable_ty, &[2.0], &[ep], 127).unwrap();
     // Captured GroundStation receipt with a frozen shape and two targets.
-    let ack = sedsnet::wire_format::unpack_packet(&[0x0c, 0x01, 0xcd, 0x8d, 0xbb, 0x3b, 0x14, 0x03, 0x44, 0x02, 0x02, 0xee, 0x92, 0x01, 0x79, 0x4a, 0x2b, 0xa4, 0xed, 0x5f, 0x43, 0x92, 0x9e, 0x12, 0xbb, 0xfc, 0xa7, 0xef, 0x01, 0x95, 0x95, 0x02, 0x16, 0x70, 0x23, 0x4b, 0xe4, 0x25, 0xad, 0x09, 0x55, 0xee, 0x95, 0x21])
+    let ack = sedsnet::wire_format::unpack_packet(&[
+        0x0c, 0x01, 0xcd, 0x8d, 0xbb, 0x3b, 0x14, 0x03, 0x44, 0x02, 0x02, 0xee, 0x92, 0x01, 0x79,
+        0x4a, 0x2b, 0xa4, 0xed, 0x5f, 0x43, 0x92, 0x9e, 0x12, 0xbb, 0xfc, 0xa7, 0xef, 0x01, 0x95,
+        0x95, 0x02, 0x16, 0x70, 0x23, 0x4b, 0xe4, 0x25, 0xad, 0x09, 0x55, 0xee, 0x95, 0x21,
+    ])
     .unwrap();
     for packet in [ack, plain, reliable] {
         // Populate sender-address caches before counting the hot path.
@@ -504,7 +508,8 @@ fn small_wire_packets_do_not_allocate_temporary_contract_buffers() {
 #[test]
 fn frozen_receipt_wire_identity_does_not_allocate_metadata() {
     let _lock = TEST_LOCK.lock().unwrap();
-    let hex = "0c01cd8dbb3b1403440202ee9201794a2ba4ed5f43929e12bbfca7ef019595021670234be425ad0955ee9521";
+    let hex =
+        "0c01cd8dbb3b1403440202ee9201794a2ba4ed5f43929e12bbfca7ef019595021670234be425ad0955ee9521";
     let bytes: Vec<u8> = hex
         .as_bytes()
         .as_chunks::<2>()
@@ -649,7 +654,10 @@ fn malformed_target_count_is_rejected_before_allocation() {
     let result = sedsnet::wire_format::unpack_packet(&wire);
     let allocations = ALLOCATION_COUNT.with(|count| count.replace(None).unwrap());
     assert!(
-        matches!(result, Err(TelemetryError::Unpack("wire contract target count"))),
+        matches!(
+            result,
+            Err(TelemetryError::Unpack("wire contract target count"))
+        ),
         "{result:?}"
     );
     assert_eq!(
@@ -891,7 +899,12 @@ fn per_packet_field_len(packet: &Packet) -> usize {
         }
         n
     };
-    uleb(packet.timestamp()) + if packet.nonce() != 0 { uleb(u64::from(packet.nonce())) } else { 0 }
+    uleb(packet.timestamp())
+        + if packet.nonce() != 0 {
+            uleb(u64::from(packet.nonce()))
+        } else {
+            0
+        }
 }
 
 fn cached_inline_test_wire(packet: &Packet, shape: Option<(u8, u8)>) -> Vec<u8> {
@@ -949,7 +962,9 @@ fn cached_bridge_forwards_in_small_fragments_without_admitting_cold_work() {
     .unwrap();
     let sent = Arc::new(AtomicUsize::new(0));
     let router = Router::new_with_clock(RouterConfig::default(), Box::new(|| 0));
-    let mut opts = RouterSideOptions::default().with_small_packet_transport(64).with_point_to_point();
+    let mut opts = RouterSideOptions::default()
+        .with_small_packet_transport(64)
+        .with_point_to_point();
     opts.max_side_transport_templates = 1;
     let ingress = router.add_side_packed_with_options("can", |_| Ok(()), opts.clone());
     let output = sent.clone();
@@ -1106,7 +1121,9 @@ fn cached_relay_endpoint_count(endpoint_count: usize, inline_contract: bool, wra
     let clock = Arc::new(AtomicU64::new(0));
     let tick = clock.clone();
     let relay = Relay::new(Box::new(move || tick.load(Ordering::Relaxed)));
-    let mut opts = RelaySideOptions::default().with_small_packet_transport(64).with_point_to_point();
+    let mut opts = RelaySideOptions::default()
+        .with_small_packet_transport(64)
+        .with_point_to_point();
     opts.max_side_transport_templates = 1;
     let ingress = relay.add_side_packed_with_options("can", |_| Ok(()), opts.clone());
     let sent = Arc::new(AtomicUsize::new(0));
@@ -1339,7 +1356,9 @@ fn cached_multi_endpoint_bridge(endpoint_count: usize, inline_contract: bool) {
     .unwrap();
     let sent = Arc::new(AtomicUsize::new(0));
     let router = Router::new_with_clock(RouterConfig::default(), Box::new(|| 0));
-    let opts = RouterSideOptions::default().with_small_packet_transport(64).with_point_to_point();
+    let opts = RouterSideOptions::default()
+        .with_small_packet_transport(64)
+        .with_point_to_point();
     let ingress = router.add_side_packed_with_options("can", |_| Ok(()), opts.clone());
     let output = sent.clone();
     let egress = router.add_side_packed_with_options(
@@ -1694,7 +1713,9 @@ fn compact_status_frames(packet: &Packet) -> (Vec<u8>, Vec<u8>) {
             output.lock().unwrap().push(bytes.to_vec());
             Ok(())
         },
-        RouterSideOptions::default().with_small_packet_transport(128).with_point_to_point(),
+        RouterSideOptions::default()
+            .with_small_packet_transport(128)
+            .with_point_to_point(),
     );
     let bootstrap = Packet::new(
         packet.data_type(),
@@ -1755,7 +1776,9 @@ fn router_status_reclaim(compact: bool) {
         Box::new(|| 0),
     );
     let opts = if compact {
-        sedsnet::router::RouterSideOptions::default().with_small_packet_transport(128).with_point_to_point()
+        sedsnet::router::RouterSideOptions::default()
+            .with_small_packet_transport(128)
+            .with_point_to_point()
     } else {
         sedsnet::router::RouterSideOptions::default()
     };
@@ -1831,7 +1854,9 @@ fn relay_status_reclaim(compact: bool) {
     let output = seen.clone();
     let relay = Relay::new(Box::new(|| 0));
     let opts = if compact {
-        sedsnet::relay::RelaySideOptions::default().with_small_packet_transport(128).with_point_to_point()
+        sedsnet::relay::RelaySideOptions::default()
+            .with_small_packet_transport(128)
+            .with_point_to_point()
     } else {
         sedsnet::relay::RelaySideOptions::default()
     };
@@ -2522,7 +2547,9 @@ fn compact_cached_bridge_admits_only_reconstruction_before_cached_dispatch() {
     .unwrap();
     let sent = Arc::new(AtomicUsize::new(0));
     let router = Router::new_with_clock(RouterConfig::default(), Box::new(|| 0));
-    let mut opts = RouterSideOptions::default().with_small_packet_transport(64).with_point_to_point();
+    let mut opts = RouterSideOptions::default()
+        .with_small_packet_transport(64)
+        .with_point_to_point();
     opts.max_side_transport_templates = 1;
     let ingress = router.add_side_packed_with_options("can", |_| Ok(()), opts.clone());
     let output = sent.clone();

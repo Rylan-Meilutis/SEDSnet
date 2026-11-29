@@ -15,6 +15,7 @@
 #[path = "tests/c_api_cache_invalidation.rs"]
 mod cache_invalidation_tests;
 
+use crate::OrdMap;
 use crate::binding_options::{relay_side_options_for_profile, router_side_options_for_profile};
 use crate::config::known_endpoints;
 #[cfg(target_endian = "big")]
@@ -47,9 +48,8 @@ use crate::{
 };
 #[cfg(target_endian = "big")]
 use crate::{MessageDataType::NoData, get_data_type};
-use alloc::{boxed::Box, string::String, sync::Arc, vec, vec::Vec};
-use crate::OrdMap;
 use alloc::format;
+use alloc::{boxed::Box, string::String, sync::Arc, vec, vec::Vec};
 use core::{ffi::c_char, ffi::c_void, mem::size_of, ptr, slice, str::from_utf8};
 
 use crate::crypto::{
@@ -485,7 +485,13 @@ fn view_to_packet(view: &SedsPacketView) -> Result<Packet, ()> {
     // A nonzero epoch on a view passed in is stated (a stamp taken in that
     // epoch); 0 leaves it to the router, which fills in its current epoch.
     Packet::new(ty, &eps, sender_owned, view.timestamp, payload)
-        .map(|pkt| if view.time_epoch != 0 { pkt.with_time_epoch(view.time_epoch) } else { pkt })
+        .map(|pkt| {
+            if view.time_epoch != 0 {
+                pkt.with_time_epoch(view.time_epoch)
+            } else {
+                pkt
+            }
+        })
         .map_err(|_| ())
 }
 
@@ -1166,7 +1172,9 @@ fn runtime_stats_snapshot_to_json(snap: &crate::diagnostics::RuntimeStatsSnapsho
         &mut out,
         format_args!(
             ",\"total_handler_failures\":{},\"total_handler_retries\":{},\"timesync_sub_minimum_rejects\":{}",
-            snap.total_handler_failures, snap.total_handler_retries, snap.timesync_sub_minimum_rejects
+            snap.total_handler_failures,
+            snap.total_handler_retries,
+            snap.timesync_sub_minimum_rejects
         ),
     );
     out.push('}');
@@ -2173,7 +2181,8 @@ pub extern "C" fn seds_router_get_timesync_status(
             } else {
                 clamp_u32(st.error_bound_ns / 1_000)
             },
-            offset_us: (st.offset_ns / 1_000).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+            offset_us: (st.offset_ns / 1_000).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                as i32,
             rate_ppb: st.rate_ppb.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
             last_sample_age_ms: clamp_u32(st.last_sample_age_ms),
             epoch: st.epoch,
@@ -2271,7 +2280,9 @@ pub extern "C" fn seds_router_network_stamp_age_ms(
     }
     let (kind, age) = match unsafe { &(*r).inner }.network_stamp_age_ms(time_epoch, timestamp_ms) {
         crate::timesync::NetworkStampAge::Age(age) => (0, age),
-        crate::timesync::NetworkStampAge::NewerEpoch { since_ms } => (1, since_ms.min(i64::MAX as u64) as i64),
+        crate::timesync::NetworkStampAge::NewerEpoch { since_ms } => {
+            (1, since_ms.min(i64::MAX as u64) as i64)
+        }
         crate::timesync::NetworkStampAge::OlderEpoch => (2, 0),
         crate::timesync::NetworkStampAge::NoTime => (3, 0),
     };
@@ -2300,7 +2311,12 @@ pub extern "C" fn seds_router_network_stamp_fresh(
     if r.is_null() || out_fresh.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let fresh = unsafe { &(*r).inner }.network_stamp_is_fresh(time_epoch, timestamp_ms, max_age_ms, max_ahead_ms);
+    let fresh = unsafe { &(*r).inner }.network_stamp_is_fresh(
+        time_epoch,
+        timestamp_ms,
+        max_age_ms,
+        max_ahead_ms,
+    );
     unsafe {
         *out_fresh = fresh;
     }
@@ -2312,7 +2328,11 @@ pub extern "C" fn seds_router_network_stamp_fresh(
 /// boot). `out_epoch` (may be NULL) receives the epoch after the call.
 #[cfg(feature = "timesync")]
 #[unsafe(no_mangle)]
-pub extern "C" fn seds_router_raise_time_epoch(r: *mut SedsRouter, min_epoch: u16, out_epoch: *mut u16) -> i32 {
+pub extern "C" fn seds_router_raise_time_epoch(
+    r: *mut SedsRouter,
+    min_epoch: u16,
+    out_epoch: *mut u16,
+) -> i32 {
     if r.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
@@ -2365,7 +2385,11 @@ pub extern "C" fn seds_router_receive_packed_from_side_at(
     }
     let router = unsafe { &(*r).inner };
     let slice = unsafe { slice::from_raw_parts(bytes, len) };
-    ok_or_status(router.rx_packed_from_side_at(slice, side_id as usize, rx_us.saturating_mul(1_000)))
+    ok_or_status(router.rx_packed_from_side_at(
+        slice,
+        side_id as usize,
+        rx_us.saturating_mul(1_000),
+    ))
 }
 
 /// Describes a side's path for time sync: per-byte delay between the
@@ -2437,7 +2461,10 @@ pub extern "C" fn seds_router_set_utc_reference_offset(
     }
     let router = unsafe { &(*r).inner };
     router.set_utc_reference_offset(valid.then(|| {
-        (offset_us.saturating_mul(1_000), u64::from(error_us).saturating_mul(1_000))
+        (
+            offset_us.saturating_mul(1_000),
+            u64::from(error_us).saturating_mul(1_000),
+        )
     }));
     status_from_result_code(SedsResult::SedsOk)
 }
@@ -2483,7 +2510,11 @@ pub extern "C" fn seds_router_relayed_frame_satisfied(
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_timesync_error_code_us(code: u8) -> u32 {
     let ns = crate::timesync_discipline::decode_error_code(code);
-    if ns == u64::MAX { u32::MAX } else { (ns / 1_000).min(u64::from(u32::MAX - 1)) as u32 }
+    if ns == u64::MAX {
+        u32::MAX
+    } else {
+        (ns / 1_000).min(u64::from(u32::MAX - 1)) as u32
+    }
 }
 
 #[cfg(feature = "timesync")]
@@ -8850,7 +8881,10 @@ pub extern "C" fn seds_compact_bundle_pack(
         return status_from_err(TelemetryError::BadArg);
     };
     if bundle.len() > cap || bundle.len() > i32::MAX as usize {
-        return status_from_err(TelemetryError::SizeMismatch { expected: cap, got: bundle.len() });
+        return status_from_err(TelemetryError::SizeMismatch {
+            expected: cap,
+            got: bundle.len(),
+        });
     }
     // The input is no longer read: `out` may alias it.
     unsafe { core::ptr::copy(bundle.as_ptr(), out, bundle.len()) };
@@ -8879,7 +8913,8 @@ pub extern "C" fn seds_compact_bundle_pack_budget(
     cap: usize,
     packed: *mut usize,
 ) -> i32 {
-    if base.is_null() || offsets.is_null() || lengths.is_null() || out.is_null() || packed.is_null() {
+    if base.is_null() || offsets.is_null() || lengths.is_null() || out.is_null() || packed.is_null()
+    {
         return status_from_err(TelemetryError::BadArg);
     }
     let offsets = unsafe { slice::from_raw_parts(offsets, count) };
@@ -8900,7 +8935,10 @@ pub extern "C" fn seds_compact_bundle_pack_budget(
         return 0;
     };
     if bundle.len() > i32::MAX as usize {
-        return status_from_err(TelemetryError::SizeMismatch { expected: cap, got: bundle.len() });
+        return status_from_err(TelemetryError::SizeMismatch {
+            expected: cap,
+            got: bundle.len(),
+        });
     }
     // The input is no longer read: `out` may alias it.
     unsafe { core::ptr::copy(bundle.as_ptr(), out, bundle.len()) };

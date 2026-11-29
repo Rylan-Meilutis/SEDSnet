@@ -41,11 +41,8 @@ mod schema_response_admission_tests;
 mod accepted_route_ownership;
 
 #[cfg(all(test, feature = "std"))]
-#[path = "tests/unroutable_backoff.rs"]
-mod unroutable_backoff;
-#[cfg(all(test, feature = "std"))]
-#[path = "tests/side_busy_skip.rs"]
-mod side_busy_skip;
+#[path = "tests/fair_victim_differential.rs"]
+mod fair_victim_differential;
 #[cfg(all(test, feature = "std"))]
 #[path = "tests/plain_transit_differential.rs"]
 mod plain_transit_differential;
@@ -53,35 +50,38 @@ mod plain_transit_differential;
 #[path = "tests/route_plan_cache.rs"]
 mod route_plan_cache;
 #[cfg(all(test, feature = "std"))]
-#[path = "tests/fair_victim_differential.rs"]
-mod fair_victim_differential;
-
+#[path = "tests/side_busy_skip.rs"]
+mod side_busy_skip;
 #[cfg(all(test, feature = "std"))]
-#[path = "tests/independent_side_tx_router.rs"]
-mod independent_side_tx;
-#[path = "router_local_ordered.rs"]
-mod local_ordered;
+#[path = "tests/unroutable_backoff.rs"]
+mod unroutable_backoff;
+
+#[cfg(all(test, feature = "std", feature = "compact-bundle"))]
+#[path = "tests/compact_bundle.rs"]
+mod compact_bundle_tests;
 #[cfg(all(test, feature = "std"))]
 #[path = "tests/crc_once.rs"]
 mod crc_once_tests;
 #[cfg(all(test, feature = "std"))]
+#[path = "tests/independent_side_tx_router.rs"]
+mod independent_side_tx;
+#[cfg(all(test, feature = "std"))]
 #[path = "tests/ingress_target_filter.rs"]
 mod ingress_target_filter_tests;
+#[path = "router_local_ordered.rs"]
+mod local_ordered;
 #[cfg(all(test, feature = "std"))]
 #[path = "tests/payload_codec_negotiation.rs"]
 mod payload_codec_negotiation;
-#[cfg(all(test, feature = "std", feature = "timesync"))]
-#[path = "tests/timesync_nonce_e2e.rs"]
-mod timesync_nonce_e2e_tests;
-#[cfg(all(test, feature = "std", feature = "compact-bundle"))]
-#[path = "tests/compact_bundle.rs"]
-mod compact_bundle_tests;
 #[cfg(all(test, feature = "std"))]
 #[path = "tests/reliable_tx_window_backpressure.rs"]
 mod reliable_tx_window_backpressure_tests;
 #[cfg(all(test, feature = "std"))]
 #[path = "tests/shared_chunk_budget_router.rs"]
 mod shared_chunk_budget_tests;
+#[cfg(all(test, feature = "std", feature = "timesync"))]
+#[path = "tests/timesync_nonce_e2e.rs"]
+mod timesync_nonce_e2e_tests;
 // Apply the same cache contract independently to router and relay state.
 #[cfg(test)]
 #[allow(clippy::duplicate_mod)]
@@ -91,6 +91,8 @@ use crate::config::runtime_reliable_max_end_to_end_pending;
 #[cfg(all(test, feature = "std"))]
 #[path = "tests/replay_ownership_router.rs"]
 mod replay_ownership_tests;
+#[cfg(test)]
+use crate::side_transport::wrap_side_transport_frame;
 use crate::side_transport::{
     SIDE_TRANSPORT_KIND_CHUNK, SIDE_TRANSPORT_KIND_COMPACT, SIDE_TRANSPORT_KIND_FULL,
     SideChunkAssembly, SideHeaderTemplate, SideTransportFrames, extract_side_header_template,
@@ -98,34 +100,32 @@ use crate::side_transport::{
     reconstruct_side_compact_frame, write_uleb128_local,
 };
 #[cfg(test)]
-use crate::side_transport::wrap_side_transport_frame;
-#[cfg(test)]
 #[path = "tests/ack_return_identity.rs"]
 mod ack_return_identity;
 #[cfg(test)]
+#[path = "tests/ack_split_horizon.rs"]
+mod ack_split_horizon;
+#[cfg(test)]
 #[path = "tests/forget_peer.rs"]
 mod forget_peer;
-#[cfg(all(test, feature = "std"))]
-#[path = "tests/returning_owner.rs"]
-mod returning_owner;
-#[cfg(all(test, feature = "std"))]
-#[path = "tests/silent_station_sim.rs"]
-mod silent_station_sim;
+#[cfg(test)]
+#[path = "tests/own_network_variable.rs"]
+mod own_network_variable;
 #[cfg(all(test, feature = "std"))]
 #[path = "tests/proxy_upstream_receipt.rs"]
 mod proxy_upstream_receipt;
 #[cfg(all(test, feature = "std"))]
 #[path = "tests/relay_managed_burst.rs"]
 mod relay_managed_burst;
+#[cfg(all(test, feature = "std"))]
+#[path = "tests/returning_owner.rs"]
+mod returning_owner;
 #[cfg(test)]
 #[path = "tests/side_peek.rs"]
 mod side_peek_tests;
-#[cfg(test)]
-#[path = "tests/own_network_variable.rs"]
-mod own_network_variable;
-#[cfg(test)]
-#[path = "tests/ack_split_horizon.rs"]
-mod ack_split_horizon;
+#[cfg(all(test, feature = "std"))]
+#[path = "tests/silent_station_sim.rs"]
+mod silent_station_sim;
 
 #[cfg(test)]
 #[path = "tests/discovery_liveness.rs"]
@@ -200,7 +200,11 @@ mod compact_summary_tests {
         assert!(router.process_end_to_end_reliable_timeouts().is_err());
         assert!(router.state.lock().end_to_end_reliable_tx.is_empty());
         let exhausted = router.export_runtime_stats().reliable.exhausted;
-        assert_eq!((exhausted.end_to_end_ordered, exhausted.end_to_end_unordered), (1, 0), "only the head ran out of retries");
+        assert_eq!(
+            (exhausted.end_to_end_ordered, exhausted.end_to_end_unordered),
+            (1, 0),
+            "only the head ran out of retries"
+        );
     }
     /// An Unordered end-to-end delivery that runs out of retries is dropped
     /// alone and with no error, but counted, and kept (the most recent
@@ -227,9 +231,18 @@ mod compact_summary_tests {
         );
         let mut ids = Vec::new();
         for index in 0..10u8 {
-            let packet = Packet::new(ty, &[ep], "SOURCE", u64::from(index) + 1, Arc::<[u8]>::from([index])).unwrap();
+            let packet = Packet::new(
+                ty,
+                &[ep],
+                "SOURCE",
+                u64::from(index) + 1,
+                Arc::<[u8]>::from([index]),
+            )
+            .unwrap();
             ids.push(packet.packet_id());
-            router.register_end_to_end_reliable_tx(&RouterItem::Packet(packet), None).unwrap();
+            router
+                .register_end_to_end_reliable_tx(&RouterItem::Packet(packet), None)
+                .unwrap();
         }
         // One left with retries to spare stays pending.
         let spared = ids[9];
@@ -244,12 +257,28 @@ mod compact_summary_tests {
         }
         now.store(runtime_reliable_retransmit_ms(), Ordering::Relaxed);
         router.process_end_to_end_reliable_timeouts().unwrap();
-        assert_eq!(router.state.lock().end_to_end_reliable_tx.len(), 1, "an Unordered one is dropped alone");
+        assert_eq!(
+            router.state.lock().end_to_end_reliable_tx.len(),
+            1,
+            "an Unordered one is dropped alone"
+        );
         let exhausted = router.export_runtime_stats().reliable.exhausted;
-        assert_eq!(exhausted, crate::diagnostics::ReliableExhaustionCounts { end_to_end_unordered: 9, ..Default::default() });
+        assert_eq!(
+            exhausted,
+            crate::diagnostics::ReliableExhaustionCounts {
+                end_to_end_unordered: 9,
+                ..Default::default()
+            }
+        );
         let taken = router.take_exhausted_reliable();
         assert_eq!(taken.len(), 8, "the most recent eight are kept");
-        assert!(taken.iter().all(|e| e.end_to_end && !e.ordered && e.data_type == Some(ty) && ids[..9].contains(&e.packet_id)), "{taken:?}");
+        assert!(
+            taken.iter().all(|e| e.end_to_end
+                && !e.ordered
+                && e.data_type == Some(ty)
+                && ids[..9].contains(&e.packet_id)),
+            "{taken:?}"
+        );
         assert!(router.take_exhausted_reliable().is_empty());
     }
     /// End-to-end duplicates: a sender re-sends a reliable frame for up to its
@@ -279,12 +308,15 @@ mod compact_summary_tests {
             let now = Arc::new(core::sync::atomic::AtomicU64::new(10_000));
             let clock = now.clone();
             let router = Router::new_with_clock(
-                RouterConfig::new([EndpointHandler::new_packet_handler(ep, move |pkt: &Packet| {
-                    if pkt.data_type() == ty {
-                        count.fetch_add(1, Ordering::SeqCst);
-                    }
-                    Ok(())
-                })])
+                RouterConfig::new([EndpointHandler::new_packet_handler(
+                    ep,
+                    move |pkt: &Packet| {
+                        if pkt.data_type() == ty {
+                            count.fetch_add(1, Ordering::SeqCst);
+                        }
+                        Ok(())
+                    },
+                )])
                 .with_sender("FC")
                 // The FC firmware's ring (MAX_RECENT_RX_IDS = 16).
                 .with_memory_config(
@@ -301,13 +333,17 @@ mod compact_summary_tests {
             );
             let acks = Arc::new(std::sync::Mutex::new(0usize));
             let seen = acks.clone();
-            let side = router.add_side_packed("RADIO", move |bytes: &[u8]| -> TelemetryResult<()> {
-                if crate::wire_format::unpack_packet(bytes).is_ok_and(|p| p.data_type() == DataType::ReliableAck) {
-                    *seen.lock().unwrap() += 1;
-                }
-                Ok(())
-            });
-            let deploy = Packet::new(ty, &[ep], "GS", 1_767_225_600_000, Arc::<[u8]>::from([7u8])).unwrap();
+            let side =
+                router.add_side_packed("RADIO", move |bytes: &[u8]| -> TelemetryResult<()> {
+                    if crate::wire_format::unpack_packet(bytes)
+                        .is_ok_and(|p| p.data_type() == DataType::ReliableAck)
+                    {
+                        *seen.lock().unwrap() += 1;
+                    }
+                    Ok(())
+                });
+            let deploy =
+                Packet::new(ty, &[ep], "GS", 1_767_225_600_000, Arc::<[u8]>::from([7u8])).unwrap();
             router.rx_from_side(&deploy, side).unwrap();
             let _ = router.process_all_queues();
             assert_eq!(delivered.load(Ordering::SeqCst), 1, "{name}");
@@ -317,7 +353,11 @@ mod compact_summary_tests {
                 crate::config::register_data_type_with_description(
                     "LATE_DUP_FILL",
                     "telemetry",
-                    MessageElement::Static(1, crate::MessageDataType::UInt8, crate::MessageClass::Data),
+                    MessageElement::Static(
+                        1,
+                        crate::MessageDataType::UInt8,
+                        crate::MessageClass::Data,
+                    ),
                     &[ep],
                     crate::ReliableMode::Unordered,
                     10,
@@ -326,7 +366,14 @@ mod compact_summary_tests {
             });
             for i in 0..64u64 {
                 now.fetch_add(20, Ordering::Relaxed);
-                let pkt = Packet::new(other, &[ep], "GS", 1_767_225_600_100 + i, Arc::<[u8]>::from([i as u8])).unwrap();
+                let pkt = Packet::new(
+                    other,
+                    &[ep],
+                    "GS",
+                    1_767_225_600_100 + i,
+                    Arc::<[u8]>::from([i as u8]),
+                )
+                .unwrap();
                 router.rx_from_side(&pkt, side).unwrap();
                 let _ = router.process_all_queues();
             }
@@ -334,13 +381,25 @@ mod compact_summary_tests {
             let acks_before = *acks.lock().unwrap();
             router.rx_from_side(&deploy, side).unwrap();
             let _ = router.process_all_queues();
-            assert_eq!(delivered.load(Ordering::SeqCst), 1, "{name}: the late duplicate was delivered again");
-            assert!(*acks.lock().unwrap() > acks_before, "{name}: the duplicate is still acknowledged");
+            assert_eq!(
+                delivered.load(Ordering::SeqCst),
+                1,
+                "{name}: the late duplicate was delivered again"
+            );
+            assert!(
+                *acks.lock().unwrap() > acks_before,
+                "{name}: the duplicate is still acknowledged"
+            );
             // A new frame from the same sender is delivered.
-            let next = Packet::new(ty, &[ep], "GS", 1_767_225_601_500, Arc::<[u8]>::from([8u8])).unwrap();
+            let next =
+                Packet::new(ty, &[ep], "GS", 1_767_225_601_500, Arc::<[u8]>::from([8u8])).unwrap();
             router.rx_from_side(&next, side).unwrap();
             let _ = router.process_all_queues();
-            assert_eq!(delivered.load(Ordering::SeqCst), 2, "{name}: a new frame is delivered");
+            assert_eq!(
+                delivered.load(Ordering::SeqCst),
+                2,
+                "{name}: a new frame is delivered"
+            );
         }
     }
 
@@ -381,7 +440,9 @@ mod compact_summary_tests {
             // Two older sends and the newer one that supersedes them.
             for seq in 1..=3u64 {
                 assert_eq!(
-                    router.register_end_to_end_reliable_tx(&item(seq), None).unwrap(),
+                    router
+                        .register_end_to_end_reliable_tx(&item(seq), None)
+                        .unwrap(),
                     !ordered || seq == 1,
                     "{name}: send {seq} goes out now unless it waits behind an older one"
                 );
@@ -405,7 +466,10 @@ mod compact_summary_tests {
                     .end_to_end_reliable_tx
                     .get(&newest)
                     .expect("newer send stays pending");
-                assert!(!sent.waiting_for_predecessor, "{name}: the newer send is free to go");
+                assert!(
+                    !sent.waiting_for_predecessor,
+                    "{name}: the newer send is free to go"
+                );
             }
             for &older in &ids[..2] {
                 assert_eq!(router.complete_reliable(older), Ok(false), "{name}");
@@ -414,7 +478,10 @@ mod compact_summary_tests {
             now.store(runtime_reliable_retransmit_ms(), Ordering::Relaxed);
             let _ = router.process_end_to_end_reliable_timeouts();
             let state = router.state.lock();
-            assert!(state.end_to_end_reliable_tx.keys().all(|id| *id == newest), "{name}");
+            assert!(
+                state.end_to_end_reliable_tx.keys().all(|id| *id == newest),
+                "{name}"
+            );
         }
     }
     #[test]
@@ -494,9 +561,8 @@ use crate::timesync::{
     NetworkTimeReading, PartialNetworkTime, SlewedNetworkClock, TIMESYNC_MAX_STRATUM,
     TIMESYNC_STEP_THRESHOLD_MS, TIMESYNC_UTC_FLOOR_MS, TimeSyncConfig, TimeSyncLeader,
     TimeSyncQuality, TimeSyncSource, TimeSyncTracker, advance_network_time,
-    decode_timesync_announce, decode_timesync_quality,
-    decode_timesync_request, decode_timesync_response, encode_timesync_priority,
-    timesync_sender_tag,
+    decode_timesync_announce, decode_timesync_quality, decode_timesync_request,
+    decode_timesync_response, encode_timesync_priority, timesync_sender_tag,
 };
 use crate::{
     E2eEncryptionPolicy, MessageElement, RouteSelectionMode, TelemetryError, TelemetryResult,
@@ -515,14 +581,7 @@ use alloc::string::{String, ToString};
 
 use crate::{OrdMap, OrdMap as RouterMap, OrdSet};
 
-use alloc::{
-    borrow::ToOwned,
-    boxed::Box,
-    collections::VecDeque,
-    sync::Arc,
-    vec,
-    vec::Vec,
-};
+use alloc::{borrow::ToOwned, boxed::Box, collections::VecDeque, sync::Arc, vec, vec::Vec};
 use core::cell::UnsafeCell;
 use core::fmt;
 use core::fmt::{Debug, Formatter};
@@ -1336,7 +1395,8 @@ impl TxQueued {
     // Shared with local-side admission: a saturated inner cost must remain MAX.
     #[inline]
     fn cost_with_item(item_cost: usize) -> usize {
-        item_cost.saturating_add(size_of::<bool>())
+        item_cost
+            .saturating_add(size_of::<bool>())
             .saturating_add(size_of::<u8>())
             .saturating_add(2 * size_of::<u64>())
     }
@@ -1400,10 +1460,19 @@ struct HopResync {
 /// it is applied after full callback success, never after refusal/partial IO.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FirstHopOffer { Complete, Pending, Active, AckedActive }
+enum FirstHopOffer {
+    Complete,
+    Pending,
+    Active,
+    AckedActive,
+}
 impl FirstHopOffer {
-    fn pending(self) -> bool { self != Self::Complete }
-    fn active(self) -> bool { matches!(self,Self::Active | Self::AckedActive) }
+    fn pending(self) -> bool {
+        self != Self::Complete
+    }
+    fn active(self) -> bool {
+        matches!(self, Self::Active | Self::AckedActive)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1463,7 +1532,11 @@ impl EndToEndReliableSent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-enum ControlRxMode { HopWindow, Reserved, BoundReceipt }
+enum ControlRxMode {
+    HopWindow,
+    Reserved,
+    BoundReceipt,
+}
 
 #[derive(Debug, Clone)]
 struct ReliableRxState {
@@ -1477,7 +1550,6 @@ struct ReliableRxState {
 // This is not the full BTree allocation cost; allocator node deltas are measured
 // separately. The fixed RouterInner sequence is part of object footprint.
 const RELIABLE_RETURN_ROUTE_EXTRA_LOGICAL_BYTES: usize = size_of::<u64>();
-
 
 #[derive(Debug, Clone)]
 struct ReliableReturnRouteState {
@@ -1600,13 +1672,13 @@ struct DiscoverySenderState {
 }
 
 impl DiscoverySenderState {
-    fn observe_hop_local(&mut self, now_ms:u64) {
-        self.has_hop_local_evidence=true;
-        self.last_hop_local_ms=now_ms;
+    fn observe_hop_local(&mut self, now_ms: u64) {
+        self.has_hop_local_evidence = true;
+        self.last_hop_local_ms = now_ms;
     }
-    fn has_live_hop_local_evidence(&self, now_ms:u64)->bool {
+    fn has_live_hop_local_evidence(&self, now_ms: u64) -> bool {
         self.has_hop_local_evidence
-            && now_ms.wrapping_sub(self.last_hop_local_ms)<=DISCOVERY_ROUTE_TTL_MS
+            && now_ms.wrapping_sub(self.last_hop_local_ms) <= DISCOVERY_ROUTE_TTL_MS
     }
 }
 
@@ -1701,7 +1773,10 @@ struct HeardSenderState {
 }
 
 #[inline(never)]
-fn heard_slot(heard: &mut Vec<(RouterSideId, HeardSenderState)>, side: RouterSideId) -> &mut HeardSenderState {
+fn heard_slot(
+    heard: &mut Vec<(RouterSideId, HeardSenderState)>,
+    side: RouterSideId,
+) -> &mut HeardSenderState {
     let index = match heard.iter().position(|(s, _)| *s == side) {
         Some(index) => index,
         None => {
@@ -2124,9 +2199,7 @@ pub(crate) const fn endpoint_is_router_internal(endpoint: DataEndpoint) -> bool 
     if matches!(endpoint, DataEndpoint::TimeSync) {
         return true;
     }
-    {
-        discovery::is_discovery_endpoint(endpoint)
-    }
+    discovery::is_discovery_endpoint(endpoint)
 }
 
 impl EndpointHandler {
@@ -2477,12 +2550,18 @@ struct P2pStreamSession {
 const _: () = {
     #[allow(dead_code)]
     struct PriorSessionLayout {
-        peer_hostname: Arc<str>, peer_address: NodeAddress,
-        local_port: P2pPort, peer_port: P2pPort,
-        peer_stream_id: P2pStreamId, next_sequence: u32, connected: bool,
+        peer_hostname: Arc<str>,
+        peer_address: NodeAddress,
+        local_port: P2pPort,
+        peer_port: P2pPort,
+        peer_stream_id: P2pStreamId,
+        next_sequence: u32,
+        connected: bool,
     }
     assert!(core::mem::size_of::<P2pStreamSession>() == core::mem::size_of::<PriorSessionLayout>());
-    assert!(core::mem::align_of::<P2pStreamSession>() == core::mem::align_of::<PriorSessionLayout>());
+    assert!(
+        core::mem::align_of::<P2pStreamSession>() == core::mem::align_of::<PriorSessionLayout>()
+    );
 };
 
 #[derive(Debug, Clone)]
@@ -2945,10 +3024,16 @@ impl ManagedTypes {
     }
     fn new(filter: Arc<AtomicU32>) -> Self {
         filter.store(0, Ordering::Release);
-        Self { set: OrdSet::new(), filter }
+        Self {
+            set: OrdSet::new(),
+            filter,
+        }
     }
     fn publish(&self) {
-        let bits = self.set.iter().fold(0, |bits, ty| bits | Self::filter_bit(*ty));
+        let bits = self
+            .set
+            .iter()
+            .fold(0, |bits, ty| bits | Self::filter_bit(*ty));
         self.filter.store(bits, Ordering::Release);
     }
     fn insert(&mut self, ty: u32) -> bool {
@@ -2992,9 +3077,9 @@ impl ManagedTypes {
 /// Application services are allocated only for participating router roles.
 /// Forwarding state and all wire ownership remain in the shared engine.
 struct LocalServicesState {
-    #[cfg(feature="std")]
+    #[cfg(feature = "std")]
     managed_registration_epoch: u64,
-    #[cfg(feature="std")]
+    #[cfg(feature = "std")]
     managed_cache_epoch: u64,
     #[cfg(feature = "std")]
     managed_registration_dirty: bool,
@@ -3010,12 +3095,16 @@ struct LocalServicesState {
 
 impl LocalServicesState {
     fn note_managed_registration(&mut self) {
-        #[cfg(feature="std")]
-        { self.managed_registration_epoch=self.managed_registration_epoch.saturating_add(1); }
+        #[cfg(feature = "std")]
+        {
+            self.managed_registration_epoch = self.managed_registration_epoch.saturating_add(1);
+        }
     }
     fn note_managed_cache(&mut self) {
-        #[cfg(feature="std")]
-        { self.managed_cache_epoch=self.managed_cache_epoch.saturating_add(1); }
+        #[cfg(feature = "std")]
+        {
+            self.managed_cache_epoch = self.managed_cache_epoch.saturating_add(1);
+        }
     }
 }
 
@@ -3159,7 +3248,10 @@ fn summary_victim_scan(owner: u32, summaries: &QueueSummaries) -> BulkVictimScan
 fn scan_bulk_loads(
     runs: [&[crate::queue::ItemTag]; 4],
     priority: u8,
-) -> (crate::admission_fairness::Loads, [Option<crate::queue::BulkSummary>; 2]) {
+) -> (
+    crate::admission_fairness::Loads,
+    [Option<crate::queue::BulkSummary>; 2],
+) {
     let mut loads = crate::admission_fairness::Loads::new();
     let (mut run_owner, mut run_bytes, mut run_count) = (0u32, 0usize, 0usize);
     let mut summaries = [Some(crate::queue::BulkSummary::empty(priority)); 2];
@@ -3208,7 +3300,12 @@ struct BulkVictimScan {
 #[cfg(any(feature = "std", feature = "fair-admission"))]
 impl Default for BulkVictimScan {
     fn default() -> Self {
-        Self { any: [None, None], first_stream: None, one_stream: true, count: 0 }
+        Self {
+            any: [None, None],
+            first_stream: None,
+            one_stream: true,
+            count: 0,
+        }
     }
 }
 
@@ -3998,8 +4095,11 @@ impl RouterInner {
     #[cfg(any(feature = "std", feature = "fair-admission"))]
     fn tag_fair_queues(&mut self, allocate: bool) -> bool {
         let generation = crate::config::schema_generation();
-        self.received_queue.tag_items(generation, allocate, Self::rx_fair_tag)
-            && self.transmit_queue.tag_items(generation, allocate, Self::tx_fair_tag)
+        self.received_queue
+            .tag_items(generation, allocate, Self::rx_fair_tag)
+            && self
+                .transmit_queue
+                .tag_items(generation, allocate, Self::tx_fair_tag)
     }
 
     /// Byte load per bulk owner over items at or below `priority`.
@@ -4009,7 +4109,11 @@ impl RouterInner {
     }
 
     #[cfg(any(feature = "std", feature = "fair-admission"))]
-    fn bulk_loads_with(&mut self, priority: u8, allocate: bool) -> crate::admission_fairness::Loads {
+    fn bulk_loads_with(
+        &mut self,
+        priority: u8,
+        allocate: bool,
+    ) -> crate::admission_fairness::Loads {
         #[cfg(all(test, feature = "std"))]
         if fair_tag_test_switch::disabled() {
             return self.bulk_loads_untagged(priority);
@@ -4057,7 +4161,10 @@ impl RouterInner {
                 let (tx_front, tx_back) = self.transmit_queue.tags();
                 let (loads, scanned) =
                     scan_bulk_loads([rx_front, rx_back, tx_front, tx_back], priority);
-                assert!(loads == summary_loads(&summaries), "kept bulk loads are stale");
+                assert!(
+                    loads == summary_loads(&summaries),
+                    "kept bulk loads are stale"
+                );
                 for (queue, (summary, best)) in summaries.iter().enumerate() {
                     let fresh = scanned[queue].expect("kept summary of one owner");
                     assert_eq!(
@@ -4066,7 +4173,11 @@ impl RouterInner {
                         "kept bulk summary is stale"
                     );
                     let mut fresh = fresh;
-                    assert_eq!(Some(*best), fresh.best(core::iter::empty()), "kept victim is stale");
+                    assert_eq!(
+                        Some(*best),
+                        fresh.best(core::iter::empty()),
+                        "kept victim is stale"
+                    );
                     assert!(!summary.uniform || fresh.uniform, "kept stream is stale");
                 }
             }
@@ -4142,7 +4253,8 @@ impl RouterInner {
     #[cfg(any(feature = "std", feature = "fair-admission"))]
     /// Heap-pressure reclamation: see `tag_fair_queues`.
     fn competing_bulk_owner(&mut self, incoming: u32, priority: u8) -> Option<u32> {
-        self.bulk_loads_with(priority, false).dominant_other(incoming)
+        self.bulk_loads_with(priority, false)
+            .dominant_other(incoming)
     }
     #[cfg(any(feature = "std", feature = "fair-admission"))]
     fn reclaim_bulk_from(
@@ -4199,8 +4311,9 @@ impl RouterInner {
         // for when no stream yields).
         let mut streams = crate::admission_fairness::Loads::new();
         let mut best = BulkVictimScan::default();
-        for (queue, (front, back)) in
-            [self.received_queue.tags(), self.transmit_queue.tags()].into_iter().enumerate()
+        for (queue, (front, back)) in [self.received_queue.tags(), self.transmit_queue.tags()]
+            .into_iter()
+            .enumerate()
         {
             for (index, tag) in front.iter().chain(back).enumerate() {
                 if tag.priority() > priority || tag.owner() != Some(owner) {
@@ -4217,8 +4330,9 @@ impl RouterInner {
         let [rx, tx] = best.positions(stream).unwrap_or_else(|| {
             // Several streams: a second pass over the selected one.
             let mut found = [None, None];
-            for (queue, (front, back)) in
-                [self.received_queue.tags(), self.transmit_queue.tags()].into_iter().enumerate()
+            for (queue, (front, back)) in [self.received_queue.tags(), self.transmit_queue.tags()]
+                .into_iter()
+                .enumerate()
             {
                 for (index, tag) in front.iter().chain(back).enumerate() {
                     if tag.priority() <= priority
@@ -4376,16 +4490,29 @@ impl RouterInner {
 
     #[inline]
     fn reliable_rx_buffered_bytes(&self) -> usize {
-        self.reliable_rx.iter().map(|((_side, _ty), state)| {
-            let bytes = state.buffered.values().map(|bytes| size_of::<crate::SharedBytes>() + bytes.len()).sum::<usize>();
-            {
-                // Charge the added tag/token on every RX row, including ordinary
-                // traffic, plus the finite reserved Schema protocol row.
-                bytes.saturating_add(CONTROL_RX_TAG_LOGICAL_BYTES).saturating_add(
-                    usize::from(is_bound_network_control(DataType(*_ty)) && state.control_mode != ControlRxMode::HopWindow)
-                        .saturating_mul(CONTROL_RX_ROW_LOGICAL_BYTES))
-            }
-        }).sum()
+        self.reliable_rx
+            .iter()
+            .map(|((_side, _ty), state)| {
+                let bytes = state
+                    .buffered
+                    .values()
+                    .map(|bytes| size_of::<crate::SharedBytes>() + bytes.len())
+                    .sum::<usize>();
+                {
+                    // Charge the added tag/token on every RX row, including ordinary
+                    // traffic, plus the finite reserved Schema protocol row.
+                    bytes
+                        .saturating_add(CONTROL_RX_TAG_LOGICAL_BYTES)
+                        .saturating_add(
+                            usize::from(
+                                is_bound_network_control(DataType(*_ty))
+                                    && state.control_mode != ControlRxMode::HopWindow,
+                            )
+                            .saturating_mul(CONTROL_RX_ROW_LOGICAL_BYTES),
+                        )
+                }
+            })
+            .sum()
     }
 
     fn reliable_rx_buffer_len(&self) -> usize {
@@ -4434,11 +4561,18 @@ impl RouterInner {
     fn reclaim_unannounced_incomplete_chunk(&mut self) -> bool {
         let mut victim = None;
         for (&side, state) in &self.side_transport {
-            if self.discovery_routes.get(&side).is_some_and(|route| !route.announcers.is_empty()) {
+            if self
+                .discovery_routes
+                .get(&side)
+                .is_some_and(|route| !route.announcers.is_empty())
+            {
                 continue;
             }
             for (&id, assembly) in &state.rx_chunks {
-                if assembly.total == 0 || assembly.received_count == 0 || assembly.received_count >= assembly.total {
+                if assembly.total == 0
+                    || assembly.received_count == 0
+                    || assembly.received_count >= assembly.total
+                {
                     continue;
                 }
                 let candidate = (assembly.last_seen_ms, side, id);
@@ -4540,7 +4674,8 @@ impl RouterInner {
         for stream in self.reliable_tx.values() {
             for sent in stream.sent.values() {
                 if sent.first_offer.pending() {
-                    total = total.saturating_add(sent.bytes.len())
+                    total = total
+                        .saturating_add(sent.bytes.len())
                         .saturating_add(size_of::<ReliableSent>() + 3 * size_of::<usize>());
                 }
             }
@@ -4550,56 +4685,54 @@ impl RouterInner {
 
     #[inline(never)]
     fn protected_metadata_bytes_used(&self) -> usize {
-        #[cfg(feature="std")]
-        { self.protected_metadata_bytes_with_schema(crate::config::schema_bytes_used) }
-        #[cfg(not(feature="std"))]
+        #[cfg(feature = "std")]
         {
-        let codec_bytes = {
-            {
-                self.side_transport
-                    .values()
-                    .map(|side| side.payload_codec.heap_bytes())
-                    .sum::<usize>()
-            }
-        };
-        let completion_bytes = {
-            #[cfg(feature = "std")]
-            {
-                self.end_to_end_reliable_tx
-                    .values()
-                    .map(|sent| {
-                        PENDING_TYPE_METADATA_BYTES
-                            + usize::from(sent.completion_epoch != 0) * size_of::<u64>()
-                    })
-                    .sum::<usize>()
-            }
-            #[cfg(not(feature = "std"))]
-            {
-                0usize
-            }
-        };
-        let return_route_growth = self
-            .reliable_return_routes
-            .len()
-            .saturating_mul(RELIABLE_RETURN_ROUTE_EXTRA_LOGICAL_BYTES);
-        codec_bytes
-            .saturating_add(self.first_offer_bytes_used())
-            .saturating_add(completion_bytes)
-            .saturating_add(return_route_growth)
-            .saturating_add(
-                self.recent_rx
-                    .max_bytes()
-                    .saturating_add(self.reliable_rx_buffered_bytes())
-                    .saturating_add(crate::config::schema_bytes_used())
-                    .saturating_add({
-                        {
-                            self.discovery_bytes_used()
-                        }
-                    }),
-            )
-            }
+            self.protected_metadata_bytes_with_schema(crate::config::schema_bytes_used)
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            let codec_bytes = {
+                {
+                    self.side_transport
+                        .values()
+                        .map(|side| side.payload_codec.heap_bytes())
+                        .sum::<usize>()
+                }
+            };
+            let completion_bytes = {
+                #[cfg(feature = "std")]
+                {
+                    self.end_to_end_reliable_tx
+                        .values()
+                        .map(|sent| {
+                            PENDING_TYPE_METADATA_BYTES
+                                + usize::from(sent.completion_epoch != 0) * size_of::<u64>()
+                        })
+                        .sum::<usize>()
+                }
+                #[cfg(not(feature = "std"))]
+                {
+                    0usize
+                }
+            };
+            let return_route_growth = self
+                .reliable_return_routes
+                .len()
+                .saturating_mul(RELIABLE_RETURN_ROUTE_EXTRA_LOGICAL_BYTES);
+            codec_bytes
+                .saturating_add(self.first_offer_bytes_used())
+                .saturating_add(completion_bytes)
+                .saturating_add(return_route_growth)
+                .saturating_add(
+                    self.recent_rx
+                        .max_bytes()
+                        .saturating_add(self.reliable_rx_buffered_bytes())
+                        .saturating_add(crate::config::schema_bytes_used())
+                        .saturating_add(self.discovery_bytes_used()),
+                )
+        }
     }
-    #[cfg(feature="std")]
+    #[cfg(feature = "std")]
     fn protected_metadata_bytes_with_schema(&self, schema_bytes: impl FnOnce() -> usize) -> usize {
         let codec_bytes = {
             {
@@ -4638,13 +4771,9 @@ impl RouterInner {
                     .max_bytes()
                     .saturating_add(self.reliable_rx_buffered_bytes())
                     .saturating_add(schema_bytes())
-                    .saturating_add({
-                        {
-                            self.discovery_bytes_used()
-                        }
-                    }),
+                    .saturating_add(self.discovery_bytes_used()),
             )
-        }
+    }
     #[cfg_attr(feature = "std", inline)]
     #[cfg_attr(not(feature = "std"), inline(never))]
     fn shared_queue_bytes_used(&self) -> usize {
@@ -4653,11 +4782,7 @@ impl RouterInner {
             .saturating_add(self.transmit_queue.bytes_used())
             .saturating_add(self.side_chunk_bytes_used())
             .saturating_add(self.protected_metadata_bytes_used())
-            .saturating_add({
-                {
-                    self.codec_reserved_bytes
-                }
-            })
+            .saturating_add(self.codec_reserved_bytes)
     }
 
     // A reliable original can be its payload's only owner before its first
@@ -4784,7 +4909,12 @@ impl RouterInner {
         _incoming: Option<&RouterItem>,
         incoming_owner: Option<Option<u32>>,
     ) -> TelemetryResult<()> {
-        self.make_shared_queue_room_inner(incoming_cost, incoming_priority, _incoming, incoming_owner)
+        self.make_shared_queue_room_inner(
+            incoming_cost,
+            incoming_priority,
+            _incoming,
+            incoming_owner,
+        )
     }
 
     fn make_shared_queue_room_inner(
@@ -4819,8 +4949,10 @@ impl RouterInner {
                     // this preference. No registry/parser runs under Core;
                     // generic P2P payloads and opaque/metadata-only callers keep
                     // the original admission policy.
-                    RouterItem::Packet(packet) => is_internal_control_type(packet.data_type())
-                        && packet.data_type() != DataType::P2pMessage,
+                    RouterItem::Packet(packet) => {
+                        is_internal_control_type(packet.data_type())
+                            && packet.data_type() != DataType::P2pMessage
+                    }
                     RouterItem::Packed(_) => false,
                 })
                 && self.reclaim_unannounced_incomplete_chunk()
@@ -4892,11 +5024,7 @@ impl RouterInner {
             .max_bytes()
             .saturating_add(self.discovery_bytes_used())
             .saturating_add(self.reliable_rx_buffered_bytes())
-            .saturating_add({
-                {
-                    self.codec_reserved_bytes
-                }
-            });
+            .saturating_add(self.codec_reserved_bytes);
         self.memory.max_queue_budget.saturating_sub(protected)
     }
 
@@ -4909,17 +5037,19 @@ impl RouterInner {
             }
         }
         if let Some(local) = self.local_services.as_mut() {
-            let mut cache_changed=false;
+            let mut cache_changed = false;
             for entry in local.managed_variable_latest.values_mut() {
                 if entry
                     .upstream
                     .is_some_and(|upstream| upstream.get() - 1 == side)
                 {
                     entry.upstream = None;
-                    cache_changed=true;
+                    cache_changed = true;
                 }
             }
-            if cache_changed {local.note_managed_cache();}
+            if cache_changed {
+                local.note_managed_cache();
+            }
         }
     }
 
@@ -4971,11 +5101,17 @@ impl RouterInner {
         if Self::local_ordered_side(item) {
             return Some(DataType(item.accepted_type));
         }
-        let RouterTxItem::Broadcast(_) = &item.item else { return None; };
-        matches!(item.delivery_state,
-            QueuedDelivery::Ordered | QueuedDelivery::OrderedTail
-                | QueuedDelivery::DeferredOrdered | QueuedDelivery::ClaimedOrdered
-        ).then_some(DataType(item.accepted_type))
+        let RouterTxItem::Broadcast(_) = &item.item else {
+            return None;
+        };
+        matches!(
+            item.delivery_state,
+            QueuedDelivery::Ordered
+                | QueuedDelivery::OrderedTail
+                | QueuedDelivery::DeferredOrdered
+                | QueuedDelivery::ClaimedOrdered
+        )
+        .then_some(DataType(item.accepted_type))
     }
 
     /// A frame of an Ordered type that a side refused, queued to retry toward
@@ -5003,9 +5139,8 @@ impl RouterInner {
             return false;
         };
         queue.iter().any(|queued| {
-            Self::ordered_side_retry(queued).is_some_and(|(s, t, o)| {
-                s == side && t == ty && (o.wrapping_sub(order) as i32) < 0
-            })
+            Self::ordered_side_retry(queued)
+                .is_some_and(|(s, t, o)| s == side && t == ty && (o.wrapping_sub(order) as i32) < 0)
         })
     }
 
@@ -5635,7 +5770,6 @@ const fn discovery_is_hop_local_advertisement(ty: DataType, transparent: bool) -
     ) || (matches!(ty, DataType::DiscoveryAddress) && !transparent)
 }
 
-
 impl Debug for Router {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let sender = self.sender();
@@ -5903,7 +6037,10 @@ impl Router {
                 cached_at_ms: self.clock.now_ms(),
                 upstream,
             };
-            st.local_services.as_mut().expect("local services enabled").note_managed_cache();
+            st.local_services
+                .as_mut()
+                .expect("local services enabled")
+                .note_managed_cache();
             if let Some(entry) = st
                 .local_services
                 .as_mut()
@@ -5983,7 +6120,8 @@ impl Router {
     }
 
     fn is_managed_variable_type(&self, ty: DataType) -> bool {
-        if self.managed_filter.load(Ordering::Acquire) & ManagedTypes::filter_bit(ty.as_u32()) == 0 {
+        if self.managed_filter.load(Ordering::Acquire) & ManagedTypes::filter_bit(ty.as_u32()) == 0
+        {
             return false;
         }
         let st = self.state.lock();
@@ -6164,8 +6302,17 @@ impl Router {
         // the network-control band or above: a lower head means none exists.
         let control_band = crate::transport_priority(DataType::ManagedVariableValue)
             .min(crate::transport_priority(DataType::ReliableAck));
-        let idx = if st.received_queue.iter().next().is_none_or(|head| head.priority < control_band) {
-            debug_assert!(!st.received_queue.iter().any(|item| self.queued_rx_item_is_control(item)));
+        let idx = if st
+            .received_queue
+            .iter()
+            .next()
+            .is_none_or(|head| head.priority < control_band)
+        {
+            debug_assert!(
+                !st.received_queue
+                    .iter()
+                    .any(|item| self.queued_rx_item_is_control(item))
+            );
             None
         } else {
             st.received_queue
@@ -6987,7 +7134,14 @@ impl Router {
         dst_port: P2pPort,
         payload: &[u8],
     ) -> TelemetryResult<crate::SharedBytes> {
-        Self::encode_p2p_message(src_hostname, src_address, src_port, dst_port, payload, false)
+        Self::encode_p2p_message(
+            src_hostname,
+            src_address,
+            src_port,
+            dst_port,
+            payload,
+            false,
+        )
     }
 
     /// A P2P stream frame carrying `section` from
@@ -7170,17 +7324,23 @@ impl Router {
         }
         let compact = sender_address_u32(peer.hostname.as_ref());
         (peer.address == compact
-            && Self::hostname_for_address_borrowed_locked(st, compact) == Some(peer.hostname.as_ref()))
-            .then_some(false)
+            && Self::hostname_for_address_borrowed_locked(st, compact)
+                == Some(peer.hostname.as_ref()))
+        .then_some(false)
     }
 
-    fn p2p_session_tuple_matches(st: &RouterInner, session: &P2pStreamSession, message: &P2pDecoded<'_>) -> bool {
+    fn p2p_session_tuple_matches(
+        st: &RouterInner,
+        session: &P2pStreamSession,
+        message: &P2pDecoded<'_>,
+    ) -> bool {
         let address_matches = if session.peer_address_bound {
             session.peer_address == message.source_address
         } else {
             // A newly learned assigned address constrains even the first
             // handshake. Address zero remains an ordinary declared address.
-            st.address_book.get(session.peer_hostname.as_ref())
+            st.address_book
+                .get(session.peer_hostname.as_ref())
                 .is_none_or(|known| known.address == message.source_address)
         };
         session.peer_hostname.as_ref() == message.source_hostname
@@ -7280,12 +7440,21 @@ impl Router {
                 )?;
                 reply = Some((dst, msg.source_port, msg.destination_port, payload));
             } else if frame.flags & P2P_STREAM_SYN != 0 && frame.flags & P2P_STREAM_ACK != 0 {
-                let bound = frame.source_stream_id != 0 && st.local_services.as_ref()
-                    .expect("local services enabled").p2p_stream_sessions
-                    .get(&frame.destination_stream_id).is_some_and(|session|
-                        Self::p2p_session_tuple_matches(&st, session, msg)
-                        && (session.peer_stream_id == 0 || session.peer_stream_id == frame.source_stream_id));
-                if !bound { return Ok(()); }
+                let bound = frame.source_stream_id != 0
+                    && st
+                        .local_services
+                        .as_ref()
+                        .expect("local services enabled")
+                        .p2p_stream_sessions
+                        .get(&frame.destination_stream_id)
+                        .is_some_and(|session| {
+                            Self::p2p_session_tuple_matches(&st, session, msg)
+                                && (session.peer_stream_id == 0
+                                    || session.peer_stream_id == frame.source_stream_id)
+                        });
+                if !bound {
+                    return Ok(());
+                }
                 #[cfg(feature = "std")]
                 st.invalidate_prepared_p2p();
 
@@ -7349,17 +7518,31 @@ impl Router {
                         })
                 };
                 if let Some(session_id) = session_id {
-                    let bound = st.local_services.as_ref().expect("local services enabled")
-                        .p2p_stream_sessions.get(&session_id).is_some_and(|session|
+                    let bound = st
+                        .local_services
+                        .as_ref()
+                        .expect("local services enabled")
+                        .p2p_stream_sessions
+                        .get(&session_id)
+                        .is_some_and(|session| {
                             Self::p2p_session_tuple_matches(&st, session, msg)
-                            && (session.peer_stream_id == 0 || session.peer_stream_id == frame.source_stream_id));
-                    if !bound { return Ok(()); }
+                                && (session.peer_stream_id == 0
+                                    || session.peer_stream_id == frame.source_stream_id)
+                        });
+                    if !bound {
+                        return Ok(());
+                    }
                     // A peer-ID0 session may receive legitimate early DATA or
                     // control from its bound tuple; never learn/rebind from it.
                     #[cfg(feature = "std")]
                     st.invalidate_prepared_p2p();
-                    let session = st.local_services.as_ref().expect("local services enabled")
-                        .p2p_stream_sessions.get(&session_id).expect("validated session");
+                    let session = st
+                        .local_services
+                        .as_ref()
+                        .expect("local services enabled")
+                        .p2p_stream_sessions
+                        .get(&session_id)
+                        .expect("validated session");
                     let handlers = st
                         .local_services
                         .as_ref()
@@ -7374,7 +7557,11 @@ impl Router {
                         stream_id: session_id,
                         peer_stream_id: frame.source_stream_id,
                         peer_hostname: session.peer_hostname.clone(),
-                        peer_address: if session.peer_address_bound { session.peer_address } else { msg.source_address },
+                        peer_address: if session.peer_address_bound {
+                            session.peer_address
+                        } else {
+                            msg.source_address
+                        },
                         local_port: session.local_port,
                         peer_port: session.peer_port,
                     });
@@ -7420,8 +7607,7 @@ impl Router {
         packet_id: u64,
     ) -> TelemetryResult<()> {
         let Some(src) = item.src else { return Ok(()) };
-        let eligible =
-            |state: &RouterInner| Self::proxy_edge_receipt_state(state, packet_id, src);
+        let eligible = |state: &RouterInner| Self::proxy_edge_receipt_state(state, packet_id, src);
         let Some(pending) = eligible(&self.state.lock()) else {
             return Ok(());
         };
@@ -7471,7 +7657,8 @@ impl Router {
             let retained_address = match retained {
                 RouterItem::Packet(packet) => sender_address_u32(packet.sender()),
                 RouterItem::Packed(bytes) => crate::shared_bytes::with_slice(bytes, |view| {
-                    wire_format::peek_routing_envelope_unchecked(view).map(|envelope| envelope.source_address)
+                    wire_format::peek_routing_envelope_unchecked(view)
+                        .map(|envelope| envelope.source_address)
                 })??,
             };
             if retained_address != source_address {
@@ -8345,7 +8532,8 @@ impl Router {
         let (packet_id, sender) = match data {
             RouterItem::Packet(pkt) => (pkt.packet_id(), pkt.sender().to_owned()),
             RouterItem::Packed(bytes) => {
-                let Ok(packet_id) = wire_format::packet_id_from_wire_unchecked(bytes.as_ref()) else {
+                let Ok(packet_id) = wire_format::packet_id_from_wire_unchecked(bytes.as_ref())
+                else {
                     return Ok(());
                 };
                 let Ok(pkt) = self.unpack_packet_for_role(bytes.as_ref()) else {
@@ -8396,7 +8584,10 @@ impl Router {
                 return Ok(());
             }
             cache.replays.insert(packet_id, (now, count + 1));
-            (owners, Self::sender_hash(&Self::canonical_sender_locked(&st, &sender)))
+            (
+                owners,
+                Self::sender_hash(&Self::canonical_sender_locked(&st, &sender)),
+            )
         };
         for owner in owners {
             let ack = Packet::new_local(
@@ -8408,9 +8599,14 @@ impl Router {
             )?;
             // The owner's identity first, as in the receipt it sent; the
             // publisher second, as `build_end_to_end_ack_data` does.
-            let ack = self.attach_wire_contract_to_item(RouterItem::Packet(ack), &[owner, publisher_hash])?;
+            let ack = self
+                .attach_wire_contract_to_item(RouterItem::Packet(ack), &[owner, publisher_hash])?;
             self.emit_internal_tx(
-                RouterTxItem::ToSide { src: None, dst: src, data: ack },
+                RouterTxItem::ToSide {
+                    src: None,
+                    dst: src,
+                    data: ack,
+                },
                 true,
                 called_from_queue,
             )?;
@@ -8465,11 +8661,13 @@ impl Router {
         }
         let packet_id = match data {
             RouterItem::Packet(pkt) => pkt.packet_id(),
-            RouterItem::Packed(bytes) => match wire_format::packet_id_from_wire_unchecked(bytes.as_ref()) {
-                Ok(packet_id) => packet_id,
-                Err(TelemetryError::Unpack("reliable control frame")) => return sides,
-                Err(_) => return sides,
-            },
+            RouterItem::Packed(bytes) => {
+                match wire_format::packet_id_from_wire_unchecked(bytes.as_ref()) {
+                    Ok(packet_id) => packet_id,
+                    Err(TelemetryError::Unpack("reliable control frame")) => return sides,
+                    Err(_) => return sides,
+                }
+            }
         };
         let Some(acked) = st
             .forwarded_receipts
@@ -8543,7 +8741,11 @@ impl Router {
             acked.retain(|sender_hash| active_senders.contains(sender_hash));
             !acked.is_empty()
         });
-        let ForwardedReceiptCache { destinations, replays, .. } = &mut **cache;
+        let ForwardedReceiptCache {
+            destinations,
+            replays,
+            ..
+        } = &mut **cache;
         replays.retain(|id, _| destinations.contains_key(id));
     }
 
@@ -8558,7 +8760,9 @@ impl Router {
         let now_ms = self.clock.now_ms();
         let ty = match data {
             RouterItem::Packet(pkt) => pkt.data_type(),
-            RouterItem::Packed(bytes) => wire_format::peek_routing_envelope_unchecked(bytes.as_ref())?.ty,
+            RouterItem::Packed(bytes) => {
+                wire_format::peek_routing_envelope_unchecked(bytes.as_ref())?.ty
+            }
         };
         let mut st = self.state.lock();
         let mut pending_destinations = match destinations {
@@ -8653,7 +8857,8 @@ impl Router {
     /// An urgent-class item (see [`crate::set_type_scheduling_class`]) or any
     /// type named `ABORT`.
     fn is_urgent_item(data: &RouterItem) -> bool {
-        Self::item_data_type(data).is_ok_and(|ty| crate::type_is_urgent(ty) || *ty.as_str() == *"ABORT")
+        Self::item_data_type(data)
+            .is_ok_and(|ty| crate::type_is_urgent(ty) || *ty.as_str() == *"ABORT")
     }
 
     // Select at most one in-flight packet per ordered type. Waiting messages
@@ -8780,10 +8985,7 @@ impl Router {
         Ok(())
     }
 
-    fn active_end_to_end_destinations_locked(
-        &self,
-        st: &RouterInner,
-    ) -> OrdMap<u64, RouterSideId> {
+    fn active_end_to_end_destinations_locked(&self, st: &RouterInner) -> OrdMap<u64, RouterSideId> {
         let now_ms = self.clock.now_ms();
         let mut out = OrdMap::new();
         for (&side, route) in st.discovery_routes.iter() {
@@ -8861,16 +9063,13 @@ impl Router {
                 route
                     .announcers
                     .values()
-                    .filter(|sender| {
-                        sender.has_live_hop_local_evidence(now_ms)
-                    })
+                    .filter(|sender| sender.has_live_hop_local_evidence(now_ms))
                     .take(2)
                     .count()
                     > 1
             })
             .unwrap_or(false)
     }
-
 
     // Preserve the existing private route-fixture helper; production guarded
     // receives use the token-bound atomic handoff below.
@@ -9057,7 +9256,8 @@ impl Router {
                 match data {
                     RouterItem::Packet(packet) => packet.packet_id() == ack_id,
                     RouterItem::Packed(bytes) => crate::shared_bytes::with_slice(bytes, |view| {
-                        wire_format::packet_id_from_wire_unchecked(view).is_ok_and(|id| id == ack_id)
+                        wire_format::packet_id_from_wire_unchecked(view)
+                            .is_ok_and(|id| id == ack_id)
                     })
                     .unwrap_or(false),
                 }
@@ -9237,11 +9437,7 @@ impl Router {
         let control = bytes.len() <= 128
             && bytes.first().is_some_and(|flags| flags & 0x11 == 0)
             && env.endpoints().take(4).count() <= 3
-            && crate::small_frozen_control(
-                env.ty,
-                env.target_senders().len(),
-                env.wire_shape,
-            );
+            && crate::small_frozen_control(env.ty, env.target_senders().len(), env.wire_shape);
         let priority = crate::scheduler_priority(env.ty);
         (env.ty, if control { priority.max(254) } else { priority })
     }
@@ -9274,7 +9470,12 @@ impl Router {
     fn is_transient_tx_error(err: &TelemetryError) -> bool {
         matches!(
             err,
-            TelemetryError::Io("side tx busy" | "memory pressure" | "reliable window full" | "shared priority queue saturated")
+            TelemetryError::Io(
+                "side tx busy"
+                    | "memory pressure"
+                    | "reliable window full"
+                    | "shared priority queue saturated"
+            )
         )
     }
 
@@ -9307,23 +9508,20 @@ impl Router {
             Some(TimeSyncLeader::Remote(remote)) => Some(remote.sender.as_str()),
             _ => None,
         };
-        let should_clear = st
-            .pending_request
-            .as_ref()
-            .is_some_and(|pending| {
-                Some(pending.source.as_str()) != active_remote
-                    || now_ms < pending.t1_mono_ms
-                    || now_ms.saturating_sub(pending.t1_mono_ms)
-                        > st.cfg.map_or(0, |cfg| {
-                            // A lost exchange must not block the next one for
-                            // the whole source timeout: wait two round trips.
-                            st.v2
-                                .last_round_trip_ms()
-                                .saturating_mul(2)
-                                .saturating_add(500)
-                                .clamp(1_000, cfg.source_timeout_ms.max(1_000))
-                        })
-            });
+        let should_clear = st.pending_request.as_ref().is_some_and(|pending| {
+            Some(pending.source.as_str()) != active_remote
+                || now_ms < pending.t1_mono_ms
+                || now_ms.saturating_sub(pending.t1_mono_ms)
+                    > st.cfg.map_or(0, |cfg| {
+                        // A lost exchange must not block the next one for
+                        // the whole source timeout: wait two round trips.
+                        st.v2
+                            .last_round_trip_ms()
+                            .saturating_mul(2)
+                            .saturating_add(500)
+                            .clamp(1_000, cfg.source_timeout_ms.max(1_000))
+                    })
+        });
         if should_clear {
             // The next request still keeps its interval (never more requests
             // outstanding than the round trip allows).
@@ -9334,7 +9532,11 @@ impl Router {
     /// Steps an unanchored disciplined clock onto a local UTC reference and
     /// publishes the local candidate quality to the tracker.
     #[cfg(feature = "timesync")]
-    fn timesync_local_quality_locked(st: &mut TimeSyncRuntime, now_mono_ns: u64, sender: &str) -> bool {
+    fn timesync_local_quality_locked(
+        st: &mut TimeSyncRuntime,
+        now_mono_ns: u64,
+        sender: &str,
+    ) -> bool {
         let reference = {
             let remote = &st.remote_sources;
             st.clock
@@ -9351,7 +9553,8 @@ impl Router {
                 None => st.disciplined_clock.step_unix_ms(now_mono_ns, unix_ms),
                 // Unanchored time replaced by UTC: a new time base.
                 Some(current) if current.abs_diff(unix_ms) > TIMESYNC_STEP_THRESHOLD_MS => {
-                    let target_ns = (i128::from(unix_ms) * 1_000_000).min(i128::from(i64::MAX)) as i64;
+                    let target_ns =
+                        (i128::from(unix_ms) * 1_000_000).min(i128::from(i64::MAX)) as i64;
                     Self::timesync_local_step_locked(
                         st,
                         now_mono_ns,
@@ -9427,9 +9630,17 @@ impl Router {
             // step threshold when smaller).
             let allow_step = anchored
                 && !st.clock_anchored
-                && current.is_none_or(|current| current.abs_diff(target_ms) > TIMESYNC_STEP_THRESHOLD_MS);
-            let followed =
-                Self::timesync_follow_locked(st, now_mono_ns, target_ns, None, src_epoch, None, allow_step);
+                && current
+                    .is_none_or(|current| current.abs_diff(target_ms) > TIMESYNC_STEP_THRESHOLD_MS);
+            let followed = Self::timesync_follow_locked(
+                st,
+                now_mono_ns,
+                target_ns,
+                None,
+                src_epoch,
+                None,
+                allow_step,
+            );
             if followed != timesync_v2::Follow::Held {
                 st.clock_anchored = anchored;
             }
@@ -9569,7 +9780,9 @@ impl Router {
     fn item_data_type(data: &RouterItem) -> TelemetryResult<DataType> {
         match data {
             RouterItem::Packet(pkt) => Ok(pkt.data_type()),
-            RouterItem::Packed(bytes) => Ok(wire_format::peek_routing_envelope_unchecked(bytes.as_ref())?.ty),
+            RouterItem::Packed(bytes) => {
+                Ok(wire_format::peek_routing_envelope_unchecked(bytes.as_ref())?.ty)
+            }
         }
     }
 
@@ -9706,9 +9919,10 @@ impl Router {
             RouterItem::Packet(pkt) => Ok(wire_format::TargetSenderSet::Hashes(
                 pkt.wire_target_senders(),
             )),
-            RouterItem::Packed(bytes) => {
-                Ok(wire_format::peek_routing_envelope_unchecked(bytes.as_ref())?.target_sender_set())
-            }
+            RouterItem::Packed(bytes) => Ok(wire_format::peek_routing_envelope_unchecked(
+                bytes.as_ref(),
+            )?
+            .target_sender_set()),
         }
     }
 
@@ -9800,7 +10014,9 @@ impl Router {
         };
         let reliable = match &data {
             RouterItem::Packet(_) => None,
-            RouterItem::Packed(bytes) => wire_format::peek_frame_info_unchecked(bytes.as_ref())?.reliable,
+            RouterItem::Packed(bytes) => {
+                wire_format::peek_frame_info_unchecked(bytes.as_ref())?.reliable
+            }
         };
         let shape = match &data {
             RouterItem::Packet(pkt) => pkt.wire_shape(),
@@ -10002,7 +10218,6 @@ impl Router {
                 self.remote_side_plan_with_selection(data, exclude, false)?;
             Ok(!sides.is_empty())
         }
-
     }
 
     fn has_explicit_route_policy_locked(
@@ -10146,8 +10361,14 @@ impl Router {
                     self.verify_cached_route_plan(data, exclude, select_routes, side);
                     return Ok(RemoteSidePlan::Target(side.into_iter().collect()));
                 }
-                (!st.is_managed_variable(key.ty) && Self::receipts_unfiltered(&st, receipt))
-                    .then(|| (Self::route_plan_fingerprint(&st), st.forwarded_receipts.generation()))
+                (!st.is_managed_variable(key.ty) && Self::receipts_unfiltered(&st, receipt)).then(
+                    || {
+                        (
+                            Self::route_plan_fingerprint(&st),
+                            st.forwarded_receipts.generation(),
+                        )
+                    },
+                )
             };
             let pure = core::cell::Cell::new(true);
             let plan = self.remote_side_plan_uncached(data, exclude, select_routes, &pure)?;
@@ -10826,14 +11047,22 @@ impl Router {
         // rate. Never clone the topology just to discover nothing expired.
         // A read-only check first keeps the cached memory charge of the
         // routes (see `DiscoveryRoutes`) when nothing would be pruned.
-        let sender_expired =
-            |sender: &DiscoverySenderState| now_ms.saturating_sub(sender.last_seen_ms) > DISCOVERY_ROUTE_TTL_MS;
+        let sender_expired = |sender: &DiscoverySenderState| {
+            now_ms.saturating_sub(sender.last_seen_ms) > DISCOVERY_ROUTE_TTL_MS
+        };
         let request_expired = |request: &ManagedVariableSubscription| {
-            !(now_ms >= request.last_seen_ms && now_ms - request.last_seen_ms <= DISCOVERY_ROUTE_TTL_MS)
+            !(now_ms >= request.last_seen_ms
+                && now_ms - request.last_seen_ms <= DISCOVERY_ROUTE_TTL_MS)
         };
         let prunable = st.discovery_routes.iter().any(|(_, route)| {
-            route.announcers.iter().any(|(_, sender)| sender_expired(sender))
-                || route.requested_network_variables.iter().any(request_expired)
+            route
+                .announcers
+                .iter()
+                .any(|(_, sender)| sender_expired(sender))
+                || route
+                    .requested_network_variables
+                    .iter()
+                    .any(request_expired)
                 || (route.announcers.is_empty() && route.requested_network_variables.is_empty())
         });
         if !prunable {
@@ -11177,7 +11406,11 @@ impl Router {
         side: RouterSideId,
     ) -> TelemetryResult<bool> {
         if pkt.data_type() == crate::DataType::DiscoveryAddress {
-            return self.refresh_known_address_payload(pkt.payload(), side, sender_address_u32(pkt.sender()));
+            return self.refresh_known_address_payload(
+                pkt.payload(),
+                side,
+                sender_address_u32(pkt.sender()),
+            );
         }
         if pkt.data_type() == crate::DataType::DiscoveryTopology {
             // No decoded graph or retained-side clone is needed for a retry
@@ -11227,7 +11460,7 @@ impl Router {
         &self,
         payload: &[u8],
         side: RouterSideId,
-        observed_source:u32,
+        observed_source: u32,
     ) -> TelemetryResult<bool> {
         let ad = discovery::decode_address_view(payload)?;
         let now = self.clock.now_ms();
@@ -11264,7 +11497,7 @@ impl Router {
                 return Ok(false);
             }
         }
-        let binding=Self::side_ref(&st,side)?.tx_handler.clone();
+        let binding = Self::side_ref(&st, side)?.tx_handler.clone();
         let sender = ad.hostname;
         let Some(route) = st.discovery_routes.get_mut(&side) else {
             return Ok(false);
@@ -11298,7 +11531,14 @@ impl Router {
             entry.birth_ms = ad.birth_ms;
             entry.last_seen_ms = now;
         }
-        Self::reconcile_unresolved_hop_alias_locked(&mut st,side,(ad.hostname,ad.address,ad.owner_hash),observed_source,now,&binding);
+        Self::reconcile_unresolved_hop_alias_locked(
+            &mut st,
+            side,
+            (ad.hostname, ad.address, ad.owner_hash),
+            observed_source,
+            now,
+            &binding,
+        );
         {
             drop(st);
             self.note_payload_codec_address(side, payload, true);
@@ -11307,40 +11547,95 @@ impl Router {
     }
 
     fn reconcile_unresolved_hop_alias_locked(
-        st:&mut RouterInner, side:RouterSideId, identity:(&str,u32,u64),
-        observed_source:u32, now:u64, binding:&RouterTxHandlerFn,
+        st: &mut RouterInner,
+        side: RouterSideId,
+        identity: (&str, u32, u64),
+        observed_source: u32,
+        now: u64,
+        binding: &RouterTxHandlerFn,
     ) {
-        let(hostname,address,owner)=identity;
-        if !Self::side_ref(st,side).is_ok_and(|entry|Self::same_control_side_owner(&entry.tx_handler,binding)) {return}
+        let (hostname, address, owner) = identity;
+        if !Self::side_ref(st, side)
+            .is_ok_and(|entry| Self::same_control_side_owner(&entry.tx_handler, binding))
+        {
+            return;
+        }
         // Existing address protocol recognizes both assigned identities and
         // stable compact hashes, with assigned-address/collision precedence.
-        if Self::hostname_for_address_borrowed_locked(st,observed_source)!=Some(hostname) {return}
-        if !st.address_book.get(hostname).is_some_and(|entry|entry.hostname.as_ref()==hostname&&entry.address==address&&entry.owner_hash==owner) {return}
-        if st.address_book.values().any(|entry|entry.address==address&&(entry.hostname.as_ref()!=hostname||entry.owner_hash!=owner))
-            || (st.local_address.address==address&&(st.local_address.hostname.as_ref()!=hostname||st.local_address.owner_hash!=owner)) {return}
+        if Self::hostname_for_address_borrowed_locked(st, observed_source) != Some(hostname) {
+            return;
+        }
+        if !st.address_book.get(hostname).is_some_and(|entry| {
+            entry.hostname.as_ref() == hostname
+                && entry.address == address
+                && entry.owner_hash == owner
+        }) {
+            return;
+        }
+        if st.address_book.values().any(|entry| {
+            entry.address == address
+                && (entry.hostname.as_ref() != hostname || entry.owner_hash != owner)
+        }) || (st.local_address.address == address
+            && (st.local_address.hostname.as_ref() != hostname
+                || st.local_address.owner_hash != owner))
+        {
+            return;
+        }
         // Decimal lookup key only; this is not a new wire encoding. At most
         // 6 prefix + 10 u32 digits, no allocator or registry/clock call.
-        let mut key=[0u8;16];key[..6].copy_from_slice(b"@addr:");let mut first=16;let mut value=address;
-        loop {first-=1;key[first]=b'0'+(value%10)as u8;value/=10;if value==0 {break}}
-        let digits=16-first;key.copy_within(first..16,6);
-        let alias=core::str::from_utf8(&key[..6+digits]).expect("ASCII numeric alias");
-        if alias==hostname {return}
-        let Some(route)=st.discovery_routes.get_mut(&side) else{return};
-        let Some((valid,observed_at))=route.announcers.get(alias).map(|peer|(peer.has_hop_local_evidence,peer.last_hop_local_ms)) else{return};
-        if !valid {return}
-        let Some(canonical)=route.announcers.get_mut(hostname) else{return};
-        let alias_age=now.wrapping_sub(observed_at);
-        let canonical_age=now.wrapping_sub(canonical.last_hop_local_ms);
+        let mut key = [0u8; 16];
+        key[..6].copy_from_slice(b"@addr:");
+        let mut first = 16;
+        let mut value = address;
+        loop {
+            first -= 1;
+            key[first] = b'0' + (value % 10) as u8;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        let digits = 16 - first;
+        key.copy_within(first..16, 6);
+        let alias = core::str::from_utf8(&key[..6 + digits]).expect("ASCII numeric alias");
+        if alias == hostname {
+            return;
+        }
+        let Some(route) = st.discovery_routes.get_mut(&side) else {
+            return;
+        };
+        let Some((valid, observed_at)) = route
+            .announcers
+            .get(alias)
+            .map(|peer| (peer.has_hop_local_evidence, peer.last_hop_local_ms))
+        else {
+            return;
+        };
+        if !valid {
+            return;
+        }
+        let Some(canonical) = route.announcers.get_mut(hostname) else {
+            return;
+        };
+        let alias_age = now.wrapping_sub(observed_at);
+        let canonical_age = now.wrapping_sub(canonical.last_hop_local_ms);
         // A real concurrent advertisement may be newer than the Address's
         // captured now; never replace that independent newer observation.
-        let canonical_after_capture=canonical.last_hop_local_ms!=now
-            && canonical.last_hop_local_ms.wrapping_sub(now)<=DISCOVERY_ROUTE_TTL_MS;
-        if !canonical.has_hop_local_evidence || (!canonical_after_capture&&alias_age<canonical_age) {
-            canonical.has_hop_local_evidence=true;canonical.last_hop_local_ms=observed_at;
+        let canonical_after_capture = canonical.last_hop_local_ms != now
+            && canonical.last_hop_local_ms.wrapping_sub(now) <= DISCOVERY_ROUTE_TTL_MS;
+        if !canonical.has_hop_local_evidence
+            || (!canonical_after_capture && alias_age < canonical_age)
+        {
+            canonical.has_hop_local_evidence = true;
+            canonical.last_hop_local_ms = observed_at;
         }
         // Keep every logical alias route/topology/schema field. Only physical
         // evidence moves to the exact identity which has now been validated.
-        route.announcers.get_mut(alias).expect("same owner retains alias").has_hop_local_evidence=false;
+        route
+            .announcers
+            .get_mut(alias)
+            .expect("same owner retains alias")
+            .has_hop_local_evidence = false;
     }
 
     fn queue_pressure_keepalives(
@@ -12048,7 +12343,12 @@ impl Router {
     /// again at the baseline retry only makes the peer resend it on the link
     /// for nothing. Back that peer off (doubling per refusal); a lost catalog
     /// on a lossy link is not a refusal and keeps the baseline retry.
-    fn note_schema_refused_locked(st: &mut RouterInner, side: RouterSideId, address: u32, now: u64) {
+    fn note_schema_refused_locked(
+        st: &mut RouterInner,
+        side: RouterSideId,
+        address: u32,
+        now: u64,
+    ) {
         let Some(route) = st.discovery_routes.get_mut(&side) else {
             return;
         };
@@ -12332,7 +12632,12 @@ impl Router {
     /// Whether a fresh announcer on `side` is `name`, or describes it (a
     /// topology board with endpoints).
     #[inline(never)]
-    fn sender_described_locked(st: &RouterInner, side: RouterSideId, name: u64, now_ms: u64) -> bool {
+    fn sender_described_locked(
+        st: &RouterInner,
+        side: RouterSideId,
+        name: u64,
+        now_ms: u64,
+    ) -> bool {
         st.discovery_routes.get(&side).is_some_and(|route| {
             now_ms.saturating_sub(route.last_seen_ms) <= DISCOVERY_ROUTE_TTL_MS
                 && route.announcers.iter().any(|(announcer, peer)| {
@@ -12355,7 +12660,10 @@ impl Router {
         if src.is_none() || sender.starts_with("E2EACK:") {
             return;
         }
-        match sender.strip_prefix("@addr:").and_then(|value| value.parse::<u32>().ok()) {
+        match sender
+            .strip_prefix("@addr:")
+            .and_then(|value| value.parse::<u32>().ok())
+        {
             Some(address) => self.note_heard_address(address, src),
             None => self.note_heard_name(Self::sender_hash(sender), src),
         }
@@ -12370,15 +12678,21 @@ impl Router {
         }) {
             return;
         }
-        let Some(name) = Self::hostname_for_address_borrowed_locked(&st, address).map(Self::sender_hash) else {
+        let Some(name) =
+            Self::hostname_for_address_borrowed_locked(&st, address).map(Self::sender_hash)
+        else {
             return;
         };
-        if name == Self::sender_hash(self.sender_arc().as_ref()) || Self::sender_described_locked(&st, side, name, now_ms) {
+        if name == Self::sender_hash(self.sender_arc().as_ref())
+            || Self::sender_described_locked(&st, side, name, now_ms)
+        {
             heard_slot(&mut st.discovery_heard, side).described = (address, now_ms);
             return;
         }
         let slot = heard_slot(&mut st.discovery_heard, side);
-        if slot.undescribed.is_none_or(|(old, _)| old != name) { slot.heard_requests = 0; }
+        if slot.undescribed.is_none_or(|(old, _)| old != name) {
+            slot.heard_requests = 0;
+        }
         slot.undescribed = Some((name, now_ms));
     }
     #[inline(never)]
@@ -12386,23 +12700,32 @@ impl Router {
         let Some(side) = src else { return };
         let now_ms = self.clock.now_ms();
         let mut st = self.state.lock();
-        if name == Self::sender_hash(self.sender_arc().as_ref()) || Self::sender_described_locked(&st, side, name, now_ms) {
+        if name == Self::sender_hash(self.sender_arc().as_ref())
+            || Self::sender_described_locked(&st, side, name, now_ms)
+        {
             return;
         }
         let slot = heard_slot(&mut st.discovery_heard, side);
-        if slot.undescribed.is_none_or(|(old, _)| old != name) { slot.heard_requests = 0; }
+        if slot.undescribed.is_none_or(|(old, _)| old != name) {
+            slot.heard_requests = 0;
+        }
         slot.undescribed = Some((name, now_ms));
     }
 
     fn poll_discovery_announce(&self) -> TelemetryResult<bool> {
         let now_ms = self.clock.now_ms();
-        #[cfg(feature="std")]
+        #[cfg(feature = "std")]
         {
-            let mut st=self.state.lock();
-            let dirty=st.local_services.as_ref().is_some_and(|local|local.managed_registration_dirty);
+            let mut st = self.state.lock();
+            let dirty = st
+                .local_services
+                .as_ref()
+                .is_some_and(|local| local.managed_registration_dirty);
             if dirty {
-                Self::note_discovery_topology_change_locked(&mut st,now_ms);
-                if let Some(local)=st.local_services.as_mut(){local.managed_registration_dirty=false;}
+                Self::note_discovery_topology_change_locked(&mut st, now_ms);
+                if let Some(local) = st.local_services.as_mut() {
+                    local.managed_registration_dirty = false;
+                }
             }
         }
         // An address/keepalive proves liveness, not receipt of the detailed
@@ -12412,45 +12735,53 @@ impl Router {
             let mut st = self.state.lock();
             let mut due = Vec::new();
             for side in 0..st.sides.len() {
-                let (heard, heard_requests) = st.discovery_heard.iter().find(|(s, _)| *s == side)
+                let (heard, heard_requests) = st
+                    .discovery_heard
+                    .iter()
+                    .find(|(s, _)| *s == side)
                     .map_or((None, 0), |(_, h)| (h.undescribed, h.heard_requests));
-                let heard_missing = heard_requests < HEARD_REQUESTS_MAX && heard.is_some_and(|(name, at)| {
-                    now_ms.saturating_sub(at) <= DISCOVERY_ROUTE_TTL_MS
-                        && !Self::sender_described_locked(&st, side, name, now_ms)
-                });
+                let heard_missing = heard_requests < HEARD_REQUESTS_MAX
+                    && heard.is_some_and(|(name, at)| {
+                        now_ms.saturating_sub(at) <= DISCOVERY_ROUTE_TTL_MS
+                            && !Self::sender_described_locked(&st, side, name, now_ms)
+                    });
                 // Described now (or aged): forget it. Past its request cap it is
                 // kept, so the same silent sender does not re-arm.
                 if heard.is_some_and(|(name, at)| {
                     now_ms.saturating_sub(at) > DISCOVERY_ROUTE_TTL_MS
                         || Self::sender_described_locked(&st, side, name, now_ms)
-                }) && let Some((_, h)) = st.discovery_heard.iter_mut().find(|(s, _)| *s == side) {
+                }) && let Some((_, h)) = st.discovery_heard.iter_mut().find(|(s, _)| *s == side)
+                {
                     h.undescribed = None;
                     h.heard_requests = 0;
                 }
-                let missing = heard_missing || st.discovery_routes.get(&side).is_some_and(|route| {
-                    route.announcers.iter().any(|(name, peer)| {
-                        !peer.has_full_topology
-                            && now_ms.saturating_sub(peer.last_seen_ms) < DISCOVERY_ROUTE_TTL_MS
-                            && !route.announcers.values().any(|bridge| {
-                                bridge.has_full_topology
-                                    && now_ms.saturating_sub(bridge.last_seen_ms)
-                                        < DISCOVERY_ROUTE_TTL_MS
-                                    && bridge
-                                        .topology_boards
-                                        .iter()
-                                        // A bridge describes the peer only with its
-                                        // endpoints: an RRLS lists a primary it lost
-                                        // with none (R2-C: the returning primary owned
-                                        // no status for 5.4 s).
-                                        .any(|board| {
-                                            board.sender_id == *name
-                                                && !board.reachable_endpoints.is_empty()
-                                        })
-                            })
-                    })
-                });
+                let missing = heard_missing
+                    || st.discovery_routes.get(&side).is_some_and(|route| {
+                        route.announcers.iter().any(|(name, peer)| {
+                            !peer.has_full_topology
+                                && now_ms.saturating_sub(peer.last_seen_ms) < DISCOVERY_ROUTE_TTL_MS
+                                && !route.announcers.values().any(|bridge| {
+                                    bridge.has_full_topology
+                                        && now_ms.saturating_sub(bridge.last_seen_ms)
+                                            < DISCOVERY_ROUTE_TTL_MS
+                                        && bridge
+                                            .topology_boards
+                                            .iter()
+                                            // A bridge describes the peer only with its
+                                            // endpoints: an RRLS lists a primary it lost
+                                            // with none (R2-C: the returning primary owned
+                                            // no status for 5.4 s).
+                                            .any(|board| {
+                                                board.sender_id == *name
+                                                    && !board.reachable_endpoints.is_empty()
+                                            })
+                                })
+                        })
+                    });
                 if !missing {
-                    if let Some((_, h)) = st.discovery_heard.iter_mut().find(|(s, _)| *s == side) { h.retry_ms = 0; }
+                    if let Some((_, h)) = st.discovery_heard.iter_mut().find(|(s, _)| *s == side) {
+                        h.retry_ms = 0;
+                    }
                     continue;
                 }
                 let due_now = {
@@ -12474,14 +12805,22 @@ impl Router {
                     let slot = heard_slot(&mut st.discovery_heard, side);
                     let step = if heard_missing {
                         slot.heard_requests = slot.heard_requests.saturating_add(1);
-                        let step = if slot.retry_ms == 0 { discovery::DISCOVERY_TOPOLOGY_RETRY_MS as u32 } else { slot.retry_ms };
-                        slot.retry_ms = step.saturating_mul(2).min(discovery::DISCOVERY_BASELINE_RETRY_MS as u32);
+                        let step = if slot.retry_ms == 0 {
+                            discovery::DISCOVERY_TOPOLOGY_RETRY_MS as u32
+                        } else {
+                            slot.retry_ms
+                        };
+                        slot.retry_ms = step
+                            .saturating_mul(2)
+                            .min(discovery::DISCOVERY_BASELINE_RETRY_MS as u32);
                         step
                     } else {
                         discovery::DISCOVERY_BASELINE_RETRY_MS as u32
                     };
-                    st.discovery_side_throttle.entry(side).or_default().next_topology_request_ms =
-                        now_ms.saturating_add(u64::from(step));
+                    st.discovery_side_throttle
+                        .entry(side)
+                        .or_default()
+                        .next_topology_request_ms = now_ms.saturating_add(u64::from(step));
                     due.push(side);
                 }
             }
@@ -12623,16 +12962,19 @@ impl Router {
         src: Option<RouterSideId>,
         called_from_queue: bool,
     ) -> TelemetryResult<bool> {
-        self.learn_discovery_packet_with_get_admission(pkt,src,called_from_queue,&mut false)
+        self.learn_discovery_packet_with_get_admission(pkt, src, called_from_queue, &mut false)
     }
 
     // `handled` reports a locally emitted authoritative value, not whether a
     // fully decoded GET was admitted as a bounded network subscription.
     fn learn_discovery_packet_with_get_admission(
-        &self, pkt:&Packet, src:Option<RouterSideId>, called_from_queue:bool,
-        get_admitted:&mut bool,
+        &self,
+        pkt: &Packet,
+        src: Option<RouterSideId>,
+        called_from_queue: bool,
+        get_admitted: &mut bool,
     ) -> TelemetryResult<bool> {
-        *get_admitted=false;
+        *get_admitted = false;
         if !discovery::is_discovery_type(pkt.data_type()) {
             return Ok(false);
         }
@@ -12863,10 +13205,10 @@ impl Router {
             } else {
                 ad.hostname.as_str()
             };
-            let observed_source=sender_address_u32(pkt.sender());
+            let observed_source = sender_address_u32(pkt.sender());
             let now_ms = self.clock.now_ms();
             let mut st = self.state.lock();
-            let binding=Self::side_ref(&st,side)?.tx_handler.clone();
+            let binding = Self::side_ref(&st, side)?.tx_handler.clone();
             let side_link_local_enabled = st
                 .sides
                 .get(side)
@@ -12950,8 +13292,15 @@ impl Router {
             drop(st);
             self.ingest_prepared_address(identity, prepared_address)?;
             {
-                let mut st=self.state.lock();
-                Self::reconcile_unresolved_hop_alias_locked(&mut st,side,(ad.hostname.as_str(),ad.address,ad.owner_hash),observed_source,now_ms,&binding);
+                let mut st = self.state.lock();
+                Self::reconcile_unresolved_hop_alias_locked(
+                    &mut st,
+                    side,
+                    (ad.hostname.as_str(), ad.address, ad.owner_hash),
+                    observed_source,
+                    now_ms,
+                    &binding,
+                );
             }
             self.note_payload_codec_packet(side, pkt, true);
             for value in replay {
@@ -13096,7 +13445,7 @@ impl Router {
             }
             // Set only AFTER the actual bounded subscriber admission/renewal,
             // including all memory and route commit checks above, succeeded.
-            *get_admitted=true;
+            *get_admitted = true;
             if !self.can_write_managed_variable(ty) {
                 // Read-only caches are replicas, not authoritative owners.
                 // Leave the request unhandled so normal discovery routing can
@@ -13255,7 +13604,12 @@ impl Router {
             DataType::DiscoverySchema => false,
             _ => false,
         };
-        if matches!(pkt.data_type(),DataType::DiscoveryAnnounce|DataType::DiscoveryTimeSyncSources|DataType::DiscoveryTopology) {
+        if matches!(
+            pkt.data_type(),
+            DataType::DiscoveryAnnounce
+                | DataType::DiscoveryTimeSyncSources
+                | DataType::DiscoveryTopology
+        ) {
             sender_state.observe_hop_local(now_ms);
         }
         sender_state.last_seen_ms = now_ms;
@@ -13268,7 +13622,6 @@ impl Router {
         }
         Ok(true)
     }
-
 
     #[inline]
     fn reliable_key(side: RouterSideId, ty: DataType) -> (RouterSideId, u32) {
@@ -13388,13 +13741,19 @@ impl Router {
     }
 
     fn handle_reliable_ack(&self, side: RouterSideId, ty: DataType, ack: u32) {
-        let unordered = matches!(reliable_mode(ty),crate::ReliableMode::Unordered);
+        let unordered = matches!(reliable_mode(ty), crate::ReliableMode::Unordered);
         let mut st = self.state.lock();
-        let Some(stream) = st.reliable_tx.get_mut(&Self::reliable_key(side,ty)) else {return};
+        let Some(stream) = st.reliable_tx.get_mut(&Self::reliable_key(side, ty)) else {
+            return;
+        };
         if unordered {
-            let Some(sent) = stream.sent.get_mut(&ack) else {return};
+            let Some(sent) = stream.sent.get_mut(&ack) else {
+                return;
+            };
             if sent.first_offer.pending() {
-                if sent.first_offer.active() {sent.first_offer = FirstHopOffer::AckedActive;}
+                if sent.first_offer.active() {
+                    sent.first_offer = FirstHopOffer::AckedActive;
+                }
             } else {
                 stream.sent.remove(&ack);
                 stream.sent_order.retain(|seq| *seq != ack);
@@ -13411,9 +13770,15 @@ impl Router {
             return;
         }
         while let Some(seq) = stream.sent_order.front().copied() {
-            if seq > ack {break}
-            if let Some(sent) = stream.sent.get_mut(&seq) && sent.first_offer.pending() {
-                if sent.first_offer.active() {sent.first_offer = FirstHopOffer::AckedActive;}
+            if seq > ack {
+                break;
+            }
+            if let Some(sent) = stream.sent.get_mut(&seq)
+                && sent.first_offer.pending()
+            {
+                if sent.first_offer.active() {
+                    sent.first_offer = FirstHopOffer::AckedActive;
+                }
                 break;
             }
             stream.sent_order.pop_front();
@@ -13423,9 +13788,14 @@ impl Router {
 
     fn handle_reliable_partial_ack(&self, side: RouterSideId, ty: DataType, seq: u32) {
         let mut st = self.state.lock();
-        if let Some(sent) = st.reliable_tx.get_mut(&Self::reliable_key(side, ty))
+        if let Some(sent) = st
+            .reliable_tx
+            .get_mut(&Self::reliable_key(side, ty))
             .and_then(|stream| stream.sent.get_mut(&seq))
-            && !sent.first_offer.pending() { sent.partial_acked = true; }
+            && !sent.first_offer.pending()
+        {
+            sent.partial_acked = true;
+        }
     }
 
     fn queue_reliable_retransmit(
@@ -13479,8 +13849,13 @@ impl Router {
         Ok(())
     }
 
-    fn send_reliable_raw_to_admitted_side(&self, admission: &SideTxAdmission<'_>,
-        bytes: crate::SharedBytes, relayed: bool, admitted: &mut bool) -> TelemetryResult<()> {
+    fn send_reliable_raw_to_admitted_side(
+        &self,
+        admission: &SideTxAdmission<'_>,
+        bytes: crate::SharedBytes,
+        relayed: bool,
+        admitted: &mut bool,
+    ) -> TelemetryResult<()> {
         let side = admission.side;
         let handler = {
             let st = self.state.lock();
@@ -13498,14 +13873,30 @@ impl Router {
         let result = match handler {
             packed @ (RouterTxHandlerFn::Packed(_) | RouterTxHandlerFn::PackedWithPriority(_)) => {
                 let frames = self.encode_side_transport_frames(side, opts, bytes.clone())?;
-                let PackedFrameOutcome { result, attempts_total, sent_bytes } =
-                    self.offer_packed_side_frames(
-                        admission, &packed, frames,
-                        PackedFrameOffer { ty, priority, service: EgressService::default() },
-                        admitted,
-                    );
+                let PackedFrameOutcome {
+                    result,
+                    attempts_total,
+                    sent_bytes,
+                } = self.offer_packed_side_frames(
+                    admission,
+                    &packed,
+                    frames,
+                    PackedFrameOffer {
+                        ty,
+                        priority,
+                        service: EgressService::default(),
+                    },
+                    admitted,
+                );
                 result?;
-                self.note_side_tx_complete(side, ty, sent_bytes, relayed, attempts_total, started_ms);
+                self.note_side_tx_complete(
+                    side,
+                    ty,
+                    sent_bytes,
+                    relayed,
+                    attempts_total,
+                    started_ms,
+                );
                 return Ok(());
             }
             RouterTxHandlerFn::Packet(f) => {
@@ -13578,38 +13969,72 @@ impl Router {
             Err(error) => return (Err(error), None),
         };
         (
-            self.send_reliable_to_admitted_side_with_service(&admission, data.clone(), relayed, admitted, service),
+            self.send_reliable_to_admitted_side_with_service(
+                &admission,
+                data.clone(),
+                relayed,
+                admitted,
+                service,
+            ),
             reservation,
         )
     }
 
     /// Fixture-only: real valid schema packet and real transport retention.
     #[cfg(test)]
-    pub(crate) fn test_hold_schema_owner(&self, side: RouterSideId, at: u64)
-        -> TelemetryResult<(u32, crate::SharedBytes)>
-    {
-        let packet=discovery::build_discovery_schema(self.sender_arc().as_ref(),at)?;
-        self.send_reliable_to_side(side,RouterItem::Packet(packet),false)?;
-        let retained={
-            let state=self.state.lock();
-            let stream=state.reliable_tx.get(&(side,DataType::DiscoverySchema.as_u32()))
+    pub(crate) fn test_hold_schema_owner(
+        &self,
+        side: RouterSideId,
+        at: u64,
+    ) -> TelemetryResult<(u32, crate::SharedBytes)> {
+        let packet = discovery::build_discovery_schema(self.sender_arc().as_ref(), at)?;
+        self.send_reliable_to_side(side, RouterItem::Packet(packet), false)?;
+        let retained = {
+            let state = self.state.lock();
+            let stream = state
+                .reliable_tx
+                .get(&(side, DataType::DiscoverySchema.as_u32()))
                 .ok_or(TelemetryError::HandlerError("fixture schema stream absent"))?;
-            let seq=*stream.sent_order.back().ok_or(TelemetryError::HandlerError("fixture schema owner absent"))?;
-            let bytes=stream.sent.get(&seq).ok_or(TelemetryError::HandlerError("fixture schema history absent"))?.bytes.clone();
-            (seq,bytes)
+            let seq = *stream
+                .sent_order
+                .back()
+                .ok_or(TelemetryError::HandlerError("fixture schema owner absent"))?;
+            let bytes = stream
+                .sent
+                .get(&seq)
+                .ok_or(TelemetryError::HandlerError(
+                    "fixture schema history absent",
+                ))?
+                .bytes
+                .clone();
+            (seq, bytes)
         };
-        let frame=wire_format::peek_frame_info_unchecked(retained.1.as_ref())?;
-        if frame.envelope.ty!=DataType::DiscoverySchema || frame.envelope.timestamp_ms!=at ||
-            !frame.reliable.is_some_and(|h|h.seq==retained.0 && h.seq>0 && h.flags==0) {
-            return Err(TelemetryError::HandlerError("fixture schema is not sequenced original"));
+        let frame = wire_format::peek_frame_info_unchecked(retained.1.as_ref())?;
+        if frame.envelope.ty != DataType::DiscoverySchema
+            || frame.envelope.timestamp_ms != at
+            || !frame
+                .reliable
+                .is_some_and(|h| h.seq == retained.0 && h.seq > 0 && h.flags == 0)
+        {
+            return Err(TelemetryError::HandlerError(
+                "fixture schema is not sequenced original",
+            ));
         }
         Ok(retained)
     }
 
     #[cfg(test)]
-    pub(crate) fn test_schema_owner_current(&self, side: RouterSideId, original: &(u32,crate::SharedBytes)) -> bool {
-        self.state.lock().reliable_tx.get(&(side,DataType::DiscoverySchema.as_u32()))
-            .and_then(|stream|stream.sent.get(&original.0)).is_some_and(|sent|sent.bytes.as_ref()==original.1.as_ref())
+    pub(crate) fn test_schema_owner_current(
+        &self,
+        side: RouterSideId,
+        original: &(u32, crate::SharedBytes),
+    ) -> bool {
+        self.state
+            .lock()
+            .reliable_tx
+            .get(&(side, DataType::DiscoverySchema.as_u32()))
+            .and_then(|stream| stream.sent.get(&original.0))
+            .is_some_and(|sent| sent.bytes.as_ref() == original.1.as_ref())
     }
 
     #[cfg(test)]
@@ -13648,7 +14073,9 @@ impl Router {
         service: EgressService,
     ) -> TelemetryResult<()> {
         let admission = self.admit_side_tx(side)?;
-        self.send_reliable_to_admitted_side_with_service(&admission, data, relayed, admitted, service)
+        self.send_reliable_to_admitted_side_with_service(
+            &admission, data, relayed, admitted, service,
+        )
     }
     fn send_reliable_to_admitted_side_with_service(
         &self,
@@ -13683,7 +14110,8 @@ impl Router {
                 }
             }
         }
-        let result = self.send_reliable_to_admitted_side_impl(admission, data, relayed, admitted, service);
+        let result =
+            self.send_reliable_to_admitted_side_impl(admission, data, relayed, admitted, service);
         if let Some(id) = schema_id {
             let mut st = self.state.lock();
             if let Some(throttle) = st.discovery_side_throttle.get_mut(&side)
@@ -13705,36 +14133,64 @@ impl Router {
         result
     }
 
-    fn encode_hop_owner(&self, data: RouterItem, ty: DataType, flags: u8, seq: u32)
-        -> TelemetryResult<Option<crate::SharedBytes>> {
+    fn encode_hop_owner(
+        &self,
+        data: RouterItem,
+        ty: DataType,
+        flags: u8,
+        seq: u32,
+    ) -> TelemetryResult<Option<crate::SharedBytes>> {
         match data {
-            RouterItem::Packet(packet) => self.pack_packet_for_router(&packet,
-                Some(wire_format::ReliableHeader { flags, seq, ack: 0 })).map(Some),
+            RouterItem::Packet(packet) => self
+                .pack_packet_for_router(
+                    &packet,
+                    Some(wire_format::ReliableHeader { flags, seq, ack: 0 }),
+                )
+                .map(Some),
             RouterItem::Packed(bytes) => {
                 if self.e2e_seal_config_for_type(ty).is_some() {
-                    return self.prepare_packed_for_remote(bytes,
-                        Some(Some(wire_format::ReliableHeader { flags, seq, ack: 0 }))).map(Some);
+                    return self
+                        .prepare_packed_for_remote(
+                            bytes,
+                            Some(Some(wire_format::ReliableHeader { flags, seq, ack: 0 })),
+                        )
+                        .map(Some);
                 }
                 let _ = ty;
-                Ok(wire_format::rewrite_reliable_header_owned(bytes.as_ref(),flags,seq,0)?
-                    .map(crate::shared_bytes::convert))
+                Ok(
+                    wire_format::rewrite_reliable_header_owned(bytes.as_ref(), flags, seq, 0)?
+                        .map(crate::shared_bytes::convert),
+                )
             }
         }
     }
 
     // Finalize only the exact retained immutable owner. Callback reentrance,
     // ACK retirement or side removal can never create/reinsert a history row.
-    fn complete_hop_offer(&self, side: RouterSideId, ty: DataType, seq: u32,
-        bytes: &crate::SharedBytes, result: &TelemetryResult<()>, replay: bool) -> TelemetryResult<()> {
-        let ordered = matches!(reliable_mode(ty),crate::ReliableMode::Ordered);
+    fn complete_hop_offer(
+        &self,
+        side: RouterSideId,
+        ty: DataType,
+        seq: u32,
+        bytes: &crate::SharedBytes,
+        result: &TelemetryResult<()>,
+        replay: bool,
+    ) -> TelemetryResult<()> {
+        let ordered = matches!(reliable_mode(ty), crate::ReliableMode::Ordered);
         let completed_at = result.is_ok().then(|| self.clock.now_ms());
         let mut state = self.state.lock();
-        let Some(stream) = state.reliable_tx.get_mut(&Self::reliable_key(side,ty)) else {return Ok(())};
+        let Some(stream) = state.reliable_tx.get_mut(&Self::reliable_key(side, ty)) else {
+            return Ok(());
+        };
         if ordered && stream.next_seq == 0 {
             return Err(TelemetryError::HandlerError("ordered hop stream failed"));
         }
-        let Some(sent) = stream.sent.get_mut(&seq) else {return Ok(())};
-        if !crate::shared_bytes::same_owner(&sent.bytes,bytes) {return Ok(())}
+        let Some(sent) = stream.sent.get_mut(&seq) else {
+            return Ok(());
+        };
+        if !crate::shared_bytes::same_owner(&sent.bytes, bytes) {
+            return Ok(());
+        }
         match result {
             Ok(()) => {
                 if sent.first_offer == FirstHopOffer::AckedActive {
@@ -13742,13 +14198,17 @@ impl Router {
                     stream.sent_order.retain(|candidate| *candidate != seq);
                     return Ok(());
                 }
-                if replay && !sent.first_offer.pending() {sent.retries = sent.retries.saturating_add(1);}
+                if replay && !sent.first_offer.pending() {
+                    sent.retries = sent.retries.saturating_add(1);
+                }
                 sent.first_offer = FirstHopOffer::Complete;
                 sent.offer_stamp = completed_at.unwrap();
                 sent.queued = false;
             }
             Err(error) if Self::is_transient_tx_error(error) => {
-                if sent.first_offer.pending() {sent.first_offer = FirstHopOffer::Pending;}
+                if sent.first_offer.pending() {
+                    sent.first_offer = FirstHopOffer::Pending;
+                }
                 sent.queued = false;
             }
             Err(_) => {
@@ -13786,7 +14246,8 @@ impl Router {
         };
         let end_to_end_ordered =
             addressed && matches!(reliable_mode(ty), crate::ReliableMode::Ordered);
-        let announcer_bootstrap = discovery::is_announcer_bootstrap_type(ty) || discovery::is_periodic_discovery_request_type(ty);
+        let announcer_bootstrap = discovery::is_announcer_bootstrap_type(ty)
+            || discovery::is_periodic_discovery_request_type(ty);
         let handler = admission.handler.clone();
         let opts = admission.opts.clone();
         let hop_reliable_enabled = opts.reliable_enabled
@@ -13799,7 +14260,11 @@ impl Router {
             };
 
         #[cfg(all(test, feature = "std"))]
-        managed_order_side_gate_causal::observe(self,"hop_decision",|| serde_json::json!({"side":side,"data":managed_order_side_gate_causal::data_meta(&data),"addressed":addressed,"end_to_end_ordered":end_to_end_ordered,"hop_reliable":hop_reliable_enabled}));
+        managed_order_side_gate_causal::observe(
+            self,
+            "hop_decision",
+            || serde_json::json!({"side":side,"data":managed_order_side_gate_causal::data_meta(&data),"addressed":addressed,"end_to_end_ordered":end_to_end_ordered,"hop_reliable":hop_reliable_enabled}),
+        );
 
         if !matches!(
             &handler,
@@ -13860,93 +14325,153 @@ impl Router {
             crate::ReliableMode::Unordered => wire_format::RELIABLE_FLAG_UNORDERED,
             _ => 0,
         };
-        let key = Self::reliable_key(side,ty);
+        let key = Self::reliable_key(side, ty);
         // The key is only a bounded filter. Compare the entire canonical wire
         // (including frozen recipients/payload/source/type/UTC) outside Core.
         let mut cursor = None;
         loop {
             let pending = {
                 let state = self.state.lock();
-                state.reliable_tx.get(&key).and_then(|stream| stream.sent.iter()
-                    .find(|(seq,sent)| cursor.is_none_or(|last| **seq > last)
-                        && sent.first_offer.pending() && sent.offer_stamp == origin_key)
-                    .map(|(seq,sent)| (*seq,sent.bytes.clone())))
+                state.reliable_tx.get(&key).and_then(|stream| {
+                    stream
+                        .sent
+                        .iter()
+                        .find(|(seq, sent)| {
+                            cursor.is_none_or(|last| **seq > last)
+                                && sent.first_offer.pending()
+                                && sent.offer_stamp == origin_key
+                        })
+                        .map(|(seq, sent)| (*seq, sent.bytes.clone()))
+                })
             };
-            let Some((seq,owner)) = pending else {break};
+            let Some((seq, owner)) = pending else { break };
             cursor = Some(seq);
-            if let Some(candidate) = self.encode_hop_owner(data.clone(),ty,flags,seq)?
-                && crate::shared_bytes::equal_bytes(&owner,&candidate)? {
+            if let Some(candidate) = self.encode_hop_owner(data.clone(), ty, flags, seq)?
+                && crate::shared_bytes::equal_bytes(&owner, &candidate)?
+            {
                 let state = self.state.lock();
-                if state.reliable_tx.get(&key).and_then(|stream| stream.sent.get(&seq))
-                    .is_some_and(|sent| sent.first_offer.pending() && sent.offer_stamp == origin_key
-                        && crate::shared_bytes::same_owner(&sent.bytes,&owner)) {
+                if state
+                    .reliable_tx
+                    .get(&key)
+                    .and_then(|stream| stream.sent.get(&seq))
+                    .is_some_and(|sent| {
+                        sent.first_offer.pending()
+                            && sent.offer_stamp == origin_key
+                            && crate::shared_bytes::same_owner(&sent.bytes, &owner)
+                    })
+                {
                     // Already retained, not a new callback/wire admission.
                     return Ok(());
                 }
             }
         }
-        let (seq,rows) = {
+        let (seq, rows) = {
             let state = self.state.lock();
             match state.reliable_tx.get(&key) {
                 Some(stream) => {
-                    if stream.next_seq == 0 {return Err(TelemetryError::HandlerError("ordered hop stream failed"))}
+                    if stream.next_seq == 0 {
+                        return Err(TelemetryError::HandlerError("ordered hop stream failed"));
+                    }
                     // A resynchronising stream takes nothing new until it
                     // knows where the receiver stands; the frame waits.
-                    if stream.resync.is_some() {return Err(TelemetryError::Io("reliable window full"))}
-                    if stream.sent.len() >= runtime_reliable_max_pending() {return Err(TelemetryError::Io("reliable window full"))}
-                    (stream.next_seq,stream.sent.len())
+                    if stream.resync.is_some() {
+                        return Err(TelemetryError::Io("reliable window full"));
+                    }
+                    if stream.sent.len() >= runtime_reliable_max_pending() {
+                        return Err(TelemetryError::Io("reliable window full"));
+                    }
+                    (stream.next_seq, stream.sent.len())
                 }
-                None => (1,0),
+                None => (1, 0),
             }
         };
-        let Some(mut bytes) = self.encode_hop_owner(data.clone(),ty,flags,seq)? else {
-            return self.call_side_tx_handler_admitted_with_service(admission,&handler,&data,relayed,admitted,service);
+        let Some(mut bytes) = self.encode_hop_owner(data.clone(), ty, flags, seq)? else {
+            return self.call_side_tx_handler_admitted_with_service(
+                admission, &handler, &data, relayed, admitted, service,
+            );
         };
-        #[cfg(feature="compact-packet-store")]
-        { let _ = bytes.park_for_queue(); }
-        #[cfg(not(feature="compact-packet-store"))]
+        #[cfg(feature = "compact-packet-store")]
+        {
+            let _ = bytes.park_for_queue();
+        }
+        #[cfg(not(feature = "compact-packet-store"))]
         let _ = &mut bytes;
         // Encode any transport envelope before committing a sequence. Failure
         // at this stage owns no work and cannot leave a numeric hole.
         let frames = self.encode_side_transport_frames(side, opts, bytes.clone())?;
-        let node = size_of::<(u32,ReliableSent)>().saturating_mul(11)
+        let node = size_of::<(u32, ReliableSent)>()
+            .saturating_mul(11)
             .saturating_add(24 * size_of::<usize>());
         let levels = (usize::BITS - rows.saturating_add(1).leading_zeros()) as usize + 2;
-        crate::memory_admission::check(node.saturating_mul(levels).saturating_add(bytes.len()),node)?;
+        crate::memory_admission::check(
+            node.saturating_mul(levels).saturating_add(bytes.len()),
+            node,
+        )?;
         {
             let mut state = self.state.lock();
-            let current = Self::side_ref(&state,side)?;
-            if !Self::same_hop_side_owner(&current.tx_handler,&handler) {
+            let current = Self::side_ref(&state, side)?;
+            if !Self::same_hop_side_owner(&current.tx_handler, &handler) {
                 return Err(TelemetryError::Io("side tx owner changed"));
             }
-            let cost = bytes.len().saturating_add(size_of::<ReliableSent>() + 3 * size_of::<usize>());
-            if state.shared_queue_bytes_used().saturating_add(cost) > state.memory.max_queue_budget {
+            let cost = bytes
+                .len()
+                .saturating_add(size_of::<ReliableSent>() + 3 * size_of::<usize>());
+            if state.shared_queue_bytes_used().saturating_add(cost) > state.memory.max_queue_budget
+            {
                 return Err(TelemetryError::Io("memory pressure"));
             }
-            let stream = self.reliable_tx_state_mut(&mut state,side,ty);
-            if stream.resync.is_some() {return Err(TelemetryError::Io("reliable window full"))}
+            let stream = self.reliable_tx_state_mut(&mut state, side, ty);
+            if stream.resync.is_some() {
+                return Err(TelemetryError::Io("reliable window full"));
+            }
             if stream.next_seq != seq || stream.sent.contains_key(&seq) {
                 return Err(TelemetryError::Io("reliable owner changed"));
             }
-            if stream.sent.len() >= runtime_reliable_max_pending() {return Err(TelemetryError::Io("reliable window full"))}
-            stream.sent.insert(seq,ReliableSent {
-                bytes: bytes.clone(), offer_stamp: origin_key, first_offer: FirstHopOffer::Active,
-                retries: 0, queued: true, partial_acked: false,
-            });
+            if stream.sent.len() >= runtime_reliable_max_pending() {
+                return Err(TelemetryError::Io("reliable window full"));
+            }
+            stream.sent.insert(
+                seq,
+                ReliableSent {
+                    bytes: bytes.clone(),
+                    offer_stamp: origin_key,
+                    first_offer: FirstHopOffer::Active,
+                    retries: 0,
+                    queued: true,
+                    partial_acked: false,
+                },
+            );
             stream.sent_order.push_back(seq);
             let next = seq.wrapping_add(1);
-            stream.next_seq = if next == 0 {1} else {next};
+            stream.next_seq = if next == 0 { 1 } else { next };
         }
         let started_ms = self.clock.now_ms();
-        let PackedFrameOutcome { result, attempts_total, sent_bytes } =
-            self.offer_packed_side_frames(
-                admission, &handler, frames,
-                PackedFrameOffer { ty, priority, service }, admitted,
-            );
-        let completion = self.complete_hop_offer(side,ty,seq,&bytes,&result,false);
+        let PackedFrameOutcome {
+            result,
+            attempts_total,
+            sent_bytes,
+        } = self.offer_packed_side_frames(
+            admission,
+            &handler,
+            frames,
+            PackedFrameOffer {
+                ty,
+                priority,
+                service,
+            },
+            admitted,
+        );
+        let completion = self.complete_hop_offer(side, ty, seq, &bytes, &result, false);
         match result {
             Ok(()) => {
-                self.note_side_tx_complete(side, ty, sent_bytes, relayed, attempts_total, started_ms);
+                self.note_side_tx_complete(
+                    side,
+                    ty,
+                    sent_bytes,
+                    relayed,
+                    attempts_total,
+                    started_ms,
+                );
                 completion
             }
             // Success here means the SDK retained the exact owner. The caller
@@ -13956,11 +14481,14 @@ impl Router {
         }
     }
 
-    fn same_hop_side_owner(left: &RouterTxHandlerFn,right: &RouterTxHandlerFn) -> bool {
-        match (left,right) {
-            (RouterTxHandlerFn::Packed(a),RouterTxHandlerFn::Packed(b)) => Arc::ptr_eq(a,b),
-            (RouterTxHandlerFn::PackedWithPriority(a),RouterTxHandlerFn::PackedWithPriority(b)) => Arc::ptr_eq(a,b),
-            (RouterTxHandlerFn::Packet(a),RouterTxHandlerFn::Packet(b)) => Arc::ptr_eq(a,b),
+    fn same_hop_side_owner(left: &RouterTxHandlerFn, right: &RouterTxHandlerFn) -> bool {
+        match (left, right) {
+            (RouterTxHandlerFn::Packed(a), RouterTxHandlerFn::Packed(b)) => Arc::ptr_eq(a, b),
+            (
+                RouterTxHandlerFn::PackedWithPriority(a),
+                RouterTxHandlerFn::PackedWithPriority(b),
+            ) => Arc::ptr_eq(a, b),
+            (RouterTxHandlerFn::Packet(a), RouterTxHandlerFn::Packet(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -14048,13 +14576,18 @@ impl Router {
         admitted: &mut bool,
     ) -> PackedFrameOutcome {
         let side = admission.side;
-        let PackedFrameOffer { ty, priority, service } = offer;
+        let PackedFrameOffer {
+            ty,
+            priority,
+            service,
+        } = offer;
         let mut attempts_total = 0usize;
         let mut sent_bytes = 0usize;
-        let result = self.send_side_frames_resumable_with_service(side, frames, service, |frame| {
-            match self.retry_with_attempts(runtime_max_handler_retries(), &|| {
-                self.packed_handler_call(side, handler, frame, priority, service)
-            }) {
+        let result =
+            self.send_side_frames_resumable_with_service(side, frames, service, |frame| match self
+                .retry_with_attempts(runtime_max_handler_retries(), &|| {
+                    self.packed_handler_call(side, handler, frame, priority, service)
+                }) {
                 Ok((_, attempts)) => {
                     *admitted = true;
                     attempts_total = attempts_total.saturating_add(attempts);
@@ -14065,9 +14598,12 @@ impl Router {
                     self.note_side_tx_failure(side, ty, attempts_total.saturating_add(attempts));
                     Err(error)
                 }
-            }
-        });
-        PackedFrameOutcome { result, attempts_total, sent_bytes }
+            });
+        PackedFrameOutcome {
+            result,
+            attempts_total,
+            sent_bytes,
+        }
     }
 
     // Remaining direct callers exercise the generic frame primitive in tests.
@@ -14368,9 +14904,7 @@ impl Router {
         // independent producers. Do not build owned templates or wrap
         // canonical bytes when no dictionary can be used.
         let without_dictionary = opts.max_side_transport_templates == 0 || {
-            {
-                self.side_has_multiple_announcers_locked(&st, side, now_ms)
-            }
+            self.side_has_multiple_announcers_locked(&st, side, now_ms)
         };
         if without_dictionary || reliable {
             if without_dictionary {
@@ -14506,67 +15040,76 @@ impl Router {
             .side_transport
             .get_mut(&side)
             .ok_or(TelemetryError::BadArg)?;
-        let (template_id, base, use_compact) =
-            if let Some(id) = side_state.tx_template_ids.get(&template.hash).copied() {
-                /* A full refresh makes compact transport self-healing when
-                 * the receiver missed the original template frame. */
-                const FULL_REFRESH_AFTER_COMPACT_FRAMES: u8 = 8;
-                let mut base = side_state.tx_last_timestamps.get(&id).copied().unwrap_or(timestamp);
-                let compact_uses = side_state.tx_compact_uses.entry(id).or_default();
-                // Discovery must bootstrap even when a receiver lost its dictionary.
-                let discovery_refresh = discovery::is_discovery_type(_ty);
-                // Compact timestamps are deltas from the template's base,
-                // which only a FULL frame sets; a delta that no longer fits
-                // moves the base, in a new generation, with the next (now
-                // forced) FULL frame.
-                let in_range = crate::side_transport::zigzag(timestamp.wrapping_sub(base) as i64)
-                    <= crate::side_transport::SIDE_TRANSPORT_MAX_TS_DELTA;
-                let use_compact =
-                    *compact_uses < FULL_REFRESH_AFTER_COMPACT_FRAMES && !discovery_refresh && in_range;
-                if use_compact {
-                    *compact_uses = compact_uses.saturating_add(1);
-                } else {
-                    *compact_uses = 0;
-                    if !in_range {
-                        base = timestamp;
-                        side_state.tx_last_timestamps.insert(id, base);
-                        let generation = side_state.tx_template_gens.entry(id).or_default();
-                        *generation = generation.wrapping_add(1) & crate::side_transport::TEMPLATE_GEN_MASK;
-                    }
-                }
-                (id, base, use_compact)
+        let (template_id, base, use_compact) = if let Some(id) =
+            side_state.tx_template_ids.get(&template.hash).copied()
+        {
+            /* A full refresh makes compact transport self-healing when
+             * the receiver missed the original template frame. */
+            const FULL_REFRESH_AFTER_COMPACT_FRAMES: u8 = 8;
+            let mut base = side_state
+                .tx_last_timestamps
+                .get(&id)
+                .copied()
+                .unwrap_or(timestamp);
+            let compact_uses = side_state.tx_compact_uses.entry(id).or_default();
+            // Discovery must bootstrap even when a receiver lost its dictionary.
+            let discovery_refresh = discovery::is_discovery_type(_ty);
+            // Compact timestamps are deltas from the template's base,
+            // which only a FULL frame sets; a delta that no longer fits
+            // moves the base, in a new generation, with the next (now
+            // forced) FULL frame.
+            let in_range = crate::side_transport::zigzag(timestamp.wrapping_sub(base) as i64)
+                <= crate::side_transport::SIDE_TRANSPORT_MAX_TS_DELTA;
+            let use_compact =
+                *compact_uses < FULL_REFRESH_AFTER_COMPACT_FRAMES && !discovery_refresh && in_range;
+            if use_compact {
+                *compact_uses = compact_uses.saturating_add(1);
             } else {
-                /* Template ids are small (one ULEB128 byte for up to 15
-                 * templates): the lowest id this side is not using. A
-                 * redefined id starts a new generation, so a receiver still
-                 * holding its previous template drops compact frames until
-                 * the new FULL frame arrives. A receiver that holds another
-                 * producer's template under the same id (a shared bus before
-                 * discovery shows it is shared) cannot be told apart, which
-                 * is why templates need a single peer (see above). */
-                let template_id = (1u32..)
-                    .find(|id| !side_state.tx_template_ids.values().any(|used| used == id))
-                    .expect("fewer templates than ids");
-                let generation = side_state.tx_template_gens.entry(template_id).or_insert(u8::MAX);
-                *generation = generation.wrapping_add(1) & crate::side_transport::TEMPLATE_GEN_MASK;
-                let evicted = side_state.insert_tx_template(
-                    template.into_owned(),
-                    template_id,
-                    effective_template_limit,
-                );
-                if evicted {
-                    st.side_runtime_stats
-                        .entry(side)
-                        .or_default()
-                        .note_side_transport_template_eviction();
+                *compact_uses = 0;
+                if !in_range {
+                    base = timestamp;
+                    side_state.tx_last_timestamps.insert(id, base);
+                    let generation = side_state.tx_template_gens.entry(id).or_default();
+                    *generation =
+                        generation.wrapping_add(1) & crate::side_transport::TEMPLATE_GEN_MASK;
                 }
-                if let Some(side_state) = st.side_transport.get_mut(&side)
-                    && effective_template_limit > 0
-                {
-                    side_state.tx_last_timestamps.insert(template_id, timestamp);
-                }
-                (template_id, timestamp, false)
-            };
+            }
+            (id, base, use_compact)
+        } else {
+            /* Template ids are small (one ULEB128 byte for up to 15
+             * templates): the lowest id this side is not using. A
+             * redefined id starts a new generation, so a receiver still
+             * holding its previous template drops compact frames until
+             * the new FULL frame arrives. A receiver that holds another
+             * producer's template under the same id (a shared bus before
+             * discovery shows it is shared) cannot be told apart, which
+             * is why templates need a single peer (see above). */
+            let template_id = (1u32..)
+                .find(|id| !side_state.tx_template_ids.values().any(|used| used == id))
+                .expect("fewer templates than ids");
+            let generation = side_state
+                .tx_template_gens
+                .entry(template_id)
+                .or_insert(u8::MAX);
+            *generation = generation.wrapping_add(1) & crate::side_transport::TEMPLATE_GEN_MASK;
+            let evicted = side_state.insert_tx_template(
+                template.into_owned(),
+                template_id,
+                effective_template_limit,
+            );
+            if evicted {
+                st.side_runtime_stats
+                    .entry(side)
+                    .or_default()
+                    .note_side_transport_template_eviction();
+            }
+            if let Some(side_state) = st.side_transport.get_mut(&side)
+                && effective_template_limit > 0
+            {
+                side_state.tx_last_timestamps.insert(template_id, timestamp);
+            }
+            (template_id, timestamp, false)
+        };
         let generation = st
             .side_transport
             .get(&side)
@@ -14575,7 +15118,8 @@ impl Router {
 
         let compact_payload_len = use_compact.then_some(parts.payload.len());
         let frame = if use_compact {
-            let head = crate::side_transport::compact_frame_head(&parts, template_id, generation, base);
+            let head =
+                crate::side_transport::compact_frame_head(&parts, template_id, generation, base);
             crate::shared_bytes::convert(crate::side_transport::frame_with_crc_from_parts(&[
                 head.as_slice(),
                 parts.payload,
@@ -14591,7 +15135,13 @@ impl Router {
         let wrapped_len = frame.len();
         if opts.max_frame_bytes != 0 && wrapped_len > opts.max_frame_bytes {
             drop(st);
-            return self.finish_side_transport_frames(side, &opts, frame, raw_len, compact_payload_len);
+            return self.finish_side_transport_frames(
+                side,
+                &opts,
+                frame,
+                raw_len,
+                compact_payload_len,
+            );
         }
         // One frame: its statistics are known before it is written.
         Self::note_side_transport_frames_locked(
@@ -14686,8 +15236,10 @@ impl Router {
         let frame = wire_format::peek_routing_frame_info_unchecked(bytes).ok()?;
         self.refresh_peer_liveness(side, frame.envelope.source_address);
         if frame.envelope.ty == crate::DataType::DiscoveryAddress
-            && let Ok(Some((_, payload))) =
-                wire_format::peek_plain_discovery_payload_unchecked(bytes, crate::DataType::DiscoveryAddress)
+            && let Ok(Some((_, payload))) = wire_format::peek_plain_discovery_payload_unchecked(
+                bytes,
+                crate::DataType::DiscoveryAddress,
+            )
         {
             self.note_payload_codec_address(side, payload, false);
         }
@@ -14701,7 +15253,12 @@ impl Router {
         Self::refresh_peer_liveness_locked(&mut st, side, address, now);
     }
 
-    fn refresh_peer_liveness_locked(st: &mut RouterInner, side: RouterSideId, address: u32, now: u64) {
+    fn refresh_peer_liveness_locked(
+        st: &mut RouterInner,
+        side: RouterSideId,
+        address: u32,
+        now: u64,
+    ) {
         if let Some(transport) = st.side_transport.get_mut(&side) {
             transport
                 .payload_codec
@@ -14709,9 +15266,8 @@ impl Router {
         }
         // A refresh that revives an expired peer or route (or moves a stamp
         // backwards) changes which routes count as live: retire cached plans.
-        let changes_liveness = |last_seen_ms: u64| {
-            now < last_seen_ms || now - last_seen_ms > DISCOVERY_ROUTE_TTL_MS
-        };
+        let changes_liveness =
+            |last_seen_ms: u64| now < last_seen_ms || now - last_seen_ms > DISCOVERY_ROUTE_TTL_MS;
         let revived = st.discovery_routes.touch(side, |route| {
             let mut found = None;
             for (name, peer) in &mut route.announcers {
@@ -14745,8 +15301,10 @@ impl Router {
         side: RouterSideId,
         bytes: &[u8],
     ) -> TelemetryResult<bool> {
-        let Some((address, payload)) =
-            wire_format::peek_plain_discovery_payload_unchecked(bytes, crate::DataType::DiscoveryTopology)?
+        let Some((address, payload)) = wire_format::peek_plain_discovery_payload_unchecked(
+            bytes,
+            crate::DataType::DiscoveryTopology,
+        )?
         else {
             return Ok(false);
         };
@@ -14785,8 +15343,10 @@ impl Router {
         side: RouterSideId,
         bytes: &[u8],
     ) -> TelemetryResult<bool> {
-        let Some((address, payload)) =
-            wire_format::peek_plain_discovery_payload_unchecked(bytes, crate::DataType::DiscoverySchema)?
+        let Some((address, payload)) = wire_format::peek_plain_discovery_payload_unchecked(
+            bytes,
+            crate::DataType::DiscoverySchema,
+        )?
         else {
             return Ok(false);
         };
@@ -15487,8 +16047,7 @@ impl Router {
                         .ok_or(TelemetryError::BadArg)?;
                     let entry = side_state.rx_chunks.entry(transfer_id).or_default();
                     entry.total = total;
-                    let added =
-                        entry.insert_with(index, now_ms, || Arc::<[u8]>::from(payload))?;
+                    let added = entry.insert_with(index, now_ms, || Arc::<[u8]>::from(payload))?;
                     side_state.rx_chunk_bytes = side_state.rx_chunk_bytes.saturating_add(added);
                     if entry.received_len() == usize::from(total) {
                         let entry = side_state
@@ -15504,7 +16063,9 @@ impl Router {
                 };
                 match assembled {
                     // The reassembled frame is verified as it re-enters.
-                    Some(frame) => self.decode_side_transport_frame_inner(side, frame.as_ref(), false),
+                    Some(frame) => {
+                        self.decode_side_transport_frame_inner(side, frame.as_ref(), false)
+                    }
                     None => Ok(None),
                 }
             }
@@ -15623,7 +16184,9 @@ impl Router {
         service: EgressService,
     ) -> TelemetryResult<()> {
         let admission = self.admit_side_tx(side)?;
-        self.call_side_tx_handler_admitted_with_service(&admission, handler, data, relayed, admitted, service)
+        self.call_side_tx_handler_admitted_with_service(
+            &admission, handler, data, relayed, admitted, service,
+        )
     }
     fn call_side_tx_handler_admitted_with_service(
         &self,
@@ -15676,13 +16239,30 @@ impl Router {
             ) => {
                 let send_bytes = self.prepare_packed_for_remote(bytes.clone(), None)?;
                 let frames = self.encode_side_transport_frames(side, opts, send_bytes)?;
-                let PackedFrameOutcome { result, attempts_total, sent_bytes } =
-                    self.offer_packed_side_frames(
-                        admission, packed, frames,
-                        PackedFrameOffer { ty, priority, service }, admitted,
-                    );
+                let PackedFrameOutcome {
+                    result,
+                    attempts_total,
+                    sent_bytes,
+                } = self.offer_packed_side_frames(
+                    admission,
+                    packed,
+                    frames,
+                    PackedFrameOffer {
+                        ty,
+                        priority,
+                        service,
+                    },
+                    admitted,
+                );
                 result?;
-                self.note_side_tx_complete(side, ty, sent_bytes, relayed, attempts_total, started_ms);
+                self.note_side_tx_complete(
+                    side,
+                    ty,
+                    sent_bytes,
+                    relayed,
+                    attempts_total,
+                    started_ms,
+                );
                 return Ok(());
             }
             (RouterTxHandlerFn::Packet(f), RouterItem::Packet(pkt)) => {
@@ -15775,18 +16355,42 @@ impl Router {
                             stats.note_side_transport_chunks(chunks);
                         }
                     }
-                    self.note_side_tx_complete(side, ty, sent_bytes, relayed, attempts_total, started_ms);
+                    self.note_side_tx_complete(
+                        side,
+                        ty,
+                        sent_bytes,
+                        relayed,
+                        attempts_total,
+                        started_ms,
+                    );
                     return Ok(());
                 }
                 let owned = self.pack_packet_for_router(pkt, None)?;
                 let frames = self.encode_side_transport_frames(side, opts, owned)?;
-                let PackedFrameOutcome { result, attempts_total, sent_bytes } =
-                    self.offer_packed_side_frames(
-                        admission, packed, frames,
-                        PackedFrameOffer { ty, priority, service }, admitted,
-                    );
+                let PackedFrameOutcome {
+                    result,
+                    attempts_total,
+                    sent_bytes,
+                } = self.offer_packed_side_frames(
+                    admission,
+                    packed,
+                    frames,
+                    PackedFrameOffer {
+                        ty,
+                        priority,
+                        service,
+                    },
+                    admitted,
+                );
                 result?;
-                self.note_side_tx_complete(side, ty, sent_bytes, relayed, attempts_total, started_ms);
+                self.note_side_tx_complete(
+                    side,
+                    ty,
+                    sent_bytes,
+                    relayed,
+                    attempts_total,
+                    started_ms,
+                );
                 return Ok(());
             }
             (RouterTxHandlerFn::Packet(f), RouterItem::Packed(bytes)) => {
@@ -15898,8 +16502,14 @@ impl Router {
     /// (its first given-up frame) renumbered to `probe`. A frame that cannot
     /// be renumbered here (an end-to-end sealed payload) leaves the stream
     /// failed, as before.
-    fn install_hop_probe(&self, side: RouterSideId, ty: DataType, probe: u32,
-        first: &crate::SharedBytes, now: u64) {
+    fn install_hop_probe(
+        &self,
+        side: RouterSideId,
+        ty: DataType,
+        probe: u32,
+        first: &crate::SharedBytes,
+        now: u64,
+    ) {
         let sealed = self.e2e_seal_config_for_type(ty).is_some();
         let renumbered = if sealed {
             None
@@ -15918,17 +16528,26 @@ impl Router {
             bytes
         });
         let mut state = self.state.lock();
-        let Some(stream) = state.reliable_tx.get_mut(&Self::reliable_key(side, ty)) else {return};
+        let Some(stream) = state.reliable_tx.get_mut(&Self::reliable_key(side, ty)) else {
+            return;
+        };
         if stream.resync.is_none_or(|resync| resync.probe != probe) || !stream.sent.is_empty() {
             return;
         }
         match renumbered {
             Some(bytes) => {
                 // Sent at the next retransmit interval.
-                stream.sent.insert(probe, ReliableSent {
-                    bytes, offer_stamp: now, first_offer: FirstHopOffer::Complete,
-                    retries: 0, queued: false, partial_acked: false,
-                });
+                stream.sent.insert(
+                    probe,
+                    ReliableSent {
+                        bytes,
+                        offer_stamp: now,
+                        first_offer: FirstHopOffer::Complete,
+                        retries: 0,
+                        queued: false,
+                        partial_acked: false,
+                    },
+                );
                 stream.sent_order.push_back(probe);
             }
             None => {
@@ -15956,7 +16575,13 @@ impl Router {
                 return Ok(());
             }
 
-            let RouterInner { reliable_tx, reliable_exhausted, #[cfg(feature = "std")] exhausted_recent, .. } = &mut *st;
+            let RouterInner {
+                reliable_tx,
+                reliable_exhausted,
+                #[cfg(feature = "std")]
+                exhausted_recent,
+                ..
+            } = &mut *st;
             for ((side, ty_u32), tx_state) in reliable_tx.iter_mut() {
                 let Some(ty) = DataType::try_from_u32(*ty_u32) else {
                     continue;
@@ -15980,7 +16605,8 @@ impl Router {
                     if let Some(probe) = tx_state.sent.get(&resync.probe)
                         && !probe.queued
                         && now.wrapping_sub(probe.offer_stamp)
-                            >= interval.saturating_mul(u64::from(probe.retries.saturating_add(1).min(8)))
+                            >= interval
+                                .saturating_mul(u64::from(probe.retries.saturating_add(1).min(8)))
                     {
                         requeue.push((*side, ty, resync.probe));
                     }
@@ -15992,7 +16618,8 @@ impl Router {
                         continue;
                     };
                     if sent.queued
-                        || (!sent.first_offer.pending() && now.wrapping_sub(sent.offer_stamp) < interval)
+                        || (!sent.first_offer.pending()
+                            && now.wrapping_sub(sent.offer_stamp) < interval)
                     {
                         continue;
                     }
@@ -16013,7 +16640,12 @@ impl Router {
                             reliable_exhausted,
                             #[cfg(feature = "std")]
                             exhausted_recent,
-                            crate::diagnostics::ExhaustedReliable { data_type: Some(ty), packet_id: u64::from(seq), ordered, end_to_end: false },
+                            crate::diagnostics::ExhaustedReliable {
+                                data_type: Some(ty),
+                                packet_id: u64::from(seq),
+                                ordered,
+                                end_to_end: false,
+                            },
                         );
                         if ordered {
                             // The frames in flight are given up and reported
@@ -16028,7 +16660,11 @@ impl Router {
                             match first {
                                 Some(bytes) => {
                                     let probe = base.wrapping_sub(1);
-                                    tx_state.resync = Some(HopResync { probe, ack: None, ack_at_ms: 0 });
+                                    tx_state.resync = Some(HopResync {
+                                        probe,
+                                        ack: None,
+                                        ack_at_ms: 0,
+                                    });
                                     resyncs.push((*side, ty, probe, bytes));
                                 }
                                 None => tx_state.next_seq = 0,
@@ -16059,7 +16695,9 @@ impl Router {
         // Do not mask the one transition notification behind an unrelated
         // replay queue refusal after the failed stream has been retired.
         if failed_ordered {
-            return Err(TelemetryError::HandlerError("ordered hop delivery exhausted retries"));
+            return Err(TelemetryError::HandlerError(
+                "ordered hop delivery exhausted retries",
+            ));
         }
         if let Some(error) = requeue_error {
             return Err(error);
@@ -16368,7 +17006,11 @@ impl Router {
             .filter(|ns| *ns >= 0)
             && !Self::timesync_following_remote_locked(&st, now_ms, now_ns)
         {
-            Self::timesync_local_steer_locked(&mut st, now_ns, unix_ns.min(i128::from(i64::MAX)) as i64);
+            Self::timesync_local_steer_locked(
+                &mut st,
+                now_ns,
+                unix_ns.min(i128::from(i64::MAX)) as i64,
+            );
         }
     }
 
@@ -16773,7 +17415,12 @@ impl Router {
         called_from_queue: bool,
         epoch: u16,
     ) -> TelemetryResult<()> {
-        let pkt = self.timesync_packet(DataType::TimeSyncRequest, &[seq, t1_mono_ms], self.timesync_request_stamp(epoch), epoch)?;
+        let pkt = self.timesync_packet(
+            DataType::TimeSyncRequest,
+            &[seq, t1_mono_ms],
+            self.timesync_request_stamp(epoch),
+            epoch,
+        )?;
         let item = RouterTxItem::Broadcast(RouterItem::Packet(pkt));
         if called_from_queue {
             self.tx_queue_item(item)
@@ -16788,7 +17435,11 @@ impl Router {
     /// the bases agree (the leader then names a newer epoch of its own).
     #[cfg(feature = "timesync")]
     fn timesync_request_stamp(&self, epoch: u16) -> u64 {
-        if epoch > self.network_time_epoch() { 0 } else { self.packet_timestamp_ms() }
+        if epoch > self.network_time_epoch() {
+            0
+        } else {
+            self.packet_timestamp_ms()
+        }
     }
 
     /// Network time and its epoch for an announce (monotonic time and epoch
@@ -16802,7 +17453,13 @@ impl Router {
     /// A time sync packet stamped with `epoch`: the epoch its payload times
     /// were taken in (requests carry the newest epoch this node knows of).
     #[cfg(feature = "timesync")]
-    pub(crate) fn timesync_packet(&self, ty: DataType, words: &[u64], timestamp: u64, epoch: u16) -> TelemetryResult<Packet> {
+    pub(crate) fn timesync_packet(
+        &self,
+        ty: DataType,
+        words: &[u64],
+        timestamp: u64,
+        epoch: u16,
+    ) -> TelemetryResult<Packet> {
         let sender = self.sender_arc();
         // Time sync packets take their nonce from their own counter,
         // 128..=16383 in turn (two ULEB128 bytes; a hashed packet nonce takes
@@ -16811,7 +17468,13 @@ impl Router {
         // this node share a nonce (receipt IDs stay distinct). Time sync
         // packets are never sealed end to end (internal control traffic; the
         // frame encoder refuses it), so this nonce never feeds an AEAD nonce.
-        let pkt = Packet::new(ty, &[DataEndpoint::TimeSync], sender.as_ref(), timestamp, encode_slice_le(words))?;
+        let pkt = Packet::new(
+            ty,
+            &[DataEndpoint::TimeSync],
+            sender.as_ref(),
+            timestamp,
+            encode_slice_le(words),
+        )?;
         let nonce = timesync_v2::next_timesync_nonce();
         Ok(pkt.with_nonce(nonce).with_time_epoch(epoch))
     }
@@ -16938,13 +17601,19 @@ impl Router {
                         priority,
                         upstream: 0,
                     }));
-                    let interval = Self::timesync_next_announce_interval_locked(&mut st, cfg.announce_interval_ms);
+                    let interval = Self::timesync_next_announce_interval_locked(
+                        &mut st,
+                        cfg.announce_interval_ms,
+                    );
                     st.next_announce_mono_ms = now_ms.saturating_add(interval);
                 } else if let Some(found) =
                     Self::timesync_reserve_locked(&st, leader.as_ref(), now_ns, multi_side)
                 {
                     reserve = Some(found);
-                    let interval = Self::timesync_next_announce_interval_locked(&mut st, cfg.announce_interval_ms);
+                    let interval = Self::timesync_next_announce_interval_locked(
+                        &mut st,
+                        cfg.announce_interval_ms,
+                    );
                     st.next_announce_mono_ms = now_ms.saturating_add(interval);
                 }
             }
@@ -16957,7 +17626,10 @@ impl Router {
                 st.next_seq = ((seq + 1) & crate::timesync::TIMESYNC_SEQ_COUNTER_MASK).max(1);
                 // A request on a known side names its target so other servers on
                 // a shared segment stay silent. Legacy servers echo the word.
-                let side = st.remote_sources.get(&remote.sender).and_then(|src| src.side);
+                let side = st
+                    .remote_sources
+                    .get(&remote.sender)
+                    .and_then(|src| src.side);
                 let seq = side.map_or(seq, |_| {
                     (u64::from(timesync_sender_tag(&remote.sender)) << 32) | seq
                 });
@@ -16995,7 +17667,12 @@ impl Router {
 
         if let Some(priority) = announce_priority {
             let (time_ms, epoch) = self.timesync_announce_stamp();
-            let pkt = self.timesync_packet(DataType::TimeSyncAnnounce, &[priority, time_ms], time_ms, epoch)?;
+            let pkt = self.timesync_packet(
+                DataType::TimeSyncAnnounce,
+                &[priority, time_ms],
+                time_ms,
+                epoch,
+            )?;
             self.tx_queue_item(RouterTxItem::Broadcast(RouterItem::Packet(pkt)))?;
             queued_any = true;
         }
@@ -17139,8 +17816,13 @@ impl Router {
                         let tracker = st.tracker.as_ref().expect("tracker checked above");
                         let leader = tracker.leader(now_mono_ms, has_usable_time);
                         tracker.should_serve(now_mono_ms, has_usable_time)
-                            || Self::timesync_reserve_locked(&st, leader.as_ref(), now_mono_ns, multi_side)
-                                .is_some()
+                            || Self::timesync_reserve_locked(
+                                &st,
+                                leader.as_ref(),
+                                now_mono_ns,
+                                multi_side,
+                            )
+                            .is_some()
                     } && (target == 0
                         || target == timesync_sender_tag(&sender)
                         || target == local_address);
@@ -17160,7 +17842,11 @@ impl Router {
                                 true,
                             );
                         } else if pkt.time_epoch() > st.epoch.epoch {
-                            Self::timesync_note_subtree_epoch_locked(&mut st, pkt.time_epoch(), now_mono_ns);
+                            Self::timesync_note_subtree_epoch_locked(
+                                &mut st,
+                                pkt.time_epoch(),
+                                now_mono_ns,
+                            );
                         }
                         let status =
                             Self::timesync_status_locked(&mut st, leader.as_ref(), now_mono_ns);
@@ -17186,7 +17872,9 @@ impl Router {
                     let resp = decode_timesync_response(pkt)?;
                     let source_quality = st.tracker.as_ref().and_then(|tracker| {
                         match tracker.leader(now_mono_ms, has_usable_time) {
-                            Some(TimeSyncLeader::Remote(remote)) if remote.sender == pkt.sender() => {
+                            Some(TimeSyncLeader::Remote(remote))
+                                if remote.sender == pkt.sender() =>
+                            {
                                 Some(remote.quality())
                             }
                             _ => None,
@@ -17212,7 +17900,8 @@ impl Router {
                         );
                         let epoch = st.epoch.epoch;
                         if steered
-                            && let Some(now_unix_ms) = st.disciplined_clock.read_unix_ms(now_mono_ns)
+                            && let Some(now_unix_ms) =
+                                st.disciplined_clock.read_unix_ms(now_mono_ns)
                             && let Some(remote) = st.remote_sources.get_mut(pkt.sender())
                         {
                             remote.last_sample_mono_ms = now_mono_ms;
@@ -17302,12 +17991,12 @@ impl Router {
                 side_transport: Default::default(),
                 local_services: local_services_enabled.then(|| {
                     Box::new(LocalServicesState {
-                        #[cfg(feature="std")]
-                        managed_registration_epoch:0,
-                        #[cfg(feature="std")]
-                        managed_cache_epoch:0,
                         #[cfg(feature = "std")]
-                        managed_registration_dirty:false,
+                        managed_registration_epoch: 0,
+                        #[cfg(feature = "std")]
+                        managed_cache_epoch: 0,
+                        #[cfg(feature = "std")]
+                        managed_registration_dirty: false,
                         managed_variable_types: ManagedTypes::new(managed_filter.clone()),
                         managed_variable_permissions: Default::default(),
                         managed_variable_latest: Default::default(),
@@ -17395,7 +18084,10 @@ impl Router {
             managed_filter,
             #[cfg(feature = "timesync")]
             timesync: local_services_enabled.then(|| {
-                Box::new(RouterMutex::new(TimeSyncRuntime::new(timesync_cfg, timesync_epoch.clone())))
+                Box::new(RouterMutex::new(TimeSyncRuntime::new(
+                    timesync_cfg,
+                    timesync_epoch.clone(),
+                )))
             }),
             #[cfg(feature = "timesync")]
             timesync_tx_arm: core::sync::atomic::AtomicUsize::new(0),
@@ -17519,8 +18211,13 @@ impl Router {
     /// Whether a name other than `station` that this router knows (address
     /// book or discovery, the names `hostname_for_address_borrowed_locked`
     /// considers) has the compact identity `address`.
-    fn other_name_has_address_locked(st: &RouterInner, address: NodeAddress, station: &str) -> bool {
-        let other = |candidate: &str| candidate != station && sender_address_u32(candidate) == address;
+    fn other_name_has_address_locked(
+        st: &RouterInner,
+        address: NodeAddress,
+        station: &str,
+    ) -> bool {
+        let other =
+            |candidate: &str| candidate != station && sender_address_u32(candidate) == address;
         for route in st.discovery_routes.values() {
             for (announcer, state) in &route.announcers {
                 if other(announcer) {
@@ -17533,7 +18230,9 @@ impl Router {
                 }
             }
         }
-        st.address_book.values().any(|entry| other(entry.hostname.as_ref()))
+        st.address_book
+            .values()
+            .any(|entry| other(entry.hostname.as_ref()))
     }
 
     pub fn address_book(&self) -> Vec<AddressBookEntry> {
@@ -17697,7 +18396,9 @@ impl Router {
         src_port: P2pPort,
         section: &[u8],
     ) -> TelemetryResult<()> {
-        let dst = self.resolve_hostname(hostname).ok_or(TelemetryError::BadArg)?;
+        let dst = self
+            .resolve_hostname(hostname)
+            .ok_or(TelemetryError::BadArg)?;
         self.send_p2p_stream_to_entry(dst, dst_port, src_port, section)
     }
 
@@ -17882,8 +18583,12 @@ impl Router {
             let mut state = self.state.lock();
             #[cfg(feature = "std")]
             state.invalidate_prepared_p2p();
-            state.local_services.as_mut().expect("local services enabled")
-                .p2p_stream_sessions.remove(&stream_id);
+            state
+                .local_services
+                .as_mut()
+                .expect("local services enabled")
+                .p2p_stream_sessions
+                .remove(&stream_id);
         }
         Ok(())
     }
@@ -18143,8 +18848,10 @@ impl Router {
     pub fn remove_side(&self, side: RouterSideId) -> TelemetryResult<()> {
         let now_ms = self.clock.now_ms();
         {
-            #[cfg(not(feature="std"))]
-            if self.side_tx_gate.is_active() {return Err(TelemetryError::Io("side tx busy"));}
+            #[cfg(not(feature = "std"))]
+            if self.side_tx_gate.is_active() {
+                return Err(TelemetryError::Io("side tx busy"));
+            }
             let mut st = self.state.lock();
             if st.reliable_return_routes.values().any(|route| {
                 route.side == side && route.local_admission_token != 0 && route.admission_committing
@@ -18210,9 +18917,11 @@ impl Router {
                 let ty = st.transmit_queue.iter().find_map(|queued| {
                     (RouterInner::local_ordered_side(queued)
                         && matches!(&queued.item, RouterTxItem::ToSide { dst, .. } if *dst == side))
-                        .then_some(queued.accepted_type)
+                    .then_some(queued.accepted_type)
                 });
-                let Some(ty) = ty else { break; };
+                let Some(ty) = ty else {
+                    break;
+                };
                 st.cancel_accepted_type(ty);
             }
             st.refresh_retry_hint();
@@ -18309,7 +19018,11 @@ impl Router {
 
     /// Declare a registered side point to point (or not): see
     /// [`crate::routing_config::SideOptions::point_to_point`].
-    pub fn set_side_point_to_point(&self, side: RouterSideId, enabled: bool) -> TelemetryResult<()> {
+    pub fn set_side_point_to_point(
+        &self,
+        side: RouterSideId,
+        enabled: bool,
+    ) -> TelemetryResult<()> {
         let mut st = self.state.lock();
         let side_ref = st
             .sides
@@ -18322,7 +19035,11 @@ impl Router {
 
     /// Switch a registered side to (or from) compact bundles.
     #[cfg(feature = "compact-bundle")]
-    pub fn set_side_compact_bundle(&self, side: RouterSideId, enabled: bool) -> TelemetryResult<()> {
+    pub fn set_side_compact_bundle(
+        &self,
+        side: RouterSideId,
+        enabled: bool,
+    ) -> TelemetryResult<()> {
         let mut st = self.state.lock();
         let side_ref = st
             .sides
@@ -18652,7 +19369,11 @@ impl Router {
     /// drop a frame owed to those owners alone. The remaining frames are
     /// released in order by `release_ordered_successors`.
     fn retire_ordered_gap_owners_locked(st: &mut RouterInner, gaps: &[(u32, Vec<u64>)]) {
-        let RouterInner { end_to_end_reliable_tx, reliable_exhausted, .. } = st;
+        let RouterInner {
+            end_to_end_reliable_tx,
+            reliable_exhausted,
+            ..
+        } = st;
         end_to_end_reliable_tx.retain(|_, sent| {
             let Some(owners) = sent
                 .ordered_type
@@ -18675,7 +19396,8 @@ impl Router {
                 return true;
             }
             if Self::frozen_owner_count(&sent.data) as u64 > removed {
-                c.silent_owner_completed_ordered = c.silent_owner_completed_ordered.saturating_add(1);
+                c.silent_owner_completed_ordered =
+                    c.silent_owner_completed_ordered.saturating_add(1);
             }
             false
         });
@@ -18691,7 +19413,11 @@ impl Router {
         let mut st = self.state.lock();
         let mut retired = 0;
         let mut completed = Vec::new();
-        let RouterInner { end_to_end_reliable_tx, reliable_exhausted, .. } = &mut *st;
+        let RouterInner {
+            end_to_end_reliable_tx,
+            reliable_exhausted,
+            ..
+        } = &mut *st;
         for (packet_id, sent) in end_to_end_reliable_tx.iter_mut() {
             let protected = Self::item_data_type(&sent.data)
                 .is_ok_and(|ty| crate::type_is_urgent(ty) || *ty.as_str() == *"ABORT");
@@ -18723,9 +19449,15 @@ impl Router {
                     let c = &mut *reliable_exhausted;
                     let ordered = sent.ordered_type.is_some();
                     let (owners_n, frames_n) = if ordered {
-                        (&mut c.silent_owner_retired_ordered, &mut c.silent_owner_completed_ordered)
+                        (
+                            &mut c.silent_owner_retired_ordered,
+                            &mut c.silent_owner_completed_ordered,
+                        )
                     } else {
-                        (&mut c.silent_owner_retired_unordered, &mut c.silent_owner_completed_unordered)
+                        (
+                            &mut c.silent_owner_retired_unordered,
+                            &mut c.silent_owner_completed_unordered,
+                        )
                     };
                     *owners_n = owners_n.saturating_add(removed);
                     // Completed for owners that acknowledged it, not a frame
@@ -18804,7 +19536,10 @@ impl Router {
             return Err(TelemetryError::InvalidType);
         }
         let mut st = self.state.lock();
-        st.local_services.as_mut().expect("local services enabled").note_managed_registration();
+        st.local_services
+            .as_mut()
+            .expect("local services enabled")
+            .note_managed_registration();
         let newly_advertised = st
             .local_services
             .as_mut()
@@ -18835,7 +19570,10 @@ impl Router {
             return Err(TelemetryError::InvalidType);
         }
         let mut st = self.state.lock();
-        st.local_services.as_mut().expect("local services enabled").note_managed_registration();
+        st.local_services
+            .as_mut()
+            .expect("local services enabled")
+            .note_managed_registration();
         let newly_advertised = st
             .local_services
             .as_mut()
@@ -18859,8 +19597,14 @@ impl Router {
 
     pub fn disable_managed_variable(&self, ty: DataType) {
         let mut st = self.state.lock();
-        st.local_services.as_mut().expect("local services enabled").note_managed_registration();
-        st.local_services.as_mut().expect("local services enabled").note_managed_cache();
+        st.local_services
+            .as_mut()
+            .expect("local services enabled")
+            .note_managed_registration();
+        st.local_services
+            .as_mut()
+            .expect("local services enabled")
+            .note_managed_cache();
         let was_advertised = st
             .local_services
             .as_mut()
@@ -18896,10 +19640,14 @@ impl Router {
     /// Returns whether a cached packet was removed. Routers without local
     /// services return `false` without creating local state.
     pub fn invalidate_network_variable_cache(&self, ty: DataType) -> bool {
-        let mut st=self.state.lock();
-        let Some(local)=st.local_services.as_mut() else {return false;};
-        let removed=local.managed_variable_latest.remove(&ty.as_u32()).is_some();
-        if removed {local.note_managed_cache();}
+        let mut st = self.state.lock();
+        let Some(local) = st.local_services.as_mut() else {
+            return false;
+        };
+        let removed = local.managed_variable_latest.remove(&ty.as_u32()).is_some();
+        if removed {
+            local.note_managed_cache();
+        }
         removed
     }
 
@@ -18916,7 +19664,9 @@ impl Router {
             return 0;
         };
         let count = local.managed_variable_latest.len();
-        if count!=0 {local.note_managed_cache();}
+        if count != 0 {
+            local.note_managed_cache();
+        }
         local.managed_variable_latest.clear();
         count
     }
@@ -18928,7 +19678,15 @@ impl Router {
         pkt.validate()?;
         {
             let mut st = self.state.lock();
-            { let local=st.local_services.as_mut().expect("local services enabled"); if !local.managed_variable_types.contains(&pkt.data_type().as_u32()) {local.note_managed_registration();} }
+            {
+                let local = st.local_services.as_mut().expect("local services enabled");
+                if !local
+                    .managed_variable_types
+                    .contains(&pkt.data_type().as_u32())
+                {
+                    local.note_managed_registration();
+                }
+            }
             let newly_advertised = st
                 .local_services
                 .as_mut()
@@ -18960,7 +19718,12 @@ impl Router {
         let ty = pkt.data_type();
         {
             let mut st = self.state.lock();
-            { let local=st.local_services.as_mut().expect("local services enabled"); if !local.managed_variable_types.contains(&ty.as_u32()) {local.note_managed_registration();} }
+            {
+                let local = st.local_services.as_mut().expect("local services enabled");
+                if !local.managed_variable_types.contains(&ty.as_u32()) {
+                    local.note_managed_registration();
+                }
+            }
             st.local_services
                 .as_mut()
                 .expect("local services enabled")
@@ -18976,7 +19739,11 @@ impl Router {
         let item = RouterTxItem::Broadcast(RouterItem::Packet(pkt));
         let side_active = self.side_tx_active();
         #[cfg(all(test, feature = "std"))]
-        managed_order_side_gate_causal::observe(self, "set_managed_side_active", || serde_json::json!({"active":side_active,"item":managed_order_side_gate_causal::item_meta(&item)}));
+        managed_order_side_gate_causal::observe(
+            self,
+            "set_managed_side_active",
+            || serde_json::json!({"active":side_active,"item":managed_order_side_gate_causal::item_meta(&item)}),
+        );
         if side_active {
             return self.tx_queue_item_with_priority(
                 item,
@@ -19007,7 +19774,12 @@ impl Router {
         }
         {
             let mut st = self.state.lock();
-            { let local=st.local_services.as_mut().expect("local services enabled"); if !local.managed_variable_types.contains(&ty.as_u32()) {local.note_managed_registration();} }
+            {
+                let local = st.local_services.as_mut().expect("local services enabled");
+                if !local.managed_variable_types.contains(&ty.as_u32()) {
+                    local.note_managed_registration();
+                }
+            }
             st.local_services
                 .as_mut()
                 .expect("local services enabled")
@@ -20491,8 +21263,7 @@ impl Router {
                     Self::pop_transmit_queue_skipping(&mut st, pick_now, false, &mut busy)
                 };
                 #[cfg(not(feature = "std"))]
-                let work =
-                    Self::pop_transmit_queue_skipping(&mut st, pick_now, false, &mut busy);
+                let work = Self::pop_transmit_queue_skipping(&mut st, pick_now, false, &mut busy);
                 #[cfg(feature = "std")]
                 let work = self.track_queued_tx(&mut st, work);
                 work
@@ -20601,15 +21372,14 @@ impl Router {
             let prologue_now = (!cfg!(feature = "std"))
                 .then(|| pass_now.take().unwrap_or_else(|| self.clock.now_ms()));
             let mut timeouts_done = false;
-            let received_control = crate::memory_admission::allow_drain(
-                self.drain_queued_control_rx_or_timeouts(
+            let received_control =
+                crate::memory_admission::allow_drain(self.drain_queued_control_rx_or_timeouts(
                     start,
                     timeout_ms,
                     expire_at.take(),
                     prologue_now,
                     &mut timeouts_done,
-                ),
-            )?;
+                ))?;
             let mut now = match prologue_now.or_else(|| pass_now.take()) {
                 Some(now) if !received_control => now,
                 _ => self.clock.now_ms(),
@@ -20795,9 +21565,7 @@ impl Router {
         priority_floor: u8,
         turn_flags: u8,
         immediate: bool,
-        reservation: &mut Option<
-            crate::payload_codec::QueueReservation<'_, RouterInner>,
-        >,
+        reservation: &mut Option<crate::payload_codec::QueueReservation<'_, RouterInner>>,
     ) -> TelemetryResult<()> {
         let priority = priority_floor.max(match &item {
             RouterTxItem::ToSide { data, .. } => self.item_service_priority(data)?,
@@ -20880,18 +21648,27 @@ impl Router {
 
     // Initial synchronous sends retain their legacy reporting/error contract;
     // queue workers alone may turn an already accepted refusal into deferral.
-    fn dispatch_queued_item_with_origin(&self, work: TxWork, called_from_queue: bool) -> TelemetryResult<()> {
+    fn dispatch_queued_item_with_origin(
+        &self,
+        work: TxWork,
+        called_from_queue: bool,
+    ) -> TelemetryResult<()> {
         #[cfg(test)]
         test_dispatch_counter::bump();
         #[cfg(all(test, feature = "std"))]
-        managed_order_side_gate_causal::observe(self,"dispatch_queued",|| serde_json::json!({"item":managed_order_side_gate_causal::item_meta(&work.queued.item),"delivery":format!("{:?}",work.queued.delivery_state),"claim":work.claim.map(|c|(c.token,c.ordered,c.side_retry))}));
+        managed_order_side_gate_causal::observe(
+            self,
+            "dispatch_queued",
+            || serde_json::json!({"item":managed_order_side_gate_causal::item_meta(&work.queued.item),"delivery":format!("{:?}",work.queued.delivery_state),"claim":work.claim.map(|c|(c.token,c.ordered,c.side_retry))}),
+        );
         let owed_turn = work.owed_turn;
         let queued = work.queued;
         let local_side_work = RouterInner::local_ordered_side(&queued);
         let parent = (queued.disposable & TX_E2E_CHILD != 0).then_some(queued.deferred_since_ms);
         let since = matches!(
             queued.delivery_state,
-            QueuedDelivery::DeferredOrdered | QueuedDelivery::DeferredUnordered
+            QueuedDelivery::DeferredOrdered
+                | QueuedDelivery::DeferredUnordered
                 | QueuedDelivery::DeferredLocalOrderedSide
         )
         .then_some(queued.deferred_since_ms)
@@ -20923,7 +21700,9 @@ impl Router {
             self.finish_dispatch_turn(owed_turn, &context);
             return if local_side_work && matches!(schema, Ok(false)) {
                 Err(Self::local_ordered_retired())
-            } else { schema.map(|_| ()) };
+            } else {
+                schema.map(|_| ())
+            };
         }
         let mut child_unwind = work.claim.filter(|claim| claim.side_retry).map(|claim| {
             e2e_backpressure::ChildUnwind {
@@ -20933,16 +21712,27 @@ impl Router {
             }
         });
         let mut local_unwind = local_ordered::ClaimUnwind {
-            router: self, claim: work.claim, armed: true, cancel_original: false,
+            router: self,
+            claim: work.claim,
+            armed: true,
+            cancel_original: false,
         };
         #[cfg(all(test, feature = "std"))]
         if local_side_work {
-            managed_order_side_gate_causal::before_local_child_dispatch(self, work.claim.expect("actual local claim"));
+            managed_order_side_gate_causal::before_local_child_dispatch(
+                self,
+                work.claim.expect("actual local claim"),
+            );
         }
         let mut result = if local_side_work {
             self.dispatch_local_side_work(queued.item, &mut context, called_from_queue)
         } else {
-            self.tx_item_impl_with_retry(queued.item, queued.ignore_local, called_from_queue, &mut context)
+            self.tx_item_impl_with_retry(
+                queued.item,
+                queued.ignore_local,
+                called_from_queue,
+                &mut context,
+            )
         };
         if local_side_work {
             local_unwind.armed = false;
@@ -21157,7 +21947,9 @@ impl Router {
                 .saturating_mul(u64::from(runtime_reliable_max_retries()) + 1);
             let waited = now.saturating_sub(since);
             let recheck = now.saturating_add(waited.clamp(1, UNROUTABLE_RECHECK_MAX_MS));
-            recheck.min(since.saturating_add(lifetime)).max(retry_after_ms)
+            recheck
+                .min(since.saturating_add(lifetime))
+                .max(retry_after_ms)
         } else {
             retry_after_ms
         };
@@ -21216,7 +22008,6 @@ impl Router {
     ) -> TelemetryResult<()> {
         self.tx_queue_item_with_flags_at(item, ignore_local, self.clock.now_ms().saturating_add(1))
     }
-
 
     fn tx_queue_item_with_flags_at(
         &self,
@@ -21293,7 +22084,10 @@ impl Router {
         let (opts, handler, gate) = {
             let state = self.state.lock();
             let side_ref = Self::side_ref(&state, side)?;
-            let gate = state.side_transport.get(&side).map(|t| t.tx_callback_gate.clone());
+            let gate = state
+                .side_transport
+                .get(&side)
+                .map(|t| t.tx_callback_gate.clone());
             (side_ref.opts.clone(), side_ref.tx_handler.clone(), gate)
         };
         #[cfg(not(feature = "std"))]
@@ -21307,7 +22101,12 @@ impl Router {
         #[cfg(not(feature = "std"))]
         let guard = self.try_enter_side_tx(side);
         let guard = guard.ok_or(TelemetryError::Io("side tx busy"))?;
-        Ok(SideTxAdmission { side, opts, handler, _guard: guard })
+        Ok(SideTxAdmission {
+            side,
+            opts,
+            handler,
+            _guard: guard,
+        })
     }
 
     #[cfg(feature = "std")]
@@ -21320,7 +22119,11 @@ impl Router {
         let _ = side;
         let result = self.side_tx_activity.try_enter(gate);
         #[cfg(all(test, feature = "std"))]
-        managed_order_side_gate_causal::observe(self, "side_gate", || serde_json::json!({"side":side,"entered":result.is_some()}));
+        managed_order_side_gate_causal::observe(
+            self,
+            "side_gate",
+            || serde_json::json!({"side":side,"entered":result.is_some()}),
+        );
         result
     }
     #[cfg(not(feature = "std"))]
@@ -21458,7 +22261,12 @@ impl Router {
     /// verified first; one record's routing refusal does not drop the rest.
     #[cfg(feature = "compact-bundle")]
     #[inline(never)]
-    fn rx_compact_bundle(&self, bytes: &[u8], side: RouterSideId, queued: bool) -> TelemetryResult<()> {
+    fn rx_compact_bundle(
+        &self,
+        bytes: &[u8],
+        side: RouterSideId,
+        queued: bool,
+    ) -> TelemetryResult<()> {
         // Each canonical frame is rebuilt, with a fresh CRC, from the verified
         // bundle; it needs no second check.
         crate::wire_bundle::unpack_bundle(bytes, &mut |frame| {
@@ -22056,7 +22864,9 @@ impl Router {
         // survives queueing.
         let mut _local_admission_guard = None;
         let packed_frame = match &item.data {
-            RouterItem::Packed(bytes) => Some(wire_format::peek_routing_frame_info_unchecked(bytes.as_ref())),
+            RouterItem::Packed(bytes) => Some(wire_format::peek_routing_frame_info_unchecked(
+                bytes.as_ref(),
+            )),
             RouterItem::Packet(_) => None,
         };
         if crate::memory_admission::supports_work_kinds()
@@ -22095,7 +22905,9 @@ impl Router {
             // A packet from a newer time-base epoch: re-anchor promptly.
             #[cfg(feature = "timesync")]
             match &item.data {
-                RouterItem::Packet(pkt) => self.timesync_note_rx_epoch(pkt.time_epoch(), pkt.timestamp()),
+                RouterItem::Packet(pkt) => {
+                    self.timesync_note_rx_epoch(pkt.time_epoch(), pkt.timestamp())
+                }
                 RouterItem::Packed(_) => {
                     if let Some(env) = packed_routing.as_ref() {
                         self.timesync_note_rx_epoch(env.time_epoch, env.timestamp_ms);
@@ -22120,7 +22932,8 @@ impl Router {
                     if let Some(env) = packed_routing.as_ref()
                         && (is_reliable_type(env.ty) || env.target_senders().len() != 0)
                         && !is_internal_control_type(env.ty)
-                        && let Ok(packet_id) = wire_format::packet_id_from_wire_unchecked(bytes.as_ref())
+                        && let Ok(packet_id) =
+                            wire_format::packet_id_from_wire_unchecked(bytes.as_ref())
                     {
                         match self.begin_reliable_local_admission(src, packet_id)? {
                             Some(guard) => _local_admission_guard = Some(guard),
@@ -22170,27 +22983,54 @@ impl Router {
                         && !self.side_has_multiple_announcers_locked(&st, src, self.clock.now_ms()),
                     {
                         {
-                            if packed_frame.as_ref().and_then(|frame| frame.as_ref().ok())
-                                .is_some_and(|frame| is_bound_network_control(frame.envelope.ty)) {
+                            if packed_frame
+                                .as_ref()
+                                .and_then(|frame| frame.as_ref().ok())
+                                .is_some_and(|frame| is_bound_network_control(frame.envelope.ty))
+                            {
                                 Some(side_ref.tx_handler.clone())
-                            } else { None }
+                            } else {
+                                None
+                            }
                         }
                     },
                 )
             };
 
-            if _opts.reliable_enabled && self.cfg.reliable_enabled() && handler_is_packed
-                && packed_frame.as_ref().and_then(|frame| frame.as_ref().ok()).is_some_and(|frame| {
-                    is_bound_network_control(frame.envelope.ty)
-                        && frame.reliable.is_some_and(|header| header.seq != 0 && header.flags == 0)
-                })
+            if _opts.reliable_enabled
+                && self.cfg.reliable_enabled()
+                && handler_is_packed
+                && packed_frame
+                    .as_ref()
+                    .and_then(|frame| frame.as_ref().ok())
+                    .is_some_and(|frame| {
+                        is_bound_network_control(frame.envelope.ty)
+                            && frame
+                                .reliable
+                                .is_some_and(|header| header.seq != 0 && header.flags == 0)
+                    })
             {
-                let ty = packed_frame.as_ref().expect("packed frame").as_ref().map_err(Clone::clone)?.envelope.ty;
-                let sticky = self.state.lock().reliable_rx.get(&Self::reliable_key(src, ty))
+                let ty = packed_frame
+                    .as_ref()
+                    .expect("packed frame")
+                    .as_ref()
+                    .map_err(Clone::clone)?
+                    .envelope
+                    .ty;
+                let sticky = self
+                    .state
+                    .lock()
+                    .reliable_rx
+                    .get(&Self::reliable_key(src, ty))
                     .is_some_and(|state| state.control_mode == ControlRxMode::BoundReceipt);
                 if !hop_reliable_enabled || sticky {
-                    return self.receive_bound_control(src, ty, bytes, called_from_queue,
-                        _control_binding.as_ref().expect("Schema side owner"));
+                    return self.receive_bound_control(
+                        src,
+                        ty,
+                        bytes,
+                        called_from_queue,
+                        _control_binding.as_ref().expect("Schema side owner"),
+                    );
                 }
             }
 
@@ -22295,8 +23135,14 @@ impl Router {
 
                             if let Some(ack_seq) = ack_old {
                                 #[cfg(all(test, feature = "std"))]
-                                discovery_bootstrap_causal::observe_ack_old(self, src, frame.envelope.ty,
-                                    frame.envelope.source_address, hdr.seq, ack_seq);
+                                discovery_bootstrap_causal::observe_ack_old(
+                                    self,
+                                    src,
+                                    frame.envelope.ty,
+                                    frame.envelope.source_address,
+                                    hdr.seq,
+                                    ack_seq,
+                                );
                                 self.queue_reliable_ack(
                                     src,
                                     frame.envelope.ty,
@@ -22362,17 +23208,26 @@ impl Router {
         // overheard receipt on another side cannot poison its real ingress.
         if let Some(side) = item.src {
             let receipt = match &item.data {
-                RouterItem::Packet(packet) if packet.data_type()==DataType::ReliableAck
-                    && packet.wire_target_senders().len()==2 => Some(packet.clone()),
-                RouterItem::Packed(bytes) if packed_routing.as_ref().is_some_and(|env|
-                    env.ty==DataType::ReliableAck && env.target_senders().len()==2) => {
+                RouterItem::Packet(packet)
+                    if packet.data_type() == DataType::ReliableAck
+                        && packet.wire_target_senders().len() == 2 =>
+                {
+                    Some(packet.clone())
+                }
+                RouterItem::Packed(bytes)
+                    if packed_routing.as_ref().is_some_and(|env| {
+                        env.ty == DataType::ReliableAck && env.target_senders().len() == 2
+                    }) =>
+                {
                     Some(self.unpack_packet_for_role(bytes.as_ref())?)
                 }
                 _ => None,
             };
-            if let Some(receipt)=receipt && Self::is_end_to_end_ack_packet(&receipt) {
-                let packet_id=Self::decode_end_to_end_reliable_ack(receipt.payload())?;
-                if self.retire_bound_control_hop_receipt(side,&receipt,packet_id)? {
+            if let Some(receipt) = receipt
+                && Self::is_end_to_end_ack_packet(&receipt)
+            {
+                let packet_id = Self::decode_end_to_end_reliable_ack(receipt.payload())?;
+                if self.retire_bound_control_hop_receipt(side, &receipt, packet_id)? {
                     return Ok(());
                 }
             }
@@ -22602,7 +23457,8 @@ impl Router {
         let id = wire_format::plain_packet_id(bytes.as_ref(), frame)
             .unwrap_or_else(|| Self::get_hash(&item.data));
         debug_assert_eq!(id, Self::get_hash(&item.data));
-        let plan_key = Self::route_plan_key_for(env, Some(src)).map(|key| (key, self.clock.now_ms()));
+        let plan_key =
+            Self::route_plan_key_for(env, Some(src)).map(|key| (key, self.clock.now_ms()));
         let note_epoch = || {
             #[cfg(feature = "timesync")]
             self.timesync_note_rx_epoch(env.time_epoch, env.timestamp_ms);
@@ -22631,7 +23487,8 @@ impl Router {
         let cached = if duplicate {
             None
         } else {
-            plan_key.and_then(|(key, now_ms)| Self::cached_route_plan_locked(&st, &key, None, now_ms))
+            plan_key
+                .and_then(|(key, now_ms)| Self::cached_route_plan_locked(&st, &key, None, now_ms))
         };
         let queued = match cached {
             Some(side) => {
@@ -22642,20 +23499,23 @@ impl Router {
                 };
                 // Plain transit is always disposable bulk.
                 side.map_or(Ok(()), |dst| {
-                    st.push_transmit_classified(TxQueued {
-                        disposable: TX_FRESH,
-                        item: RouterTxItem::ToSide {
-                            src: Some(src),
-                            dst,
-                            data: item.data.clone(),
+                    st.push_transmit_classified(
+                        TxQueued {
+                            disposable: TX_FRESH,
+                            item: RouterTxItem::ToSide {
+                                src: Some(src),
+                                dst,
+                                data: item.data.clone(),
+                            },
+                            ignore_local: true,
+                            priority,
+                            delivery_state: QueuedDelivery::Untracked,
+                            accepted_type: 0,
+                            deferred_since_ms: 0,
+                            retry_after_ms: 0,
                         },
-                        ignore_local: true,
-                        priority,
-                        delivery_state: QueuedDelivery::Untracked,
-                        accepted_type: 0,
-                        deferred_since_ms: 0,
-                        retry_after_ms: 0,
-                    }, Some(true))
+                        Some(true),
+                    )
                 })
             }
             None => Ok(()),
@@ -22902,8 +23762,9 @@ impl Router {
                     if self.item_targets_local_sender(&item.data)? {
                         self.dispatch_p2p_packet(&pkt)?;
                         if item.src.is_some() {
-                            let packet_id = wire_format::packet_id_from_wire_unchecked(bytes.as_ref())
-                                .unwrap_or_else(|_| pkt.packet_id());
+                            let packet_id =
+                                wire_format::packet_id_from_wire_unchecked(bytes.as_ref())
+                                    .unwrap_or_else(|_| pkt.packet_id());
                             self.queue_end_to_end_reliable_ack_for_packet_id(
                                 packet_id,
                                 pkt.sender(),
@@ -23030,12 +23891,14 @@ impl Router {
                     let packet_id = if let Some(guard) = admission {
                         guard.packet_id
                     } else {
-                        wire_format::packet_id_from_wire_unchecked(bytes.as_ref()).or_else(|_| {
-                            pkt_opt
-                                .as_ref()
-                                .map(Packet::packet_id)
-                                .ok_or(TelemetryError::Unpack("missing packet id"))
-                        })?
+                        wire_format::packet_id_from_wire_unchecked(bytes.as_ref()).or_else(
+                            |_| {
+                                pkt_opt
+                                    .as_ref()
+                                    .map(Packet::packet_id)
+                                    .ok_or(TelemetryError::Unpack("missing packet id"))
+                            },
+                        )?
                     };
                     self.queue_admitted_end_to_end_ack(
                         packet_id,
@@ -23230,7 +24093,10 @@ impl Router {
         }
         // A pending codec preparation (0x01 without 0x10) or a reliable header
         // (0x02) rules plain transit out without parsing.
-        if bytes.first().is_some_and(|flags| flags & 0x11 == 1 || flags & 0x02 != 0) {
+        if bytes
+            .first()
+            .is_some_and(|flags| flags & 0x11 == 1 || flags & 0x02 != 0)
+        {
             return None;
         }
         let frame = wire_format::peek_routing_frame_info_unchecked(bytes.as_ref()).ok()?;
@@ -23278,7 +24144,10 @@ impl Router {
                 return Ok(None);
             }
             let side_ref = Self::side_ref(&st, dst)?;
-            let gate = st.side_transport.get(&dst).map(|t| t.tx_callback_gate.clone());
+            let gate = st
+                .side_transport
+                .get(&dst)
+                .map(|t| t.tx_callback_gate.clone());
             (side_ref.opts.clone(), side_ref.tx_handler.clone(), gate)
         };
         #[cfg(not(feature = "std"))]
@@ -23297,7 +24166,12 @@ impl Router {
         let Some(guard) = guard else {
             return Ok(Some(Err(TelemetryError::Io("side tx busy"))));
         };
-        let admission = SideTxAdmission { side: dst, opts, handler, _guard: guard };
+        let admission = SideTxAdmission {
+            side: dst,
+            opts,
+            handler,
+            _guard: guard,
+        };
         let relayed = src.is_some();
         let packed = matches!(
             admission.handler,
@@ -23348,13 +24222,25 @@ impl Router {
         } else {
             bytes.clone()
         };
-        let frames =
-            self.encode_side_transport_frames_known(side, admission.opts.clone(), send_bytes, Some(false))?;
-        let PackedFrameOutcome { result, attempts_total, sent_bytes } = self.offer_packed_side_frames(
+        let frames = self.encode_side_transport_frames_known(
+            side,
+            admission.opts.clone(),
+            send_bytes,
+            Some(false),
+        )?;
+        let PackedFrameOutcome {
+            result,
+            attempts_total,
+            sent_bytes,
+        } = self.offer_packed_side_frames(
             admission,
             &admission.handler,
             frames,
-            PackedFrameOffer { ty, priority, service },
+            PackedFrameOffer {
+                ty,
+                priority,
+                service,
+            },
             admitted,
         );
         result?;
@@ -23399,12 +24285,7 @@ impl Router {
             let timesync_allowed = ty
                 .map(|ty| {
                     !Self::is_timesync_type(ty)
-                        || Self::timesync_allowed_for_side_locked(
-                            &st,
-                            dst,
-                            ty,
-                            self.clock.now_ms(),
-                        )
+                        || Self::timesync_allowed_for_side_locked(&st, dst, ty, self.clock.now_ms())
                 })
                 .unwrap_or(true);
             #[cfg(not(feature = "timesync"))]
@@ -23460,7 +24341,8 @@ impl Router {
                 let deferred_since = context.since;
                 let ty = Self::item_data_type(&data)?;
 
-                if !called_from_queue && context.claim.is_none()
+                if !called_from_queue
+                    && context.claim.is_none()
                     && self.local_ordered_candidate(&data, ty)?
                 {
                     return self.dispatch_direct_local_ordered(data, ignore_local);
@@ -23481,12 +24363,19 @@ impl Router {
                 // other router-originated frames): it keeps that flag.
                 if !called_from_queue
                     && claim.is_none()
-                    && matches!({
-                        let mode = reliable_mode(ty);
-                        #[cfg(all(test, feature = "std"))]
-                        managed_order_side_gate_causal::observe(self,"original_reliability_decision",|| serde_json::json!({"type":ty.as_u32(),"mode":format!("{mode:?}")}));
-                        mode
-                    }, crate::ReliableMode::Ordered)
+                    && matches!(
+                        {
+                            let mode = reliable_mode(ty);
+                            #[cfg(all(test, feature = "std"))]
+                            managed_order_side_gate_causal::observe(
+                                self,
+                                "original_reliability_decision",
+                                || serde_json::json!({"type":ty.as_u32(),"mode":format!("{mode:?}")}),
+                            );
+                            mode
+                        },
+                        crate::ReliableMode::Ordered
+                    )
                     && self
                         .state
                         .lock()
@@ -23494,11 +24383,17 @@ impl Router {
                         .iter()
                         .any(|queued| RouterInner::ordered_original_type(queued) == Some(ty))
                 {
-                    return self.tx_queue_item_with_flags(RouterTxItem::Broadcast(data), ignore_local);
+                    return self
+                        .tx_queue_item_with_flags(RouterTxItem::Broadcast(data), ignore_local);
                 }
 
                 #[cfg(all(test, feature = "std"))]
-                managed_order_side_gate_causal::after_tail_guard(self, &data, called_from_queue, ignore_local);
+                managed_order_side_gate_causal::after_tail_guard(
+                    self,
+                    &data,
+                    called_from_queue,
+                    ignore_local,
+                );
 
                 self.ensure_e2e_policy_supported_for_type(ty)?;
                 if let RouterItem::Packet(pkt) = &data
@@ -23519,7 +24414,9 @@ impl Router {
                         if claim.is_some() {
                             context.mark_terminal();
                             if called_from_queue {
-                                return Err(TelemetryError::HandlerError("accepted local delivery failed"));
+                                return Err(TelemetryError::HandlerError(
+                                    "accepted local delivery failed",
+                                ));
                             }
                         }
                         return Err(error);
@@ -23640,7 +24537,12 @@ impl Router {
                     && !context.owner_transferred()
                     && self.local_ordered_candidate(&data, ty)?
                 {
-                    return self.dispatch_local_ordered_group(data, &sides, context, called_from_queue);
+                    return self.dispatch_local_ordered_group(
+                        data,
+                        &sides,
+                        context,
+                        called_from_queue,
+                    );
                 }
                 let e2e_parent = context.owner_transferred().then(|| Self::get_hash(&data));
                 #[cfg(feature = "std")]
@@ -23661,7 +24563,11 @@ impl Router {
                         && self.state.lock().ordered_side_retry_queued(side, ordered)
                     {
                         self.queue_ordered_side_retry(
-                            RouterTxItem::ToSide { src: None, dst: side, data: data.clone() },
+                            RouterTxItem::ToSide {
+                                src: None,
+                                dst: side,
+                                data: data.clone(),
+                            },
                             ordered,
                             None,
                             0,
@@ -23718,7 +24624,11 @@ impl Router {
                                 )?;
                             }
                             #[cfg(all(test, feature = "std"))]
-                            managed_order_side_gate_causal::observe(self,"broadcast_side_retry_enqueued",|| serde_json::json!({"data":managed_order_side_gate_causal::data_meta(&data),"e2e_parent":e2e_parent}));
+                            managed_order_side_gate_causal::observe(
+                                self,
+                                "broadcast_side_retry_enqueued",
+                                || serde_json::json!({"data":managed_order_side_gate_causal::data_meta(&data),"e2e_parent":e2e_parent}),
+                            );
                             continue;
                         }
                         match &data {
@@ -23726,7 +24636,9 @@ impl Router {
                                 let _ = self.handle_callback_error(pkt, None, e, called_from_queue);
                             }
                             RouterItem::Packed(bytes) => {
-                                if let Ok(env) = wire_format::peek_envelope_unchecked(bytes.as_ref()) {
+                                if let Ok(env) =
+                                    wire_format::peek_envelope_unchecked(bytes.as_ref())
+                                {
                                     let _ = self.handle_callback_error_from_env(
                                         &env,
                                         None,
@@ -23741,7 +24653,6 @@ impl Router {
                 }
             }
             RouterTxItem::ToSide { src, dst, data } => {
-
                 let egress_service = context.egress_service();
                 let mut data = data;
                 // Plain transit toward one side: routing facts parsed once.
@@ -23749,7 +24660,8 @@ impl Router {
                     && context.claim.is_none()
                     && let RouterItem::Packed(bytes) = &data
                 {
-                    self.plain_side_frame(bytes).map(|frame| (bytes.clone(), frame))
+                    self.plain_side_frame(bytes)
+                        .map(|frame| (bytes.clone(), frame))
                 } else {
                     None
                 };
@@ -23883,7 +24795,9 @@ impl Router {
                                 let _ = self.handle_callback_error(pkt, None, e, called_from_queue);
                             }
                             RouterItem::Packed(bytes) => {
-                                if let Ok(env) = wire_format::peek_envelope_unchecked(bytes.as_ref()) {
+                                if let Ok(env) =
+                                    wire_format::peek_envelope_unchecked(bytes.as_ref())
+                                {
                                     let _ = self.handle_callback_error_from_env(
                                         &env,
                                         None,
@@ -23897,13 +24811,27 @@ impl Router {
                     }
                 }
             }
-            RouterTxItem::ReliableReplay { dst, ty, seq, bytes } => {
+            RouterTxItem::ReliableReplay {
+                dst,
+                ty,
+                seq,
+                bytes,
+            } => {
                 {
                     let mut state = self.state.lock();
-                    let Some(stream) = state.reliable_tx.get_mut(&Self::reliable_key(dst,ty)) else {return Ok(())};
-                    if stream.next_seq == 0 {return Err(TelemetryError::HandlerError("ordered hop stream failed"))}
-                    let Some(sent) = stream.sent.get_mut(&seq) else {return Ok(())};
-                    if !crate::shared_bytes::same_owner(&sent.bytes,&bytes) {return Ok(())}
+                    let Some(stream) = state.reliable_tx.get_mut(&Self::reliable_key(dst, ty))
+                    else {
+                        return Ok(());
+                    };
+                    if stream.next_seq == 0 {
+                        return Err(TelemetryError::HandlerError("ordered hop stream failed"));
+                    }
+                    let Some(sent) = stream.sent.get_mut(&seq) else {
+                        return Ok(());
+                    };
+                    if !crate::shared_bytes::same_owner(&sent.bytes, &bytes) {
+                        return Ok(());
+                    }
                     // Keep queued=true while the callback is outside Core;
                     // concurrent maintenance must not manufacture another replay.
                     sent.queued = true;
@@ -23913,21 +24841,43 @@ impl Router {
                     Ok(owner) => {
                         {
                             let mut state = self.state.lock();
-                            let Some(sent) = state.reliable_tx.get_mut(&Self::reliable_key(dst,ty))
-                                .and_then(|stream| stream.sent.get_mut(&seq)) else {return Ok(())};
-                            if !crate::shared_bytes::same_owner(&sent.bytes,&bytes) {return Ok(())}
-                            if sent.first_offer.pending() {sent.first_offer = FirstHopOffer::Active;}
+                            let Some(sent) = state
+                                .reliable_tx
+                                .get_mut(&Self::reliable_key(dst, ty))
+                                .and_then(|stream| stream.sent.get_mut(&seq))
+                            else {
+                                return Ok(());
+                            };
+                            if !crate::shared_bytes::same_owner(&sent.bytes, &bytes) {
+                                return Ok(());
+                            }
+                            if sent.first_offer.pending() {
+                                sent.first_offer = FirstHopOffer::Active;
+                            }
                         }
-                        self.send_reliable_raw_to_admitted_side(owner,bytes.clone(),false,&mut context.admitted)
-                    },
+                        self.send_reliable_raw_to_admitted_side(
+                            owner,
+                            bytes.clone(),
+                            false,
+                            &mut context.admitted,
+                        )
+                    }
                     Err(error) => Err(error.clone()),
                 };
-                let completion = self.complete_hop_offer(dst,ty,seq,&bytes,&result,true);
+                let completion = self.complete_hop_offer(dst, ty, seq, &bytes, &result, true);
                 match result {
                     Err(error) if Self::is_transient_tx_error(&error) => {
                         completion?;
                         context.mark_refused();
-                        self.tx_queue_item_for_retry(RouterTxItem::ReliableReplay {dst,ty,seq,bytes},true)?;
+                        self.tx_queue_item_for_retry(
+                            RouterTxItem::ReliableReplay {
+                                dst,
+                                ty,
+                                seq,
+                                bytes,
+                            },
+                            true,
+                        )?;
                         return Ok(());
                     }
                     Err(error) => return Err(error),
@@ -24027,7 +24977,8 @@ impl Router {
         if !crc_verified && crate::wire_bundle::is_bundle(bytes) {
             return self.rx_compact_bundle(bytes, side, false);
         }
-        let Some(decoded) = self.decode_side_transport_frame_inner(side, bytes, crc_verified)? else {
+        let Some(decoded) = self.decode_side_transport_frame_inner(side, bytes, crc_verified)?
+        else {
             return Ok(());
         };
         let data = RouterItem::Packed(decoded);
@@ -24578,7 +25529,9 @@ mod queued_schema_identity_tests {
         .unwrap();
         let tx = Router::new_with_clock(RouterConfig::default(), Box::new(|| 0u64));
         let rx = Router::new_with_clock(RouterConfig::default(), Box::new(|| 0u64));
-        let opts = RouterSideOptions::default().with_small_packet_transport(0).with_point_to_point();
+        let opts = RouterSideOptions::default()
+            .with_small_packet_transport(0)
+            .with_point_to_point();
         let a = tx.add_side_packed_with_options("wire", |_| Ok(()), opts.clone());
         let b = rx.add_side_packed_with_options("wire", |_| Ok(()), opts.clone());
         let packet = Packet::new(
@@ -25037,7 +25990,9 @@ fn untemplated_test_node() -> Router {
 }
 #[cfg(all(test, feature = "std"))]
 fn untemplated_test_options() -> RouterSideOptions {
-    RouterSideOptions::default().with_small_packet_transport(64).with_point_to_point()
+    RouterSideOptions::default()
+        .with_small_packet_transport(64)
+        .with_point_to_point()
 }
 #[cfg(all(test, feature = "std"))]
 #[allow(clippy::duplicate_mod)]
@@ -25656,24 +26611,29 @@ mod prepared_p2p;
 pub use prepared_p2p::{P2pAdmission, P2pStreamOperation, P2pTarget, PreparedP2p, TryP2pError};
 
 #[cfg(all(test, feature = "std"))]
-#[path="published_p2p_tuple_causal.rs"]
+#[path = "published_p2p_tuple_causal.rs"]
 mod published_p2p_tuple_causal;
 
 #[cfg(feature = "std")]
 #[path = "router_prepared_queue.rs"]
 mod prepared_queue;
 #[cfg(feature = "std")]
-pub use prepared_queue::{PrepareQueuedPacketFailure, PreparedQueuedPacket, TryPendingTypeError, TryQueuedPacketError};
+pub use prepared_queue::{
+    PrepareQueuedPacketFailure, PreparedQueuedPacket, TryPendingTypeError, TryQueuedPacketError,
+};
 
 #[cfg(all(test, feature = "std"))]
 #[path = "router_topology_binding_tests.rs"]
 mod topology_binding_tests;
 
-#[cfg(feature="std")]
-#[path="router_prepared_managed.rs"]
+#[cfg(feature = "std")]
+#[path = "router_prepared_managed.rs"]
 mod prepared_managed;
-#[cfg(feature="std")]
-pub use prepared_managed::{ManagedBatchPreparationLimits, PrepareManagedBatchFailure, PreparedManagedBatch, TryManagedBatchError, ManagedBatchAccepted};
+#[cfg(feature = "std")]
+pub use prepared_managed::{
+    ManagedBatchAccepted, ManagedBatchPreparationLimits, PrepareManagedBatchFailure,
+    PreparedManagedBatch, TryManagedBatchError,
+};
 
 #[cfg(all(test, feature = "std"))]
 #[path = "tests/discovery_bootstrap_causal.rs"]
@@ -25693,138 +26653,215 @@ mod managed_order_side_gate_causal;
 
 // Explicit Schema receipt state has a finite, charged lifetime. This is a
 // memory-admission estimate, not an allocator reservation/OOM guarantee.
-const CONTROL_RX_TAG_LOGICAL_BYTES: usize = size_of::<u64>() + size_of::<ControlRxMode>() + core::mem::align_of::<u64>() - 1;
-const CONTROL_RX_ROW_LOGICAL_BYTES: usize = size_of::<ReliableRxState>() + size_of::<(RouterSideId,u32)>() + 2 * size_of::<usize>();
+const CONTROL_RX_TAG_LOGICAL_BYTES: usize =
+    size_of::<u64>() + size_of::<ControlRxMode>() + core::mem::align_of::<u64>() - 1;
+const CONTROL_RX_ROW_LOGICAL_BYTES: usize =
+    size_of::<ReliableRxState>() + size_of::<(RouterSideId, u32)>() + 2 * size_of::<usize>();
 
 impl Router {
     fn same_control_side_owner(left: &RouterTxHandlerFn, right: &RouterTxHandlerFn) -> bool {
-        match (left,right) {
-            (RouterTxHandlerFn::Packed(a),RouterTxHandlerFn::Packed(b)) => Arc::ptr_eq(a,b),
-            (RouterTxHandlerFn::PackedWithPriority(a),RouterTxHandlerFn::PackedWithPriority(b)) => Arc::ptr_eq(a,b),
-            (RouterTxHandlerFn::Packet(a),RouterTxHandlerFn::Packet(b)) => Arc::ptr_eq(a,b),
+        match (left, right) {
+            (RouterTxHandlerFn::Packed(a), RouterTxHandlerFn::Packed(b)) => Arc::ptr_eq(a, b),
+            (
+                RouterTxHandlerFn::PackedWithPriority(a),
+                RouterTxHandlerFn::PackedWithPriority(b),
+            ) => Arc::ptr_eq(a, b),
+            (RouterTxHandlerFn::Packet(a), RouterTxHandlerFn::Packet(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
     fn bound_schema_publisher_hash(&self, sender: &str) -> u64 {
-        let numeric = sender.strip_prefix("@addr:").and_then(|value| value.parse::<u32>().ok());
+        let numeric = sender
+            .strip_prefix("@addr:")
+            .and_then(|value| value.parse::<u32>().ok());
         match numeric {
             Some(address) => {
                 let state = self.state.lock();
-                Self::hostname_for_address_borrowed_locked(&state,address).map(Self::sender_hash)
+                Self::hostname_for_address_borrowed_locked(&state, address)
+                    .map(Self::sender_hash)
                     .unwrap_or(u64::from(address))
             }
             None => Self::sender_hash(sender),
         }
     }
-    fn reserve_bound_control_mode(&self, side: RouterSideId, ty: DataType, binding: &RouterTxHandlerFn) -> TelemetryResult<u64> {
+    fn reserve_bound_control_mode(
+        &self,
+        side: RouterSideId,
+        ty: DataType,
+        binding: &RouterTxHandlerFn,
+    ) -> TelemetryResult<u64> {
         let limit = runtime_reliable_max_pending().max(1);
-        if !is_bound_network_control(ty) {return Err(TelemetryError::InvalidType)}
-        let key = Self::reliable_key(side,ty);
+        if !is_bound_network_control(ty) {
+            return Err(TelemetryError::InvalidType);
+        }
+        let key = Self::reliable_key(side, ty);
         let (cold, rows) = {
             let state = self.state.lock();
-            if !Self::same_control_side_owner(&Self::side_ref(&state,side)?.tx_handler,binding) {
+            if !Self::same_control_side_owner(&Self::side_ref(&state, side)?.tx_handler, binding) {
                 return Err(TelemetryError::Io("network control receipt owner changed"));
             }
-            if let Some(row) = state.reliable_rx.get(&key) && row.control_mode != ControlRxMode::HopWindow {
+            if let Some(row) = state.reliable_rx.get(&key)
+                && row.control_mode != ControlRxMode::HopWindow
+            {
                 return Ok(row.control_token);
             }
-            ( !state.reliable_rx.contains_key(&key), state.reliable_rx.len() )
+            (
+                !state.reliable_rx.contains_key(&key),
+                state.reliable_rx.len(),
+            )
         };
         if cold {
             // Conservatively allow split propagation through a balanced tree;
             // probe outside Core, without changing any allocator/provider.
-            let node = size_of::<((RouterSideId,u32),ReliableRxState)>().saturating_mul(11)
+            let node = size_of::<((RouterSideId, u32), ReliableRxState)>()
+                .saturating_mul(11)
                 .saturating_add(size_of::<usize>().saturating_mul(24));
             let levels = (usize::BITS - rows.saturating_add(1).leading_zeros()) as usize + 2;
-            crate::memory_admission::check(node.saturating_mul(levels),node)?;
+            crate::memory_admission::check(node.saturating_mul(levels), node)?;
         }
         let mut state = self.state.lock();
-        if !Self::same_control_side_owner(&Self::side_ref(&state,side)?.tx_handler,binding) {
+        if !Self::same_control_side_owner(&Self::side_ref(&state, side)?.tx_handler, binding) {
             return Err(TelemetryError::Io("network control receipt owner changed"));
         }
-        if let Some(row) = state.reliable_rx.get(&key) && row.control_mode != ControlRxMode::HopWindow {
+        if let Some(row) = state.reliable_rx.get(&key)
+            && row.control_mode != ControlRxMode::HopWindow
+        {
             return Ok(row.control_token);
         }
-        let reserved = state.reliable_rx.iter().filter(|((_,ty),row)| is_bound_network_control(DataType(*ty))
-            && row.control_mode != ControlRxMode::HopWindow).count();
+        let reserved = state
+            .reliable_rx
+            .iter()
+            .filter(|((_, ty), row)| {
+                is_bound_network_control(DataType(*ty))
+                    && row.control_mode != ControlRxMode::HopWindow
+            })
+            .count();
         let live = state.sides.iter().filter(|side| side.is_some()).count();
-        if reserved >= limit.min(live.saturating_mul(2)) { return Err(TelemetryError::Io("network control receipt state full")); }
+        if reserved >= limit.min(live.saturating_mul(2)) {
+            return Err(TelemetryError::Io("network control receipt state full"));
+        }
         let cold = !state.reliable_rx.contains_key(&key);
-        let cost = CONTROL_RX_ROW_LOGICAL_BYTES.saturating_add(usize::from(cold).saturating_mul(CONTROL_RX_TAG_LOGICAL_BYTES));
+        let cost = CONTROL_RX_ROW_LOGICAL_BYTES
+            .saturating_add(usize::from(cold).saturating_mul(CONTROL_RX_TAG_LOGICAL_BYTES));
         if state.shared_queue_bytes_used().saturating_add(cost) > state.memory.max_queue_budget {
             return Err(TelemetryError::Io("memory pressure"));
         }
-        let token = state.local_admission_sequence.checked_add(1)
+        let token = state
+            .local_admission_sequence
+            .checked_add(1)
             .ok_or(TelemetryError::Io("local admission sequence exhausted"))?;
         state.local_admission_sequence = token;
-        let row = self.reliable_rx_state_mut(&mut state,side,ty);
+        let row = self.reliable_rx_state_mut(&mut state, side, ty);
         row.control_mode = ControlRxMode::Reserved;
         row.control_token = token;
         Ok(token)
     }
-    fn receive_bound_control(&self, side: RouterSideId, ty: DataType, bytes: &crate::SharedBytes,
-        called_from_queue: bool, binding: &RouterTxHandlerFn) -> TelemetryResult<()> {
-        let token = self.reserve_bound_control_mode(side,ty,binding)?;
-        let packet_id = crate::shared_bytes::with_slice(bytes,wire_format::packet_id_from_wire)??;
+    fn receive_bound_control(
+        &self,
+        side: RouterSideId,
+        ty: DataType,
+        bytes: &crate::SharedBytes,
+        called_from_queue: bool,
+        binding: &RouterTxHandlerFn,
+    ) -> TelemetryResult<()> {
+        let token = self.reserve_bound_control_mode(side, ty, binding)?;
+        let packet_id = crate::shared_bytes::with_slice(bytes, wire_format::packet_id_from_wire)??;
         let packet = self.unpack_packet_for_role(bytes.as_ref())?;
         packet.validate()?;
         // The full real Schema parser/merge runs on every replay. Invalid data
         // cannot receive a receipt merely because another Schema succeeded.
-        if packet.data_type()!=ty || !is_bound_network_control(ty) {return Err(TelemetryError::InvalidType)}
-        if ty==DataType::DiscoverySchema
-            && sender_address_u32(packet.sender())==sender_address_u32(self.sender_arc().as_ref())
+        if packet.data_type() != ty || !is_bound_network_control(ty) {
+            return Err(TelemetryError::InvalidType);
+        }
+        if ty == DataType::DiscoverySchema
+            && sender_address_u32(packet.sender()) == sender_address_u32(self.sender_arc().as_ref())
         {
             // A valid self-echo is normally ignored by learn. Validate the
             // payload first so that shortcut cannot receipt malformed Schema.
-            #[cfg(feature="std")]
-            let _=discovery::decode_discovery_schema(&packet)?;
-            #[cfg(not(feature="std"))]
-            let _=discovery::decode_schema_changes(packet.payload())?;
+            #[cfg(feature = "std")]
+            let _ = discovery::decode_discovery_schema(&packet)?;
+            #[cfg(not(feature = "std"))]
+            let _ = discovery::decode_schema_changes(packet.payload())?;
         }
-        if ty==DataType::ManagedVariableRequest {
+        if ty == DataType::ManagedVariableRequest {
             // Validate before learn's self-sender fast path; a malformed GET
             // cannot acquire a processing receipt through that shortcut.
-            let _=discovery::decode_managed_variable_request(&packet)?;
+            let _ = discovery::decode_managed_variable_request(&packet)?;
         }
-        let mut get_admitted=false;
-        let handled=self.learn_discovery_packet_with_get_admission(&packet,Some(side),called_from_queue,&mut get_admitted)?;
-        if !handled && ty!=DataType::ManagedVariableRequest {return Err(TelemetryError::InvalidType)}
+        let mut get_admitted = false;
+        let handled = self.learn_discovery_packet_with_get_admission(
+            &packet,
+            Some(side),
+            called_from_queue,
+            &mut get_admitted,
+        )?;
+        if !handled && ty != DataType::ManagedVariableRequest {
+            return Err(TelemetryError::InvalidType);
+        }
         {
-            let state=self.state.lock();
-            if !Self::same_control_side_owner(&Self::side_ref(&state,side)?.tx_handler,binding)
-                || !state.reliable_rx.get(&Self::reliable_key(side,ty))
-                    .is_some_and(|row|row.control_token==token&&row.control_mode!=ControlRxMode::HopWindow)
-            {return Err(TelemetryError::Io("network control receipt owner changed"))}
+            let state = self.state.lock();
+            if !Self::same_control_side_owner(&Self::side_ref(&state, side)?.tx_handler, binding)
+                || !state
+                    .reliable_rx
+                    .get(&Self::reliable_key(side, ty))
+                    .is_some_and(|row| {
+                        row.control_token == token && row.control_mode != ControlRxMode::HopWindow
+                    })
+            {
+                return Err(TelemetryError::Io("network control receipt owner changed"));
+            }
         }
-        let duplicate=self.state.lock().recent_rx.contains(&packet_id);
-        let mut record_processed=true;
+        let duplicate = self.state.lock().recent_rx.contains(&packet_id);
+        let mut record_processed = true;
         if !duplicate {
-            let data=RouterItem::Packet(packet.clone());
-            let forwards=self.should_route_remote(&data,Some(side))?;
+            let data = RouterItem::Packet(packet.clone());
+            let forwards = self.should_route_remote(&data, Some(side))?;
             if !handled && !forwards {
                 // The exact receipt acknowledges ONLY successful network GET
                 // subscription admission, never a value or application action.
-                if !get_admitted {return Ok(())}
+                if !get_admitted {
+                    return Ok(());
+                }
                 // Do not suppress this original if a real writer route appears
                 // before a lost-receipt retry; subscription cooldown stays intact.
-                record_processed=false;
+                record_processed = false;
             }
-            if forwards {self.relay_send(data,Some(side),called_from_queue)?;}
+            if forwards {
+                self.relay_send(data, Some(side), called_from_queue)?;
+            }
         }
-        if record_processed {self.is_duplicate_packet_id(packet_id)?;}
+        if record_processed {
+            self.is_duplicate_packet_id(packet_id)?;
+        }
         let publisher = self.bound_schema_publisher_hash(packet.sender());
-        let ack = self.build_end_to_end_ack_data(packet_id,publisher)?;
+        let ack = self.build_end_to_end_ack_data(packet_id, publisher)?;
         let priority = Self::router_item_priority(&ack)?;
-        self.commit_bound_control_receipt(side,ty,token,binding,ack,priority)
+        self.commit_bound_control_receipt(side, ty, token, binding, ack, priority)
     }
-    fn commit_bound_control_receipt(&self,side:RouterSideId,ty:DataType,token:u64,binding:&RouterTxHandlerFn,
-        ack:RouterItem,priority:u8)->TelemetryResult<()> {
+    fn commit_bound_control_receipt(
+        &self,
+        side: RouterSideId,
+        ty: DataType,
+        token: u64,
+        binding: &RouterTxHandlerFn,
+        ack: RouterItem,
+        priority: u8,
+    ) -> TelemetryResult<()> {
         let mut state = self.state.lock();
-        if !Self::same_control_side_owner(&Self::side_ref(&state,side)?.tx_handler,binding)
-            || !state.reliable_rx.get(&Self::reliable_key(side,ty))
-                .is_some_and(|row| row.control_token == token && row.control_mode != ControlRxMode::HopWindow)
-        { return Err(TelemetryError::Io("network control receipt owner changed")); }
-        let row = state.reliable_rx.get_mut(&Self::reliable_key(side,ty)).expect("checked row");
+        if !Self::same_control_side_owner(&Self::side_ref(&state, side)?.tx_handler, binding)
+            || !state
+                .reliable_rx
+                .get(&Self::reliable_key(side, ty))
+                .is_some_and(|row| {
+                    row.control_token == token && row.control_mode != ControlRxMode::HopWindow
+                })
+        {
+            return Err(TelemetryError::Io("network control receipt owner changed"));
+        }
+        let row = state
+            .reliable_rx
+            .get_mut(&Self::reliable_key(side, ty))
+            .expect("checked row");
         if row.control_mode != ControlRxMode::BoundReceipt {
             // Only this unACKed network-control buffering retires at this explicit mode
             // transition. Numeric expected_seq and all application rows stay intact.
@@ -25835,23 +26872,47 @@ impl Router {
         // Successful queue admission is not a remote delivery claim.
         state.push_transmit(TxQueued {
             disposable: TX_DISPOSABLE,
-            item: RouterTxItem::ToSide { src:None,dst:side,data:ack },
-            ignore_local:true,priority,delivery_state:QueuedDelivery::Untracked,
-            accepted_type:0,deferred_since_ms:0,retry_after_ms:0,
+            item: RouterTxItem::ToSide {
+                src: None,
+                dst: side,
+                data: ack,
+            },
+            ignore_local: true,
+            priority,
+            delivery_state: QueuedDelivery::Untracked,
+            accepted_type: 0,
+            deferred_since_ms: 0,
+            retry_after_ms: 0,
         })
     }
-    fn retire_bound_control_hop_receipt(&self, side: RouterSideId, receipt: &Packet, packet_id: u64) -> TelemetryResult<bool> {
-        if receipt.data_type()!=DataType::ReliableAck || receipt.payload().len()!=8 || receipt.wire_target_senders().len()!=2 {
+    fn retire_bound_control_hop_receipt(
+        &self,
+        side: RouterSideId,
+        receipt: &Packet,
+        packet_id: u64,
+    ) -> TelemetryResult<bool> {
+        if receipt.data_type() != DataType::ReliableAck
+            || receipt.payload().len() != 8
+            || receipt.wire_target_senders().len() != 2
+        {
             return Ok(false);
         }
         let publisher = receipt.wire_target_senders()[1];
-        for ty in [DataType::DiscoverySchema,DataType::ManagedVariableRequest] {
-            if self.retire_bound_control_hop_type(side,ty,publisher,packet_id)? {return Ok(true)}
+        for ty in [DataType::DiscoverySchema, DataType::ManagedVariableRequest] {
+            if self.retire_bound_control_hop_type(side, ty, publisher, packet_id)? {
+                return Ok(true);
+            }
         }
         Ok(false)
     }
-    fn retire_bound_control_hop_type(&self,side:RouterSideId,ty:DataType,publisher:u64,packet_id:u64)->TelemetryResult<bool> {
-        let key = Self::reliable_key(side,ty);
+    fn retire_bound_control_hop_type(
+        &self,
+        side: RouterSideId,
+        ty: DataType,
+        publisher: u64,
+        packet_id: u64,
+    ) -> TelemetryResult<bool> {
+        let key = Self::reliable_key(side, ty);
         let mut cursor = None;
         loop {
             let next = {
@@ -25871,24 +26932,40 @@ impl Router {
                 }
                 next
             };
-            let Some((seq,bytes)) = next else {return Ok(false)};
-            cursor=Some(seq);
+            let Some((seq, bytes)) = next else {
+                return Ok(false);
+            };
+            cursor = Some(seq);
             // CRC/identity/parser and optional arena inspection are OUTSIDE Core.
-            let candidate = crate::shared_bytes::with_slice(&bytes,|wire| {
+            let candidate = crate::shared_bytes::with_slice(&bytes, |wire| {
                 let envelope = wire_format::peek_envelope_unchecked(wire)?;
-                if envelope.ty != ty || wire_format::packet_id_from_wire_unchecked(wire)? != packet_id {
-                    return Ok::<_,TelemetryError>(None);
+                if envelope.ty != ty
+                    || wire_format::packet_id_from_wire_unchecked(wire)? != packet_id
+                {
+                    return Ok::<_, TelemetryError>(None);
                 }
                 Ok(Some(envelope.sender))
             })??;
-            let Some(original_sender) = candidate else {continue};
-            if self.bound_schema_publisher_hash(original_sender.as_ref()) != publisher {continue}
-            let mut state=self.state.lock();
-            let Some(stream)=state.reliable_tx.get_mut(&key) else {return Ok(false)};
-            let Some(row) = stream.sent.get_mut(&seq) else {return Ok(false)};
-            if !crate::shared_bytes::same_owner(&row.bytes,&bytes) {return Ok(false)}
+            let Some(original_sender) = candidate else {
+                continue;
+            };
+            if self.bound_schema_publisher_hash(original_sender.as_ref()) != publisher {
+                continue;
+            }
+            let mut state = self.state.lock();
+            let Some(stream) = state.reliable_tx.get_mut(&key) else {
+                return Ok(false);
+            };
+            let Some(row) = stream.sent.get_mut(&seq) else {
+                return Ok(false);
+            };
+            if !crate::shared_bytes::same_owner(&row.bytes, &bytes) {
+                return Ok(false);
+            }
             if row.first_offer.pending() {
-                if !row.first_offer.active() {return Ok(false)}
+                if !row.first_offer.active() {
+                    return Ok(false);
+                }
                 row.first_offer = FirstHopOffer::AckedActive;
                 return Ok(true);
             }
@@ -25905,72 +26982,136 @@ impl Router {
 }
 
 #[cfg(all(test, feature = "std"))]
-#[path="tests/schema_bound_receipt_tests.rs"]
-mod schema_bound_receipt_tests;
-#[cfg(all(test, feature = "std"))]
-#[path="tests/schema_bound_receipt_relay.rs"]
+#[path = "tests/schema_bound_receipt_relay.rs"]
 mod schema_bound_receipt_relay;
+#[cfg(all(test, feature = "std"))]
+#[path = "tests/schema_bound_receipt_tests.rs"]
+mod schema_bound_receipt_tests;
 
-const fn is_bound_network_control(ty:DataType)->bool {
-    matches!(ty,DataType::DiscoverySchema|DataType::ManagedVariableRequest)
+const fn is_bound_network_control(ty: DataType) -> bool {
+    matches!(
+        ty,
+        DataType::DiscoverySchema | DataType::ManagedVariableRequest
+    )
 }
 #[cfg(all(test, feature = "std"))]
-#[path="tests/network_control_receipt_tests.rs"]
+#[path = "tests/network_control_receipt_tests.rs"]
 mod network_control_receipt_tests;
 
 #[cfg(all(test, feature = "std"))]
-#[path="tests/network_request_periodic_loss.rs"]
+#[path = "tests/network_request_periodic_loss.rs"]
 mod network_request_periodic_loss;
 
 #[cfg(all(test, feature = "std"))]
-#[path="tests/physical_hop_witness.rs"]
+#[path = "tests/physical_hop_witness.rs"]
 mod physical_hop_witness;
 
 #[cfg(all(test, feature = "std"))]
-#[path="tests/hop_first_offer_ownership.rs"]
+#[path = "tests/hop_first_offer_ownership.rs"]
 mod hop_first_offer_ownership;
 
-#[cfg(all(test,feature="std"))]
+#[cfg(all(test, feature = "std"))]
 #[test]
 fn canonical_queued_cost_propagates_max_without_outer_wrap() {
-    let overhead=size_of::<bool>()+size_of::<u8>()+2*size_of::<u64>();
-    assert_eq!(TxQueued::cost_with_item(0),overhead);
-    assert_eq!(TxQueued::cost_with_item(512),512+overhead);
-    assert_eq!(TxQueued::cost_with_item(usize::MAX),usize::MAX);
-    assert_eq!(TxQueued::cost_with_item(usize::MAX-overhead),usize::MAX);
-    assert_eq!(TxQueued::cost_with_item(usize::MAX-overhead+1),usize::MAX);
-    assert_eq!(TxQueued::cost_with_item(usize::MAX-overhead-1),usize::MAX-1);
+    let overhead = size_of::<bool>() + size_of::<u8>() + 2 * size_of::<u64>();
+    assert_eq!(TxQueued::cost_with_item(0), overhead);
+    assert_eq!(TxQueued::cost_with_item(512), 512 + overhead);
+    assert_eq!(TxQueued::cost_with_item(usize::MAX), usize::MAX);
+    assert_eq!(TxQueued::cost_with_item(usize::MAX - overhead), usize::MAX);
+    assert_eq!(
+        TxQueued::cost_with_item(usize::MAX - overhead + 1),
+        usize::MAX
+    );
+    assert_eq!(
+        TxQueued::cost_with_item(usize::MAX - overhead - 1),
+        usize::MAX - 1
+    );
 }
 
 #[cfg(all(test, feature = "std"))]
 #[test]
 fn string_sort_capacity_duplicates_preserve_tracked_budget_and_release() {
-    fn text(value:&str,capacity:usize)->String {let mut out=String::with_capacity(capacity);out.push_str(value);out}
-    fn boards()->Vec<TopologyBoardNode> {vec![TopologyBoardNode {
-        sender_id:"sort-owner".to_string(),reachable_endpoints:Vec::new(),
-        reachable_timesync_sources:vec![text("same",4096),text("é",32),text("same",4),text("",128),text("a",1)],
-        connections:vec![text("peer",8192),text("peer",4),text("sort-owner",32),text("λ",2)],
-    }]}
+    fn text(value: &str, capacity: usize) -> String {
+        let mut out = String::with_capacity(capacity);
+        out.push_str(value);
+        out
+    }
+    fn boards() -> Vec<TopologyBoardNode> {
+        vec![TopologyBoardNode {
+            sender_id: "sort-owner".to_string(),
+            reachable_endpoints: Vec::new(),
+            reachable_timesync_sources: vec![
+                text("same", 4096),
+                text("é", 32),
+                text("same", 4),
+                text("", 128),
+                text("a", 1),
+            ],
+            connections: vec![
+                text("peer", 8192),
+                text("peer", 4),
+                text("sort-owner", 32),
+                text("λ", 2),
+            ],
+        }]
+    }
     crate::tests::ensure_common_test_schema();
-    let mut actual=boards();let mut reference=boards();
+    let mut actual = boards();
+    let mut reference = boards();
     // Exact old pure-value behavior; record-key sorting remains untouched.
-    reference[0].reachable_timesync_sources.sort_unstable();reference[0].reachable_timesync_sources.dedup();
-    reference[0].connections.retain(|p|p!="sort-owner");reference[0].connections.sort_unstable();reference[0].connections.dedup();
-    discovery::normalize_topology_boards(&mut actual);assert_eq!(actual,reference);
-    let expected_state=DiscoverySenderState{topology_boards:Arc::new(reference),..Default::default()};
-    let state=DiscoverySenderState{topology_boards:Arc::new(actual),..Default::default()};
-    let weak=Arc::downgrade(&state.topology_boards);
-    let mut route=DiscoverySideState::default();route.announcers.insert("sort-peer".to_string(),Box::new(state));
-    let mut expected_route=DiscoverySideState::default();expected_route.announcers.insert("sort-peer".to_string(),Box::new(expected_state));
-    let expected_charge=RouterInner::discovery_route_byte_cost(0,&expected_route);
-    let r=Router::new_with_clock(RouterConfig::new([]).with_sender("sort-budget"),Box::new(||0));
-    let mut st=r.state.lock();let schema=crate::config::ordinary_schema_guard().unwrap();
-    let baseline=st.queued_packet_budget_used(&schema);assert!(st.discovery_routes.is_empty());
-    st.discovery_routes.insert(0,route);assert_eq!(st.queued_packet_budget_used(&schema),baseline+expected_charge);
-    assert_eq!(st.discovery_bytes_used(),expected_charge);
-    println!("STRING_CAPACITY tracked_charge={expected_charge} retained_caps={:?}",st.discovery_routes[&0].announcers["sort-peer"].topology_boards[0].reachable_timesync_sources.iter().map(String::capacity).collect::<Vec<_>>());
-    drop(st.discovery_routes.remove(&0));assert!(weak.upgrade().is_none(),"actual retained topology owner and its Strings released");
-    assert_eq!(st.queued_packet_budget_used(&schema),baseline);
+    reference[0].reachable_timesync_sources.sort_unstable();
+    reference[0].reachable_timesync_sources.dedup();
+    reference[0].connections.retain(|p| p != "sort-owner");
+    reference[0].connections.sort_unstable();
+    reference[0].connections.dedup();
+    discovery::normalize_topology_boards(&mut actual);
+    assert_eq!(actual, reference);
+    let expected_state = DiscoverySenderState {
+        topology_boards: Arc::new(reference),
+        ..Default::default()
+    };
+    let state = DiscoverySenderState {
+        topology_boards: Arc::new(actual),
+        ..Default::default()
+    };
+    let weak = Arc::downgrade(&state.topology_boards);
+    let mut route = DiscoverySideState::default();
+    route
+        .announcers
+        .insert("sort-peer".to_string(), Box::new(state));
+    let mut expected_route = DiscoverySideState::default();
+    expected_route
+        .announcers
+        .insert("sort-peer".to_string(), Box::new(expected_state));
+    let expected_charge = RouterInner::discovery_route_byte_cost(0, &expected_route);
+    let r = Router::new_with_clock(
+        RouterConfig::new([]).with_sender("sort-budget"),
+        Box::new(|| 0),
+    );
+    let mut st = r.state.lock();
+    let schema = crate::config::ordinary_schema_guard().unwrap();
+    let baseline = st.queued_packet_budget_used(&schema);
+    assert!(st.discovery_routes.is_empty());
+    st.discovery_routes.insert(0, route);
+    assert_eq!(
+        st.queued_packet_budget_used(&schema),
+        baseline + expected_charge
+    );
+    assert_eq!(st.discovery_bytes_used(), expected_charge);
+    println!(
+        "STRING_CAPACITY tracked_charge={expected_charge} retained_caps={:?}",
+        st.discovery_routes[&0].announcers["sort-peer"].topology_boards[0]
+            .reachable_timesync_sources
+            .iter()
+            .map(String::capacity)
+            .collect::<Vec<_>>()
+    );
+    drop(st.discovery_routes.remove(&0));
+    assert!(
+        weak.upgrade().is_none(),
+        "actual retained topology owner and its Strings released"
+    );
+    assert_eq!(st.queued_packet_budget_used(&schema), baseline);
 }
 
 #[cfg(all(test, feature = "std"))]
@@ -25985,7 +27126,9 @@ mod hop_outage_resync;
 impl Router {
     pub(crate) fn test_hop_history_retired(&self, side: RouterSideId, ty: DataType) -> bool {
         let st = self.state.lock();
-        st.reliable_tx.get(&Self::reliable_key(side, ty)).is_some_and(|tx| tx.next_seq != 0 && tx.sent.is_empty() && tx.sent_order.is_empty())
+        st.reliable_tx
+            .get(&Self::reliable_key(side, ty))
+            .is_some_and(|tx| tx.next_seq != 0 && tx.sent.is_empty() && tx.sent_order.is_empty())
     }
 }
 
@@ -25994,17 +27137,16 @@ impl Router {
 mod packed_offer_sharing_trace;
 
 #[cfg(all(test, feature = "std"))]
-#[path="tests/cold_control_codegen_equivalence.rs"]
+#[path = "tests/cold_control_codegen_equivalence.rs"]
 mod cold_control_codegen_equivalence;
 
-#[cfg(all(test,feature="std"))]
-#[path="tests/unit_retry_sharing_equivalence.rs"]
+#[cfg(all(test, feature = "std"))]
+#[path = "tests/unit_retry_sharing_equivalence.rs"]
 mod unit_retry_sharing_equivalence;
 
 #[path = "router_targeted_packet.rs"]
 mod targeted_packet;
 pub use targeted_packet::{
-    FrozenRecipient, FrozenTargetPacket, PrepareTargetedPacketError,
-    PrepareTargetedPacketErrorKind, MAX_PREPARED_TARGET_RECIPIENTS,
+    FrozenRecipient, FrozenTargetPacket, MAX_PREPARED_TARGET_RECIPIENTS,
+    PrepareTargetedPacketError, PrepareTargetedPacketErrorKind,
 };
-

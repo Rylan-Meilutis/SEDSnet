@@ -59,7 +59,10 @@ fn remember<T: Copy>(list: &mut VecDeque<(u32, T)>, id: u32, value: T) {
 }
 
 fn lookup<T: Copy>(list: &VecDeque<(u32, T)>, id: u32) -> Option<T> {
-    list.iter().rev().find(|(known, _)| *known == id).map(|(_, value)| *value)
+    list.iter()
+        .rev()
+        .find(|(known, _)| *known == id)
+        .map(|(_, value)| *value)
 }
 
 /// Whether `bytes` is a side-transport frame (FULL, COMPACT or CHUNK) rather
@@ -93,7 +96,12 @@ pub struct SideChunk<'a> {
 pub fn side_chunk(bytes: &[u8]) -> Option<SideChunk<'_>> {
     let body = crate::side_transport::checked_chunk_body(bytes).ok()?;
     let (transfer, index, total, header) = crate::side_transport::parse_chunk_header(body).ok()?;
-    Some(SideChunk { transfer: transfer as u16, index, total, payload: &body[header..] })
+    Some(SideChunk {
+        transfer: transfer as u16,
+        index,
+        total,
+        payload: &body[header..],
+    })
 }
 
 /// A chunk frame's header and fragment without checking its CRC32 (for
@@ -104,7 +112,12 @@ pub fn side_chunk_unchecked(bytes: &[u8]) -> Option<SideChunk<'_>> {
     }
     let body = &bytes[1..bytes.len() - wire_format::CRC32_BYTES];
     let (transfer, index, total, header) = crate::side_transport::parse_chunk_header(body).ok()?;
-    Some(SideChunk { transfer: transfer as u16, index, total, payload: &body[header..] })
+    Some(SideChunk {
+        transfer: transfer as u16,
+        index,
+        total,
+        payload: &body[header..],
+    })
 }
 
 /// A FULL template frame's template id and the canonical frame it carries
@@ -116,9 +129,16 @@ pub fn side_full_frame(bytes: &[u8]) -> Option<(u32, alloc::vec::Vec<u8>)> {
 
 /// The template id a FULL or COMPACT frame names (without checking its CRC).
 pub fn side_template_id(bytes: &[u8]) -> Option<u32> {
-    matches!(side_frame_kind(bytes), Some(SIDE_TRANSPORT_KIND_FULL | SIDE_TRANSPORT_KIND_COMPACT))
-        .then(|| crate::side_transport::template_id_and_gen(bytes).ok().map(|(id, _, _)| id))
-        .flatten()
+    matches!(
+        side_frame_kind(bytes),
+        Some(SIDE_TRANSPORT_KIND_FULL | SIDE_TRANSPORT_KIND_COMPACT)
+    )
+    .then(|| {
+        crate::side_transport::template_id_and_gen(bytes)
+            .ok()
+            .map(|(id, _, _)| id)
+    })
+    .flatten()
 }
 
 /// The start of the canonical frame inside the first bytes of a FULL frame
@@ -154,7 +174,10 @@ impl SideFramePeeker {
     /// `header_templates`: the side was configured with header templates
     /// (`SideOptions::header_template_enabled`, e.g. `with_small_packet_transport`).
     pub fn new(header_templates: bool) -> Self {
-        Self { header_templates, ..Self::default() }
+        Self {
+            header_templates,
+            ..Self::default()
+        }
     }
 
     /// Classify one frame the side emitted; None when it cannot be read.
@@ -185,15 +208,20 @@ impl SideFramePeeker {
                 // Kind, template id/generation and base delta precede the
                 // canonical data.
                 let (template, info) = if complete {
-                    let (template, _, _, raw) = crate::side_transport::decode_full_frame(bytes).ok()?;
+                    let (template, _, _, raw) =
+                        crate::side_transport::decode_full_frame(bytes).ok()?;
                     (template, wire_format::peek_frame_info(&raw).ok()?)
                 } else {
-                    let (template, _, mut off) = crate::side_transport::template_id_and_gen(bytes).ok()?;
+                    let (template, _, mut off) =
+                        crate::side_transport::template_id_and_gen(bytes).ok()?;
                     read_uleb128_local(bytes, &mut off).ok()?;
                     // A fragment ends mid-frame: no CRC to strip or check.
                     let mut data = bytes.get(off..)?.to_vec();
                     data.extend_from_slice(&[0; 4]);
-                    (template, wire_format::peek_frame_info_unchecked(&data).ok()?)
+                    (
+                        template,
+                        wire_format::peek_frame_info_unchecked(&data).ok()?,
+                    )
                 };
                 if self.header_templates {
                     remember(&mut self.templates, template, info.envelope.ty);
@@ -218,11 +246,17 @@ impl SideFramePeeker {
                     crate::side_transport::parse_chunk_header(body).ok()?;
                 if index == 0 {
                     let inner = self.peek_frame(&body[header_len..], false)?;
-                    let info = SideFrameInfo { kind: SideFrameKind::Chunk, ..inner };
+                    let info = SideFrameInfo {
+                        kind: SideFrameKind::Chunk,
+                        ..inner
+                    };
                     remember(&mut self.chunks, transfer, info);
                     Some(info)
                 } else {
-                    lookup(&self.chunks, transfer).map(|info| SideFrameInfo { reliable_flags: None, ..info })
+                    lookup(&self.chunks, transfer).map(|info| SideFrameInfo {
+                        reliable_flags: None,
+                        ..info
+                    })
                 }
             }
             _ => None,

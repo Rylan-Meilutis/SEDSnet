@@ -205,7 +205,6 @@ impl<'a> ByteReader<'a> {
     }
 }
 
-
 #[inline]
 fn write_wire_shape(shape: MessageElement, out: &mut Vec<u8>) -> Result<(), TelemetryError> {
     let dt = crate::config::message_data_type_code(shape.data_type());
@@ -428,7 +427,11 @@ fn admitted_data(buf: &[u8]) -> Result<&[u8], TelemetryError> {
 
 #[inline]
 fn frame_data(buf: &[u8], verify: bool) -> Result<&[u8], TelemetryError> {
-    if verify { verify_crc32(buf) } else { admitted_data(buf) }
+    if verify {
+        verify_crc32(buf)
+    } else {
+        admitted_data(buf)
+    }
 }
 
 /// Verify a canonical frame's CRC32 trailer. The router calls this once where
@@ -564,7 +567,9 @@ pub(crate) fn write_reliable_header_encoded(h: ReliableHeader, out: &mut Vec<u8>
 fn read_reliable_header_encoded(r: &mut ByteReader) -> Result<ReliableHeader, TelemetryError> {
     let wire_flags = r.read_bytes(1)?[0];
     if wire_flags
-        & !(RELIABLE_PUBLIC_FLAGS_MASK | RELIABLE_WIRE_FLAG_SEQ_PRESENT | RELIABLE_WIRE_FLAG_ACK_PRESENT)
+        & !(RELIABLE_PUBLIC_FLAGS_MASK
+            | RELIABLE_WIRE_FLAG_SEQ_PRESENT
+            | RELIABLE_WIRE_FLAG_ACK_PRESENT)
         != 0
     {
         return Err(TelemetryError::Unpack("reliable header flags"));
@@ -730,7 +735,10 @@ fn endpoint_list_iter(bytes: &[u8]) -> impl Iterator<Item = DataEndpoint> + '_ {
 fn schema_endpoints_from_type(ty: DataType) -> TelemetryResult<Arc<[DataEndpoint]>> {
     let meta = crate::config::try_get_message_meta(ty).ok_or(TelemetryError::InvalidType)?;
     let schema = meta.endpoints_ref();
-    if schema.windows(2).all(|pair| pair[0].as_u32() < pair[1].as_u32()) {
+    if schema
+        .windows(2)
+        .all(|pair| pair[0].as_u32() < pair[1].as_u32())
+    {
         // Compiled/registered metadata already owns sorted endpoints on hosts;
         // embedded metadata is static. Avoid a temporary Vec in either case.
         #[cfg(feature = "std")]
@@ -746,7 +754,10 @@ fn schema_endpoints_from_type(ty: DataType) -> TelemetryResult<Arc<[DataEndpoint
 
 /// The endpoint set of a parsed header: its explicit IDs, or the schema
 /// default of its type.
-fn endpoints_of_header(header: &FrameHeader<'_>, ty: Option<DataType>) -> TelemetryResult<Arc<[DataEndpoint]>> {
+fn endpoints_of_header(
+    header: &FrameHeader<'_>,
+    ty: Option<DataType>,
+) -> TelemetryResult<Arc<[DataEndpoint]>> {
     match header.endpoint_list {
         Some(bytes) => {
             #[cfg(feature = "std")]
@@ -1019,7 +1030,6 @@ pub(crate) struct E2eSealConfig {
     pub key_id: u32,
 }
 
-
 fn pack_packet_inner_with_contract(
     pkt: &Packet,
     reliable: Option<ReliableHeader>,
@@ -1099,7 +1109,8 @@ pub(crate) fn payload_encoding_for_side(
         return Ok(None);
     }
     let header_len = header.payload_off;
-    if logical > max_decoded_bytes || logical > isize::MAX as usize - header_len - CRC32_BYTES - 10 {
+    if logical > max_decoded_bytes || logical > isize::MAX as usize - header_len - CRC32_BYTES - 10
+    {
         if !compressed {
             return Ok(None);
         }
@@ -1224,7 +1235,12 @@ fn packet_endpoints_explicit(
 /// Encoded size of the endpoint field (count and IDs) for `eps`.
 fn endpoint_field_size(eps: &[DataEndpoint]) -> usize {
     let count = unique_sorted_endpoints(eps).count();
-    endpoint_list_size(eps) + if count == 1 { 0 } else { uleb128_size(count as u64) }
+    endpoint_list_size(eps)
+        + if count == 1 {
+            0
+        } else {
+            uleb128_size(count as u64)
+        }
 }
 
 fn with_packet_frame_parts<T>(
@@ -1280,7 +1296,11 @@ fn with_packet_frame_parts<T>(
         + endpoint_bytes
         + contract_len
         + reliable_len
-        + if sized { uleb128_size(pkt.data_size() as u64) } else { 0 }
+        + if sized {
+            uleb128_size(pkt.data_size() as u64)
+        } else {
+            0
+        }
         + payload_wire.len()
         + CRC32_BYTES;
     let capacity = capacity
@@ -1316,7 +1336,11 @@ fn with_packet_frame_parts<T>(
         flags |= FLAG_PACKET_NONCE;
     }
     if endpoints_explicit {
-        flags |= if nep_unique == 1 { ENDPOINTS_ONE } else { ENDPOINTS_LIST };
+        flags |= if nep_unique == 1 {
+            ENDPOINTS_ONE
+        } else {
+            ENDPOINTS_LIST
+        };
     }
     if reliable.is_some() {
         flags |= FLAG_RELIABLE_HEADER_PRESENT;
@@ -1610,13 +1634,17 @@ impl Iterator for RoutingEndpointIter<'_> {
             self.list_offset = reader.off;
             return endpoint;
         }
-        let next = self.envelope.schema_endpoints.as_ref().and_then(|endpoints| {
-            endpoints
-                .iter()
-                .copied()
-                .filter(|ep| self.previous.is_none_or(|previous| *ep > previous))
-                .min()
-        });
+        let next = self
+            .envelope
+            .schema_endpoints
+            .as_ref()
+            .and_then(|endpoints| {
+                endpoints
+                    .iter()
+                    .copied()
+                    .filter(|ep| self.previous.is_none_or(|previous| *ep > previous))
+                    .min()
+            });
         self.previous = next;
         self.finished = next.is_none();
         next
@@ -1732,7 +1760,9 @@ fn routing_parts(data: &[u8]) -> TelemetryResult<(RoutingEnvelope<'_>, FrameHead
         time_epoch: header.time_epoch,
         wire_shape: derived.wire_shape,
         is_reliable: header.flags & FLAG_RELIABLE_HEADER_PRESENT != 0,
-        targets: data.get(start..start + len).ok_or(TelemetryError::Unpack("short buffer"))?,
+        targets: data
+            .get(start..start + len)
+            .ok_or(TelemetryError::Unpack("short buffer"))?,
         has_reliable_header: derived.has_reliable_header,
     };
     Ok((envelope, header))
@@ -1922,7 +1952,12 @@ pub(crate) fn framed_packet_id(buf: &[u8], frame: &RoutingFrameInfo<'_>) -> Opti
 }
 
 /// The packet ID hash: exactly as `Packet::packet_id()` computes it.
-fn packet_identity_hash(envelope: &RoutingEnvelope<'_>, nonce: u16, dsz: usize, payload: &[u8]) -> u64 {
+fn packet_identity_hash(
+    envelope: &RoutingEnvelope<'_>,
+    nonce: u16,
+    dsz: usize,
+    payload: &[u8],
+) -> u64 {
     let mut h: u64 = 0x9E37_79B9_7F4A_7C15;
 
     // Compact source address.
@@ -2219,9 +2254,13 @@ pub(crate) fn reliable_header_span(
         return Err(TelemetryError::Unpack("short prelude"));
     }
     let header = parse_frame_header(&buf[..buf.len() - CRC32_BYTES])?;
-    Ok(header
-        .reliable
-        .map(|hdr| (header.reliable_off, header.payload_off - header.reliable_off, hdr)))
+    Ok(header.reliable.map(|hdr| {
+        (
+            header.reliable_off,
+            header.payload_off - header.reliable_off,
+            hdr,
+        )
+    }))
 }
 
 /// Rewrite the reliable header in-place and refresh the frame CRC32.
@@ -2358,7 +2397,11 @@ pub fn packet_wire_size(pkt: &Packet) -> usize {
         + endpoint_len
         + contract_len
         + reliable_len
-        + if compressed { uleb128_size(pkt.data_size() as u64) } else { 0 }
+        + if compressed {
+            uleb128_size(pkt.data_size() as u64)
+        } else {
+            0
+        }
         + payload_wire.len()
         + CRC32_BYTES
 }
@@ -2413,7 +2456,12 @@ fn packet_id_from_data(data: &[u8]) -> Result<u64, TelemetryError> {
         }
         payload_wire
     };
-    Ok(packet_identity_hash(&envelope, header.nonce, dsz, payload_bytes))
+    Ok(packet_identity_hash(
+        &envelope,
+        header.nonce,
+        dsz,
+        payload_bytes,
+    ))
 }
 
 mod payload_compression {
@@ -2492,7 +2540,6 @@ mod envelope_memo_tests {
         remove_data_type,
     };
 
-
     fn endpoint(name: &str) -> DataEndpoint {
         DataEndpoint::try_named(name).unwrap_or_else(|| {
             register_endpoint_with_description(name, "memo test endpoint", false).unwrap()
@@ -2526,7 +2573,11 @@ mod envelope_memo_tests {
         };
         assert_eq!(owned(&first), uncached);
         assert_eq!(owned(&first), uncached, "second parse is a memo hit");
-        assert_eq!(owned(&copy), uncached, "content, not buffer identity, is the key");
+        assert_eq!(
+            owned(&copy),
+            uncached,
+            "content, not buffer identity, is the key"
+        );
         let info = peek_routing_frame_info_unchecked(&copy).unwrap();
         assert_eq!(info.envelope.into_owned(), uncached);
         assert_eq!(packet_id_from_wire(&copy).unwrap(), pkt.packet_id());
@@ -2582,12 +2633,22 @@ mod envelope_memo_tests {
         )
         .unwrap();
         let after = crate::config::schema_generation();
-        assert!(after.wrapping_sub(before) >= 1, "registration advances the schema generation");
-        assert!(envelope_memo::lookup(data, after).is_none(), "a stale entry was reused");
+        assert!(
+            after.wrapping_sub(before) >= 1,
+            "registration advances the schema generation"
+        );
+        assert!(
+            envelope_memo::lookup(data, after).is_none(),
+            "a stale entry was reused"
+        );
         assert_eq!(owned(&bytes).timestamp_ms, 9_876);
         let removed = crate::config::schema_generation();
         assert!(remove_data_type(id).unwrap());
-        assert_ne!(crate::config::schema_generation(), removed, "removal advances it too");
+        assert_ne!(
+            crate::config::schema_generation(),
+            removed,
+            "removal advances it too"
+        );
     }
 }
 
@@ -2620,7 +2681,11 @@ mod endpoint_decode_tests {
             let pkt = plain.clone().with_time_epoch(epoch);
             let bytes = pack_packet(&pkt);
             assert_ne!(bytes[0] & FLAG_TIME_EPOCH, 0);
-            assert_eq!(bytes[0] & FLAG_WIRE_CONTRACT, 0, "an epoch alone is no contract");
+            assert_eq!(
+                bytes[0] & FLAG_WIRE_CONTRACT,
+                0,
+                "an epoch alone is no contract"
+            );
             assert_eq!(bytes.len(), packet_wire_size(&pkt));
             let back = unpack_packet(&bytes).unwrap();
             assert_eq!(back.time_epoch(), epoch);
@@ -2641,7 +2706,11 @@ mod endpoint_decode_tests {
             100,
             1,
             Arc::from(42u64.to_le_bytes()),
-            Some(MessageElement::Static(2, crate::MessageDataType::UInt32, crate::MessageClass::Data)),
+            Some(MessageElement::Static(
+                2,
+                crate::MessageDataType::UInt32,
+                crate::MessageClass::Data,
+            )),
             Arc::from([123u64, 456]),
         )
         .unwrap()
@@ -2669,7 +2738,10 @@ mod endpoint_decode_tests {
             let a2 = pack_packet(&plain.clone().with_time_epoch(3).with_nonce(78));
             let bundle = crate::wire_bundle::pack_bundle(&[&a, &a2, &d, &b, &a]).unwrap();
             let frames = crate::wire_bundle::unpack_bundle_frames(&bundle).unwrap();
-            assert_eq!(frames, vec![a.to_vec(), a2.to_vec(), d.to_vec(), b.to_vec(), a.to_vec()]);
+            assert_eq!(
+                frames,
+                vec![a.to_vec(), a2.to_vec(), d.to_vec(), b.to_vec(), a.to_vec()]
+            );
         }
         // The side transport reads past an epoch-only contract.
         for frame in [&a, &d] {
@@ -2679,9 +2751,17 @@ mod endpoint_decode_tests {
         // The epoch follows the type and source: one byte below epoch 128.
         let c = pack_packet(&plain);
         let one = pack_packet(&plain.clone().with_time_epoch(1));
-        assert_eq!(one.len(), c.len() + 1, "a step costs one byte below epoch 128");
-        assert_eq!(pack_packet(&plain.clone().with_time_epoch(128)).len(), c.len() + 2);
-        let at = 1 + uleb128_size(u64::from(DataType::TimeSyncAnnounce.as_u32()))
+        assert_eq!(
+            one.len(),
+            c.len() + 1,
+            "a step costs one byte below epoch 128"
+        );
+        assert_eq!(
+            pack_packet(&plain.clone().with_time_epoch(128)).len(),
+            c.len() + 2
+        );
+        let at = 1
+            + uleb128_size(u64::from(DataType::TimeSyncAnnounce.as_u32()))
             + uleb128_size(u64::from(sender_address_u32("GS")));
         assert_eq!(one[at], 1);
         // A present zero epoch is malformed.
@@ -2754,7 +2834,11 @@ mod endpoint_decode_tests {
         let mut overlong = [0xffu8; 1024];
         overlong[0] = 0x1f;
         assert_eq!(scheduling_type(&overlong), None);
-        assert_eq!(scheduling_type(&[0x60, 1]), None, "side-transport kinds have no type");
+        assert_eq!(
+            scheduling_type(&[0x60, 1]),
+            None,
+            "side-transport kinds have no type"
+        );
         assert_eq!(scheduling_type(&[]), None);
         let unknown_prefix = [0, 0xff, 0xff, 0xff, 0xff, 0x0f];
         assert_eq!(scheduling_type(&unknown_prefix), Some(DataType(u32::MAX)));
@@ -2885,11 +2969,16 @@ mod endpoint_decode_tests {
         crate::tests::ensure_common_test_schema();
         let two = [DataEndpoint::named("SD_CARD"), DataEndpoint::named("RADIO")];
         for eps in [&two[..1], &two[..]] {
-            let pkt = Packet::from_f32_slice(DataType::named("GPS_DATA"), &[1.0, 2.0, 3.0], eps, 5).unwrap();
+            let pkt = Packet::from_f32_slice(DataType::named("GPS_DATA"), &[1.0, 2.0, 3.0], eps, 5)
+                .unwrap();
             let bytes = pack_packet(&pkt);
             assert_eq!(
                 bytes[0] & FLAG_ENDPOINTS_MASK,
-                if eps.len() == 1 { ENDPOINTS_ONE } else { ENDPOINTS_LIST }
+                if eps.len() == 1 {
+                    ENDPOINTS_ONE
+                } else {
+                    ENDPOINTS_LIST
+                }
             );
             assert_eq!(bytes.len(), packet_wire_size(&pkt));
             let back = unpack_packet(&bytes).unwrap();
@@ -2897,7 +2986,9 @@ mod endpoint_decode_tests {
             assert_eq!(packet_id_from_wire(&bytes).unwrap(), pkt.packet_id());
         }
         // A counted list of one ID is not canonical (0x20 encodes it).
-        let pkt = Packet::from_f32_slice(DataType::named("GPS_DATA"), &[1.0, 2.0, 3.0], &two[..1], 5).unwrap();
+        let pkt =
+            Packet::from_f32_slice(DataType::named("GPS_DATA"), &[1.0, 2.0, 3.0], &two[..1], 5)
+                .unwrap();
         let bytes = pack_packet(&pkt);
         let data = &bytes[..bytes.len() - 4];
         let header = parse_frame_header(data).unwrap();

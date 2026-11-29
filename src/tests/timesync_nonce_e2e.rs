@@ -19,7 +19,15 @@ fn data_packet(nonce: u16) -> Packet {
         10,
     )
     .unwrap();
-    Packet::new_with_nonce(ty, &[endpoint], "HOST", 1_793_000_000_000, nonce, Arc::from(vec![b'A'; 24])).unwrap()
+    Packet::new_with_nonce(
+        ty,
+        &[endpoint],
+        "HOST",
+        1_793_000_000_000,
+        nonce,
+        Arc::from(vec![b'A'; 24]),
+    )
+    .unwrap()
 }
 
 /// The nonce of a canonical frame, read from its header.
@@ -45,13 +53,29 @@ fn sealing_router() -> Router {
 fn sealed_packets_keep_their_full_nonce_and_time_sync_is_never_sealed() {
     let router = sealing_router();
     for nonce in [0xBEEFu16, 0xFFFF, 0x4001] {
-        let sealed = router.pack_packet_for_router(&data_packet(nonce), None).unwrap();
+        let sealed = router
+            .pack_packet_for_router(&data_packet(nonce), None)
+            .unwrap();
         assert_ne!(sealed[0] & 0x10, 0, "sealed");
-        assert_eq!(wire_nonce(&sealed), Some(nonce), "a sealed packet keeps its full nonce");
+        assert_eq!(
+            wire_nonce(&sealed),
+            Some(nonce),
+            "a sealed packet keeps its full nonce"
+        );
     }
-    for ty in [DataType::TimeSyncAnnounce, DataType::TimeSyncRequest, DataType::TimeSyncResponse] {
-        let words: &[u64] = if ty == DataType::TimeSyncResponse { &[1, 2, 3, 4] } else { &[1, 2] };
-        let pkt = router.timesync_packet(ty, words, 1_793_000_000_000, 1).unwrap();
+    for ty in [
+        DataType::TimeSyncAnnounce,
+        DataType::TimeSyncRequest,
+        DataType::TimeSyncResponse,
+    ] {
+        let words: &[u64] = if ty == DataType::TimeSyncResponse {
+            &[1, 2, 3, 4]
+        } else {
+            &[1, 2]
+        };
+        let pkt = router
+            .timesync_packet(ty, words, 1_793_000_000_000, 1)
+            .unwrap();
         assert!((128..=16_383).contains(&pkt.nonce()));
         // The router never seals time sync, even when it seals everything else.
         let frame = router.pack_packet_for_router(&pkt, None).unwrap();
@@ -79,10 +103,22 @@ fn time_sync_nonces_do_not_repeat_within_their_cycle() {
     let router = sealing_router();
     let mut seen = std::collections::HashMap::new();
     for i in 0..40_000u32 {
-        let pkt = router.timesync_packet(DataType::TimeSyncResponse, &[u64::from(i), 2, 3, 4], 1_793_000_000_000, 1).unwrap();
+        let pkt = router
+            .timesync_packet(
+                DataType::TimeSyncResponse,
+                &[u64::from(i), 2, 3, 4],
+                1_793_000_000_000,
+                1,
+            )
+            .unwrap();
         let key = (pkt.data_type().as_u32(), pkt.timestamp(), pkt.nonce());
         if let Some(prev) = seen.insert(key, i) {
-            assert!(i - prev >= 16_256, "nonce {} reused after {} packets", pkt.nonce(), i - prev);
+            assert!(
+                i - prev >= 16_256,
+                "nonce {} reused after {} packets",
+                pkt.nonce(),
+                i - prev
+            );
         }
     }
 }

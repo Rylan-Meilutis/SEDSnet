@@ -1185,16 +1185,28 @@ fn retry_clock_starts_when_the_write_drains_not_at_handoff() {
     for _ in 0..hold / 10 {
         step();
     }
-    assert_eq!(leases.lock().unwrap().len(), 1, "no replay while the first copy is held");
+    assert_eq!(
+        leases.lock().unwrap().len(),
+        1,
+        "no replay while the first copy is held"
+    );
     first.report_drained().unwrap();
     for _ in 0..interval / 10 - 2 {
         step();
-        assert_eq!(leases.lock().unwrap().len(), 1, "replay before drain + retry interval");
+        assert_eq!(
+            leases.lock().unwrap().len(),
+            1,
+            "replay before drain + retry interval"
+        );
     }
     for _ in 0..4 {
         step();
     }
-    assert_eq!(leases.lock().unwrap().len(), 2, "one replay after drain + retry interval");
+    assert_eq!(
+        leases.lock().unwrap().len(),
+        2,
+        "one replay after drain + retry interval"
+    );
 }
 #[test]
 fn urgent_sends_keep_the_handoff_retry_clock_while_held() {
@@ -1215,27 +1227,56 @@ fn urgent_sends_keep_the_handoff_retry_clock_while_held() {
     for _ in 0..interval / 10 - 1 {
         step();
     }
-    assert_eq!(leases.lock().unwrap().len(), 1, "no replay before one interval");
+    assert_eq!(
+        leases.lock().unwrap().len(),
+        1,
+        "no replay before one interval"
+    );
     for _ in 0..3 {
         step();
     }
     let replays = leases.lock().unwrap().len();
     assert!(crate::set_type_scheduling_class(f.ty, 1));
-    assert_eq!(replays, 2, "a held urgent copy replays one interval after handoff");
+    assert_eq!(
+        replays, 2,
+        "a held urgent copy replays one interval after handoff"
+    );
 }
 #[test]
 fn application_can_complete_a_pending_send_but_never_an_urgent_one() {
     let (f, _t, leases) = tracked_fixture(true);
     publish(&f);
-    let id = *f.router.state.lock().end_to_end_reliable_tx.keys().next().unwrap();
+    let id = *f
+        .router
+        .state
+        .lock()
+        .end_to_end_reliable_tx
+        .keys()
+        .next()
+        .unwrap();
     // Urgent (ABORT-class) sends are never completed by the application.
     assert!(crate::set_type_scheduling_class(f.ty, -1));
-    assert_eq!(f.router.complete_reliable(id), Err(TelemetryError::PermissionDenied));
-    assert!(f.router.state.lock().end_to_end_reliable_tx.contains_key(&id));
+    assert_eq!(
+        f.router.complete_reliable(id),
+        Err(TelemetryError::PermissionDenied)
+    );
+    assert!(
+        f.router
+            .state
+            .lock()
+            .end_to_end_reliable_tx
+            .contains_key(&id)
+    );
     assert!(crate::set_type_scheduling_class(f.ty, 1));
     // Proof of delivery from elsewhere: retries stop.
     assert_eq!(f.router.complete_reliable(id), Ok(true));
-    assert!(!f.router.state.lock().end_to_end_reliable_tx.contains_key(&id));
+    assert!(
+        !f.router
+            .state
+            .lock()
+            .end_to_end_reliable_tx
+            .contains_key(&id)
+    );
     assert_eq!(f.router.complete_reliable(id), Ok(false));
     let first = leases.lock().unwrap()[0].clone();
     assert_eq!(first.try_start(), WriteStart::Ready);
@@ -1243,5 +1284,9 @@ fn application_can_complete_a_pending_send_but_never_an_urgent_one() {
     let before = leases.lock().unwrap().len();
     next_tracked_retry(&f);
     next_tracked_retry(&f);
-    assert_eq!(leases.lock().unwrap().len(), before, "a completed send is not replayed");
+    assert_eq!(
+        leases.lock().unwrap().len(),
+        before,
+        "a completed send is not replayed"
+    );
 }

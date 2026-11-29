@@ -7,8 +7,8 @@
 //! - Maintains partial or complete network time assembled from one or more sources.
 //! - Provides a slewed clock that converges toward sampled network time without hard jumps.
 
-use alloc::boxed::Box;
 use crate::OrdMap;
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem::size_of;
@@ -185,7 +185,11 @@ impl TimeSyncQuality {
 /// Encodes a qualified announce priority word.
 pub fn encode_timesync_priority(quality: TimeSyncQuality) -> u64 {
     QUALITY_MARKER
-        | if quality.anchored { 0 } else { QUALITY_UNANCHORED }
+        | if quality.anchored {
+            0
+        } else {
+            QUALITY_UNANCHORED
+        }
         | (quality.priority.min(QUALITY_PRIORITY_MAX) << QUALITY_PRIORITY_SHIFT)
         | (u64::from(quality.stratum.min(TIMESYNC_MAX_STRATUM)) << QUALITY_STRATUM_SHIFT)
         | u64::from(quality.upstream)
@@ -198,7 +202,11 @@ pub fn decode_timesync_quality(priority: u64, time_ms: u64) -> TimeSyncQuality {
     if priority & QUALITY_MARKER == 0 {
         return TimeSyncQuality {
             anchored: plausible,
-            stratum: if plausible { TIMESYNC_LEGACY_STRATUM } else { 0 },
+            stratum: if plausible {
+                TIMESYNC_LEGACY_STRATUM
+            } else {
+                0
+            },
             priority,
             upstream: 0,
         };
@@ -508,8 +516,11 @@ impl SlewedNetworkClock {
         {
             return pending;
         }
-        let max_adjust =
-            crate::timesync_discipline::mul_div_pow10(elapsed_ns, i64::from(self.slew_ppm), 1_000_000);
+        let max_adjust = crate::timesync_discipline::mul_div_pow10(
+            elapsed_ns,
+            i64::from(self.slew_ppm),
+            1_000_000,
+        );
         pending.clamp(-max_adjust, max_adjust)
     }
 
@@ -517,7 +528,9 @@ impl SlewedNetworkClock {
         if !self.initialized {
             return None;
         }
-        let elapsed = now_mono_ns.saturating_sub(self.anchor_mono_ns).min(i64::MAX as u64) as i64;
+        let elapsed = now_mono_ns
+            .saturating_sub(self.anchor_mono_ns)
+            .min(i64::MAX as u64) as i64;
         let rate = if self.rate_ppb == 0 {
             0
         } else {
@@ -544,7 +557,8 @@ impl SlewedNetworkClock {
 
     /// `read_unix_ms(now_mono_ns).is_some()` without the millisecond division.
     pub(crate) fn has_unix_time(&self, now_mono_ns: u64) -> bool {
-        self.read_ns(now_mono_ns).is_some_and(|unix_ns| unix_ns >= 0)
+        self.read_ns(now_mono_ns)
+            .is_some_and(|unix_ns| unix_ns >= 0)
     }
 
     /// Reads the clock at a monotonic instant that may precede the current
@@ -555,7 +569,11 @@ impl SlewedNetworkClock {
         }
         let before = (self.anchor_mono_ns - mono_ns).min(i64::MAX as u64) as i64;
         let anchor = self.read_ns(self.anchor_mono_ns)?;
-        Some(anchor - before - crate::timesync_discipline::mul_div(before, self.rate_ppb, 1_000_000_000))
+        Some(
+            anchor
+                - before
+                - crate::timesync_discipline::mul_div(before, self.rate_ppb, 1_000_000_000),
+        )
     }
 
     /// Correction still to be slewed out at `now_mono_ns`, ns (signed:
@@ -564,7 +582,9 @@ impl SlewedNetworkClock {
         if !self.initialized {
             return 0;
         }
-        let elapsed = now_mono_ns.saturating_sub(self.anchor_mono_ns).min(i64::MAX as u64) as i64;
+        let elapsed = now_mono_ns
+            .saturating_sub(self.anchor_mono_ns)
+            .min(i64::MAX as u64) as i64;
         self.pending_adjust_ns - self.applied_slew(elapsed)
     }
 
@@ -642,7 +662,10 @@ impl SlewedNetworkClock {
 
     /// Steers the clock toward a target Unix millisecond reading at the configured slew rate.
     pub fn steer_unix_ms(&mut self, now_mono_ns: u64, target_unix_ms: u64) {
-        self.steer_unix_ns(now_mono_ns, clamp_unix_ns(i128::from(target_unix_ms) * 1_000_000));
+        self.steer_unix_ns(
+            now_mono_ns,
+            clamp_unix_ns(i128::from(target_unix_ms) * 1_000_000),
+        );
     }
 }
 
@@ -681,14 +704,21 @@ pub fn encode_utc_report_word(offset_us: i64, error_code: u8, cookie: u16) -> Op
         return None;
     }
     let offset = (offset_us as u64) & ((1 << UTC_REPORT_OFFSET_BITS) - 1);
-    Some(offset | (u64::from(error_code & 0x7F) << UTC_REPORT_OFFSET_BITS) | (u64::from(cookie) << 48))
+    Some(
+        offset
+            | (u64::from(error_code & 0x7F) << UTC_REPORT_OFFSET_BITS)
+            | (u64::from(cookie) << 48),
+    )
 }
 
 /// Unpacks [`encode_utc_report_word`]: (offset microseconds, error code).
 pub fn decode_utc_report_word(word: u64) -> (i64, u8) {
     let raw = word & ((1 << UTC_REPORT_OFFSET_BITS) - 1);
     let shift = 64 - UTC_REPORT_OFFSET_BITS;
-    (((raw << shift) as i64) >> shift, ((word >> UTC_REPORT_OFFSET_BITS) & 0x7F) as u8)
+    (
+        ((raw << shift) as i64) >> shift,
+        ((word >> UTC_REPORT_OFFSET_BITS) & 0x7F) as u8,
+    )
 }
 
 /// An absolute-time report a follower sent with its request: the follower's
@@ -717,7 +747,11 @@ pub fn encode_v2_receive_word(t2_unix_us: u64, synced: bool, error_code: u8) -> 
 
 /// Unpacks a v2 response t2 word: (unix microseconds, synced, error code).
 pub fn decode_v2_receive_word(word: u64) -> (u64, bool, u8) {
-    (word & V2_TIME_MASK, word >> 63 == 1, ((word >> 56) & 0x7F) as u8)
+    (
+        word & V2_TIME_MASK,
+        word >> 63 == 1,
+        ((word >> 56) & 0x7F) as u8,
+    )
 }
 
 /// Packs a v2 response t3 word for the previous exchange.
@@ -872,7 +906,8 @@ impl NetworkStampAge {
     pub fn is_fresh(self, max_age_ms: u64, max_ahead_ms: u64) -> bool {
         match self {
             Self::Age(age) => {
-                age >= -(max_ahead_ms.min(i64::MAX as u64) as i64) && age <= max_age_ms.min(i64::MAX as u64) as i64
+                age >= -(max_ahead_ms.min(i64::MAX as u64) as i64)
+                    && age <= max_age_ms.min(i64::MAX as u64) as i64
             }
             Self::NewerEpoch { since_ms } => since_ms <= max_age_ms,
             Self::OlderEpoch | Self::NoTime => false,
@@ -1059,7 +1094,10 @@ impl NetworkClock {
             }
             let full = best_source(&sources, |src| src.time.to_network_time().is_some());
             if let Some((_, src)) = full
-                && let Some(base_ns) = src.time.to_network_time().and_then(|base| base.as_unix_ns())
+                && let Some(base_ns) = src
+                    .time
+                    .to_network_time()
+                    .and_then(|base| base.as_unix_ns())
             {
                 let elapsed_ns = now_mono_ns.saturating_sub(src.anchor_mono_ns);
                 // In [0, i64::MAX] the calendar round trip is exact and lands
@@ -1255,7 +1293,11 @@ impl TimeSyncTracker {
         self.cfg
     }
 
-    pub(crate) fn set_step_policy(&mut self, step_threshold_ms: Option<u64>, reference_slew_ppm: Option<u32>) {
+    pub(crate) fn set_step_policy(
+        &mut self,
+        step_threshold_ms: Option<u64>,
+        reference_slew_ppm: Option<u32>,
+    ) {
         if let Some(ms) = step_threshold_ms {
             self.cfg.step_threshold_ms = ms;
         }
@@ -1778,13 +1820,16 @@ mod slew_absolute_target_tests {
     }
 }
 
-
 /// The Cortex-M fast paths (no 64/128-bit software division) give exactly
 /// the results of the straightforward formulas they replaced.
 #[cfg(test)]
 mod fast_path_equivalence_tests {
-    use super::{NetworkClock, NetworkTime, PartialNetworkTime, SlewedNetworkClock, civil_from_days};
-    use crate::timesync_discipline::{div_u64_1e6, div_u64_1e9, div_u64_small, mul_div, mul_div_pow10};
+    use super::{
+        NetworkClock, NetworkTime, PartialNetworkTime, SlewedNetworkClock, civil_from_days,
+    };
+    use crate::timesync_discipline::{
+        div_u64_1e6, div_u64_1e9, div_u64_small, mul_div, mul_div_pow10,
+    };
 
     struct Rng(u64);
     impl Rng {
@@ -1797,7 +1842,11 @@ mod fast_path_equivalence_tests {
         /// Values of every magnitude, not only huge ones.
         fn wide(&mut self) -> u64 {
             let bits = self.next() % 65;
-            if bits == 0 { 0 } else { self.next() >> (64 - bits) }
+            if bits == 0 {
+                0
+            } else {
+                self.next() >> (64 - bits)
+            }
         }
     }
 
@@ -1840,7 +1889,17 @@ mod fast_path_equivalence_tests {
     #[test]
     fn small_divisor_division_is_exact() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        let edges = [0, 1, 999_999, 1_000_000, 1_000_000_000, u64::MAX, u64::MAX - 1, 1 << 63, (1 << 63) - 1];
+        let edges = [
+            0,
+            1,
+            999_999,
+            1_000_000,
+            1_000_000_000,
+            u64::MAX,
+            u64::MAX - 1,
+            1 << 63,
+            (1 << 63) - 1,
+        ];
         let randoms: Vec<u64> = (0..200_000).map(|_| rng.wide()).collect();
         for x in edges.into_iter().chain(randoms) {
             assert_eq!(div_u64_1e6(x), x / 1_000_000, "{x}");
@@ -1860,7 +1919,13 @@ mod fast_path_equivalence_tests {
                 assert_eq!(mul_div_pow10(a, b, c), mul_div(a, b, c), "{a}*{b}/{c}");
             }
         }
-        for (a, b) in [(i64::MIN, 1), (i64::MAX, 1), (i64::MIN, -1), (i64::MAX, 999_999), (-1, 1)] {
+        for (a, b) in [
+            (i64::MIN, 1),
+            (i64::MAX, 1),
+            (i64::MIN, -1),
+            (i64::MAX, 999_999),
+            (-1, 1),
+        ] {
             for c in [1_000_000, 1_000_000_000] {
                 assert_eq!(mul_div_pow10(a, b, c), mul_div(a, b, c), "{a}*{b}/{c}");
             }
@@ -1882,7 +1947,11 @@ mod fast_path_equivalence_tests {
         ];
         let randoms: Vec<i128> = (0..100_000)
             .map(|_| {
-                let scale = if rng.next().is_multiple_of(4) { i128::from(rng.wide() % 1_000) } else { 1 };
+                let scale = if rng.next().is_multiple_of(4) {
+                    i128::from(rng.wide() % 1_000)
+                } else {
+                    1
+                };
                 let v = i128::from(rng.wide()) * scale;
                 if rng.next().is_multiple_of(16) { -v } else { v }
             })
@@ -1894,8 +1963,28 @@ mod fast_path_equivalence_tests {
                 assert_eq!(t.as_unix_ms(), reference_as_unix_ms(&t), "{t:?}");
             }
         }
-        for year in [i32::MIN, -1, 0, 1969, 1970, 2026, 2106, 2262, 2263, 2554, i32::MAX] {
-            let t = NetworkTime { year, month: 7, day: 4, hour: 23, minute: 59, second: 59, nanosecond: 999_999_999 };
+        for year in [
+            i32::MIN,
+            -1,
+            0,
+            1969,
+            1970,
+            2026,
+            2106,
+            2262,
+            2263,
+            2554,
+            i32::MAX,
+        ] {
+            let t = NetworkTime {
+                year,
+                month: 7,
+                day: 4,
+                hour: 23,
+                minute: 59,
+                second: 59,
+                nanosecond: 999_999_999,
+            };
             assert_eq!(t.as_unix_ms(), reference_as_unix_ms(&t), "{year}");
         }
     }
@@ -1912,13 +2001,20 @@ mod fast_path_equivalence_tests {
             clock.discipline_ns(anchor_mono, target, rate, true);
             // A second steer leaves a pending correction to slew out.
             let later = anchor_mono + rng.next() % (1 << 40);
-            let offset = (rng.wide() >> 1) as i64 % 10_000_000_000 * if rng.next() & 1 == 0 { 1 } else { -1 };
+            let offset = (rng.wide() >> 1) as i64 % 10_000_000_000
+                * if rng.next() & 1 == 0 { 1 } else { -1 };
             let before = clock.read_unix_ns(later).unwrap() as i64;
             clock.discipline_ns(later, before.saturating_add(offset), rate, false);
             for _ in 0..4 {
                 let now = later + rng.wide() % (1 << 46);
                 let elapsed = (now - later).min(i64::MAX as u64) as i64;
-                let expect = reference_read_ns(clock.anchor_unix_ns, clock.pending_adjust_ns, ppm, rate, elapsed);
+                let expect = reference_read_ns(
+                    clock.anchor_unix_ns,
+                    clock.pending_adjust_ns,
+                    ppm,
+                    rate,
+                    elapsed,
+                );
                 assert_eq!(clock.read_unix_ns(now), Some(i128::from(expect)));
                 let ms = (expect >= 0).then_some(expect as u64 / 1_000_000);
                 assert_eq!(clock.read_unix_ms(now), ms);
@@ -1937,15 +2033,49 @@ mod fast_path_equivalence_tests {
             if rng.next().is_multiple_of(3) {
                 // Date and time from separate sources (the merged path).
                 let full = PartialNetworkTime::from_unix_ms(base_ms);
-                clock.update_source("date", 1, PartialNetworkTime { hour: None, minute: None, second: None, nanosecond: None, ..full }, 0, anchor, None);
-                clock.update_source("tod", 2, PartialNetworkTime { year: None, month: None, day: None, ..full }, 0, anchor, None);
+                clock.update_source(
+                    "date",
+                    1,
+                    PartialNetworkTime {
+                        hour: None,
+                        minute: None,
+                        second: None,
+                        nanosecond: None,
+                        ..full
+                    },
+                    0,
+                    anchor,
+                    None,
+                );
+                clock.update_source(
+                    "tod",
+                    2,
+                    PartialNetworkTime {
+                        year: None,
+                        month: None,
+                        day: None,
+                        ..full
+                    },
+                    0,
+                    anchor,
+                    None,
+                );
             } else {
-                clock.update_source("gps", 1, PartialNetworkTime::from_unix_ms(base_ms), 0, anchor, None);
+                clock.update_source(
+                    "gps",
+                    1,
+                    PartialNetworkTime::from_unix_ms(base_ms),
+                    0,
+                    anchor,
+                    None,
+                );
             }
             let now = anchor + rng.wide() % (1 << 50);
             assert_eq!(
                 clock.current_unix_ms_filtered(now, |_| true),
-                clock.current_time_filtered(now, |_| true).and_then(|r| r.unix_time_ms)
+                clock
+                    .current_time_filtered(now, |_| true)
+                    .and_then(|r| r.unix_time_ms)
             );
             assert_eq!(clock.current_unix_ms_filtered(now, |_| false), None);
         }

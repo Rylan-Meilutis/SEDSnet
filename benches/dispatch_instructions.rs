@@ -86,7 +86,8 @@ mod counter {
             attr[1] = 1; // config = PERF_COUNT_HW_INSTRUCTIONS
             // flags: disabled | exclude_kernel | exclude_hv
             attr[5] = 1 | (1 << 5) | (1 << 6);
-            let fd = unsafe { syscall(SYS_PERF_EVENT_OPEN, attr.as_ptr(), 0i32, -1i32, -1i32, 0u64) };
+            let fd =
+                unsafe { syscall(SYS_PERF_EVENT_OPEN, attr.as_ptr(), 0i32, -1i32, -1i32, 0u64) };
             (fd >= 0).then_some(Self(fd as c_int))
         }
         /// A counter that is counting from now on.
@@ -201,7 +202,10 @@ fn register_schema() {
         }
     }
     let sink = DataEndpoint::named(SINK_ENDPOINT);
-    for (name, mode) in [(SAMPLE_TYPE, ReliableMode::None), (RELIABLE_TYPE, ReliableMode::Unordered)] {
+    for (name, mode) in [
+        (SAMPLE_TYPE, ReliableMode::None),
+        (RELIABLE_TYPE, ReliableMode::Unordered),
+    ] {
         if data_type_definition_by_name(name).is_none() {
             // Example payload: four 32-bit samples, a typical small sensor frame.
             register_data_type_with_description(
@@ -292,7 +296,9 @@ struct Network {
     delivered: Arc<AtomicUsize>,
 }
 
-fn capture(wire: &Wire) -> impl Fn(&[u8], u8) -> sedsnet::TelemetryResult<()> + Send + Sync + 'static {
+fn capture(
+    wire: &Wire,
+) -> impl Fn(&[u8], u8) -> sedsnet::TelemetryResult<()> + Send + Sync + 'static {
     let wire = wire.clone();
     move |bytes: &[u8], _priority: u8| {
         wire.lock().unwrap().push(bytes.to_vec());
@@ -333,23 +339,33 @@ impl Network {
         let aux = Router::new_with_clock(
             config(
                 "BENCH_AUX",
-                vec![EndpointHandler::new_packet_handler(DataEndpoint::named(AUX_ENDPOINT), |_| {
-                    Ok(())
-                })],
+                vec![EndpointHandler::new_packet_handler(
+                    DataEndpoint::named(AUX_ENDPOINT),
+                    |_| Ok(()),
+                )],
             ),
             clock(&now),
         );
         let wires: [Wire; 6] = Default::default();
-        let [to_relay_from_up, to_relay_from_down, to_relay_from_aux, to_up, to_down, to_aux] =
-            wires;
+        let [
+            to_relay_from_up,
+            to_relay_from_down,
+            to_relay_from_aux,
+            to_up,
+            to_down,
+            to_aux,
+        ] = wires;
         // Example link sizes: a 128-byte fragmenting bus and a 1 KiB serial link.
         let up_in = upstream.add_side_packed_with_priority_and_options(
             "bus",
             capture(&to_relay_from_up),
             link_options(128, 32),
         );
-        let relay_in =
-            relay.add_side_packed_with_priority_and_options("bus", capture(&to_up), link_options(128, 32));
+        let relay_in = relay.add_side_packed_with_priority_and_options(
+            "bus",
+            capture(&to_up),
+            link_options(128, 32),
+        );
         let relay_out = relay.add_side_packed_with_priority_and_options(
             "serial",
             capture(&to_down),
@@ -360,10 +376,16 @@ impl Network {
             capture(&to_relay_from_down),
             link_options(1024, 16),
         );
-        let relay_aux =
-            relay.add_side_packed_with_priority_and_options("aux", capture(&to_aux), link_options(128, 32));
-        let aux_in =
-            aux.add_side_packed_with_priority_and_options("aux", capture(&to_relay_from_aux), link_options(128, 32));
+        let relay_aux = relay.add_side_packed_with_priority_and_options(
+            "aux",
+            capture(&to_aux),
+            link_options(128, 32),
+        );
+        let aux_in = aux.add_side_packed_with_priority_and_options(
+            "aux",
+            capture(&to_relay_from_aux),
+            link_options(128, 32),
+        );
         let net = Self {
             now,
             upstream,
@@ -410,7 +432,9 @@ impl Network {
             }
             for frame in Self::take(&self.to_down) {
                 moved = true;
-                let _ = self.downstream.rx_packed_queue_from_side(&frame, self.down_in);
+                let _ = self
+                    .downstream
+                    .rx_packed_queue_from_side(&frame, self.down_in);
             }
             for frame in Self::take(&self.to_relay_from_aux) {
                 moved = true;
@@ -477,8 +501,16 @@ struct Result {
 
 fn forward(meter: &Meter, ty: &str, frames: u64) -> Result {
     let net = Network::new();
-    let mut result =
-        Result { frames: 0, locks: 0, clock_reads: 0, rx_enqueue: 0, drain: 0, forwarded: 0, bus_fragments: 0, idle_drain: 0 };
+    let mut result = Result {
+        frames: 0,
+        locks: 0,
+        clock_reads: 0,
+        rx_enqueue: 0,
+        drain: 0,
+        forwarded: 0,
+        bus_fragments: 0,
+        idle_drain: 0,
+    };
     let warmup = 64;
     let delivered_before = net.delivered.load(Ordering::Relaxed);
     for index in 0..warmup + frames {
@@ -493,7 +525,9 @@ fn forward(meter: &Meter, ty: &str, frames: u64) -> Result {
         let clock_reads = CLOCK_READS.load(Ordering::Relaxed);
         let ((), rx) = meter.measure(|| {
             for frame in &inbound {
-                net.relay.rx_packed_queue_from_side(frame, net.relay_in).unwrap();
+                net.relay
+                    .rx_packed_queue_from_side(frame, net.relay_in)
+                    .unwrap();
             }
         });
         let ((), drain) = meter.measure(|| net.relay.drain_queues_with_timeout(0).unwrap());
@@ -513,7 +547,9 @@ fn forward(meter: &Meter, ty: &str, frames: u64) -> Result {
     let mut idle = 0;
     for _ in 0..frames {
         net.now.fetch_add(1, Ordering::Relaxed);
-        idle += meter.measure(|| net.relay.drain_queues_with_timeout(0).unwrap()).1;
+        idle += meter
+            .measure(|| net.relay.drain_queues_with_timeout(0).unwrap())
+            .1;
     }
     result.idle_drain = idle / frames.max(1);
     let delivered = net.delivered.load(Ordering::Relaxed) - delivered_before;
@@ -536,7 +572,8 @@ fn saturated_admission(meter: &Meter, frames: u64) -> u64 {
         net.now.fetch_add(1, Ordering::Relaxed);
         net.upstream.tx(net.sample(SAMPLE_TYPE, index)).unwrap();
         for frame in Network::take(&net.to_relay_from_up) {
-            let (_, cost) = meter.measure(|| net.relay.rx_packed_queue_from_side(&frame, net.relay_in));
+            let (_, cost) =
+                meter.measure(|| net.relay.rx_packed_queue_from_side(&frame, net.relay_in));
             if index >= 1_000 {
                 total += cost;
                 measured += 1;
@@ -556,7 +593,11 @@ fn unroutable_idle(meter: &Meter, parked: usize, ms: u64) -> (u64, u64) {
     let relay = Router::new_with_clock(config("BENCH_ISOLATED", Vec::new()), clock(&now));
     let sink: Wire = Default::default();
     relay.add_side_packed_with_priority_and_options("bus", capture(&sink), link_options(128, 32));
-    relay.add_side_packed_with_priority_and_options("serial", capture(&sink), link_options(1024, 16));
+    relay.add_side_packed_with_priority_and_options(
+        "serial",
+        capture(&sink),
+        link_options(1024, 16),
+    );
     for index in 0..parked {
         let v = index as f32;
         let packet = Packet::from_f32_slice(
@@ -607,7 +648,12 @@ fn overload(per_ms: u64, offered_per_s: u64, seconds: u64) -> Option<u64> {
     let base_ms = net.now.load(Ordering::Relaxed);
     let counter = counter::Instructions::running()?;
     let start = counter.value();
-    *PACED.lock().unwrap() = Some(PacedClock { counter, start, base_ms, per_ms });
+    *PACED.lock().unwrap() = Some(PacedClock {
+        counter,
+        start,
+        base_ms,
+        per_ms,
+    });
     PACING.store(true, Ordering::Relaxed);
     let end_ms = base_ms + seconds * 1000;
     let mut next = 0usize;
@@ -619,7 +665,9 @@ fn overload(per_ms: u64, offered_per_s: u64, seconds: u64) -> Option<u64> {
         }
         let due = (((now - base_ms) * offered_per_s) / 1000) as usize;
         while next < due.min(frames.len()) {
-            let _ = net.relay.rx_packed_queue_from_side(&frames[next], net.relay_in);
+            let _ = net
+                .relay
+                .rx_packed_queue_from_side(&frames[next], net.relay_in);
             next += 1;
         }
         let _ = net.relay.drain_queues_with_timeout(1);

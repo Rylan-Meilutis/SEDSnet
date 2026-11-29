@@ -195,10 +195,7 @@ fn run_binding_control(case: &str) {
                 .and_then(|p| {
                     let message = Router::decode_p2p_payload(p.payload()).ok()?;
                     Some(
-                        Router::decode_p2p_stream_payload(&message)
-                            .ok()??
-                            .flags
-                            & P2P_STREAM_DATA
+                        Router::decode_p2p_stream_payload(&message).ok()??.flags & P2P_STREAM_DATA
                             != 0,
                     )
                 })
