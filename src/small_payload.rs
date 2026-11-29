@@ -180,7 +180,6 @@ impl<const INLINE: usize> SmallPayload<INLINE> {
     /// - For inline payloads this allocates a new `Arc<[u8]>`.
     /// - For heap-backed payloads this simply clones the existing `Arc`.
     #[inline]
-    #[allow(dead_code)]
     pub fn to_arc(&self) -> Arc<[u8]> {
         match self {
             SmallPayload::Inline { len, buf } => {
@@ -260,7 +259,6 @@ impl<const INLINE: usize> SmallPayload<INLINE> {
 
     /// Returns `true` if the payload is stored inline on the stack.
     #[inline]
-    #[allow(dead_code)]
     pub fn is_inline(&self) -> bool {
         matches!(self, SmallPayload::Inline { .. })
     }

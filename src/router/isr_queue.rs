@@ -61,13 +61,6 @@ impl IsrRxQueue {
         }
     }
 
-    #[allow(dead_code)]
-    #[inline]
-    fn push_back(&self, item: RouterRxItem) -> TelemetryResult<()> {
-        let mut g = self.try_lock()?;
-        g.push_back(item)
-    }
-
     #[inline]
     pub(super) fn push_back_prioritized(&self, item: RouterRxItem) -> TelemetryResult<()> {
         let mut g = self.try_lock()?;
