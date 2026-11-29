@@ -132,21 +132,16 @@ impl Router {
     pub(super) fn item_route_info(
         &self,
         data: &RouterItem,
-    ) -> TelemetryResult<(Vec<DataEndpoint>, DataType)> {
+    ) -> TelemetryResult<(crate::endpoint_list::EndpointList, DataType)> {
+        use crate::endpoint_list::EndpointList;
         match data {
             RouterItem::Packet(pkt) => {
                 pkt.validate()?;
-                let mut eps = pkt.endpoints().to_vec();
-                crate::small_sort::sort(&mut eps);
-                eps.dedup();
-                Ok((eps, pkt.data_type()))
+                Ok((EndpointList::sorted_unique(pkt.endpoints().iter().copied()), pkt.data_type()))
             }
             RouterItem::Packed(bytes) => {
                 let env = wire_format::peek_routing_envelope_unchecked(bytes.as_ref())?;
-                let mut eps: Vec<DataEndpoint> = env.endpoints().collect();
-                crate::small_sort::sort(&mut eps);
-                eps.dedup();
-                Ok((eps, env.ty))
+                Ok((EndpointList::sorted_unique(env.endpoints()), env.ty))
             }
         }
     }

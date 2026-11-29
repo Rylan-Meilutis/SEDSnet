@@ -91,6 +91,7 @@ mod const_parse;
 pub mod crc32;
 pub mod crypto;
 mod diag_text;
+mod endpoint_list;
 pub mod diagnostics;
 pub mod discovery;
 mod error;

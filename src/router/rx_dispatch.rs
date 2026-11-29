@@ -181,9 +181,7 @@ impl Router {
                 }
 
                 self.note_heard_sender(pkt.sender(), item.src);
-                let mut eps: Vec<DataEndpoint> = pkt.endpoints().to_vec();
-                crate::small_sort::sort(&mut eps);
-                eps.dedup();
+                let eps = crate::endpoint_list::EndpointList::sorted_unique(pkt.endpoints().iter().copied());
                 let had_local_handler = eps.iter().copied().any(|ep| {
                     self.endpoint_has_packet_handler(ep) || self.endpoint_has_packed_handler(ep)
                 });
@@ -205,7 +203,7 @@ impl Router {
 
                 let mut local_delivery_error = None;
                 if targets_local {
-                    for dest in eps {
+                    for dest in eps.iter().copied() {
                         for h in self.cfg.handlers().iter().filter(|h| h.endpoint == dest) {
                             let result = match (&h.handler, &bytes_opt) {
                                 (EndpointHandlerFn::Packed(_), Some(bytes)) => self
@@ -397,9 +395,7 @@ impl Router {
                     None
                 };
 
-                let mut eps: Vec<DataEndpoint> = env.endpoints.iter().copied().collect();
-                crate::small_sort::sort(&mut eps);
-                eps.dedup();
+                let eps = crate::endpoint_list::EndpointList::sorted_unique(env.endpoints.iter().copied());
                 let had_local_handler = eps.iter().copied().any(|ep| {
                     self.endpoint_has_packet_handler(ep) || self.endpoint_has_packed_handler(ep)
                 });
@@ -410,7 +406,7 @@ impl Router {
 
                 let mut local_delivery_error = None;
                 if targets_local {
-                    for dest in eps {
+                    for dest in eps.iter().copied() {
                         for h in self.cfg.handlers().iter().filter(|h| h.endpoint == dest) {
                             let result = match &h.handler {
                                 EndpointHandlerFn::Packed(_) => self.call_handler_with_retries(
@@ -520,9 +516,7 @@ impl Router {
                     return Ok(());
                 }
 
-                let mut eps: Vec<DataEndpoint> = pkt.endpoints().to_vec();
-                crate::small_sort::sort(&mut eps);
-                eps.dedup();
+                let eps = crate::endpoint_list::EndpointList::sorted_unique(pkt.endpoints().iter().copied());
 
                 let has_packed_local = eps
                     .iter()
@@ -534,7 +528,7 @@ impl Router {
                     None
                 };
 
-                for dest in eps {
+                for dest in eps.iter().copied() {
                     for h in self.cfg.handlers().iter().filter(|h| h.endpoint == dest) {
                         match (&h.handler, &bytes_opt) {
                             (EndpointHandlerFn::Packed(_), Some(bytes)) => {
@@ -596,11 +590,9 @@ impl Router {
                     None
                 };
 
-                let mut eps: Vec<DataEndpoint> = env.endpoints.iter().copied().collect();
-                crate::small_sort::sort(&mut eps);
-                eps.dedup();
+                let eps = crate::endpoint_list::EndpointList::sorted_unique(env.endpoints.iter().copied());
 
-                for dest in eps {
+                for dest in eps.iter().copied() {
                     for h in self.cfg.handlers().iter().filter(|h| h.endpoint == dest) {
                         match &h.handler {
                             EndpointHandlerFn::Packed(_) => {
