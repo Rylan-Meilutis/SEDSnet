@@ -98,6 +98,11 @@ impl Loads {
     }
     /// `count` consecutive `record(sender, _)` calls totalling `bytes`.
     pub fn record_run(&mut self, sender: u32, bytes: usize, count: usize) {
+        let _ = self.record_slot(sender, bytes, count);
+    }
+    /// [`Self::record_run`], returning the sender's slot (`None` once the
+    /// bounded catalog overflowed for a new sender).
+    fn record_slot(&mut self, sender: u32, bytes: usize, count: usize) -> Option<usize> {
         let slot = if let Some(index) = self.peers[..self.len]
             .iter()
             .position(|p| p.sender == sender)
@@ -106,7 +111,7 @@ impl Loads {
         } else {
             if self.len == self.peers.len() {
                 self.overflow = true;
-                return;
+                return None;
             }
             self.peers[self.len].sender = sender;
             self.len += 1;
@@ -115,6 +120,10 @@ impl Loads {
         let peer = &mut self.peers[slot];
         peer.bytes = peer.bytes.saturating_add(bytes);
         peer.count += count;
+        Some(slot)
+    }
+    fn slot_of(&self, sender: u32) -> Option<usize> {
+        self.peers[..self.len].iter().position(|p| p.sender == sender)
     }
     /// Queue limits must shed the dominant sender even when that sender is
     /// the producer of the new frame. Otherwise its newest frame repeatedly
@@ -169,32 +178,98 @@ where
     P: Fn(&T) -> u8,
     S: Fn(&T) -> Option<u32>,
 {
+    victim_in(
+        queue.len(),
+        || queue.iter(),
+        incoming,
+        owner,
+        priority,
+        stream,
+        |item: &T| item.byte_cost(),
+        selected,
+    )
+}
+
+/// [`queue_victim`] over a queue's arbitration tags (`front` then `back`, in
+/// queue order) and the incoming item's tag, which carry the same owner,
+/// stream, priority and cost the classifiers would compute: the same choice
+/// without re-parsing every queued frame for every admission.
+#[cfg(any(feature = "std", feature = "fair-admission"))]
+pub(crate) fn queue_victim_tagged(
+    (front, back): (&[crate::queue::ItemTag], &[crate::queue::ItemTag]),
+    incoming: crate::queue::ItemTag,
+    selected: &mut Option<u32>,
+) -> Option<usize> {
+    victim_in(
+        front.len() + back.len(),
+        || front.iter().chain(back.iter()),
+        &incoming,
+        |tag| tag.owner(),
+        |tag| tag.priority(),
+        |tag| tag.stream(),
+        |tag| tag.cost(),
+        selected,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn victim_in<'a, T: 'a, I, Q, O, P, S, C>(
+    len: usize,
+    items: Q,
+    incoming: &T,
+    owner: O,
+    priority: P,
+    stream: S,
+    cost: C,
+    selected: &mut Option<u32>,
+) -> Option<usize>
+where
+    Q: Fn() -> I,
+    I: Iterator<Item = &'a T>,
+    O: Fn(&T) -> Option<u32>,
+    P: Fn(&T) -> u8,
+    S: Fn(&T) -> Option<u32>,
+    C: Fn(&T) -> usize,
+{
     let Some(incoming_owner) = owner(incoming) else {
-        return queue.len().checked_sub(1);
+        return len.checked_sub(1);
     };
     let incoming_priority = priority(incoming);
     let victim = if let Some(owner) = *selected {
         owner
     } else {
         let mut loads = Loads::new();
-        for item in queue.iter() {
+        for item in items() {
             if priority(item) <= incoming_priority
                 && let Some(source) = owner(item)
             {
-                loads.record(source, item.byte_cost());
+                loads.record(source, cost(item));
             }
         }
         let victim = loads.queue_victim(Some(incoming_owner))?;
         *selected = Some(victim);
         victim
     };
+    // One pass over the victim owner's items: the byte load per stream, and
+    // the first lowest-priority item overall and per stream (the candidate
+    // whichever stream the selector below picks).
     let mut streams = Loads::new();
-    for item in queue.iter() {
-        if priority(item) <= incoming_priority
-            && owner(item) == Some(victim)
-            && let Some(ty) = stream(item)
+    let mut best_any: Option<(u8, usize)> = None;
+    let mut best_by_stream = [(u8::MAX, usize::MAX); 32];
+    for (index, item) in items().enumerate() {
+        let item_priority = priority(item);
+        if item_priority > incoming_priority || owner(item) != Some(victim) {
+            continue;
+        }
+        if best_any.is_none_or(|(p, _)| item_priority < p) {
+            best_any = Some((item_priority, index));
+        }
+        if let Some(ty) = stream(item)
+            && let Some(slot) = streams.record_slot(ty, cost(item), 1)
+            && (item_priority < best_by_stream[slot].0 || best_by_stream[slot].1 == usize::MAX)
         {
-            streams.record(ty, item.byte_cost());
+            best_by_stream[slot] = (item_priority, index);
         }
     }
     // Reuse the bounded selector within the selected owner: repeated message
@@ -205,16 +280,14 @@ where
             .then(|| stream(incoming))
             .flatten(),
     );
-    queue
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| {
-            priority(item) <= incoming_priority
-                && owner(item) == Some(victim)
-                && stream_victim.is_none_or(|ty| stream(item) == Some(ty))
-        })
-        .min_by_key(|(index, item)| (priority(item), *index))
-        .map(|(index, _)| index)
+    match stream_victim {
+        None => best_any.map(|(_, index)| index),
+        Some(ty) => streams
+            .slot_of(ty)
+            .map(|slot| best_by_stream[slot])
+            .filter(|&(_, index)| index != usize::MAX)
+            .map(|(_, index)| index),
+    }
 }
 
 #[cfg(test)]

@@ -147,13 +147,22 @@ impl RouterInner {
     }
 
     pub(super) fn push_received(&mut self, item: RouterRxItem) -> TelemetryResult<()> {
+        // A full queue must pick a victim for this admission: classify each
+        // queued item once (kept in its tag lane) instead of re-parsing every
+        // queued frame for every admission while the queue stays full.
+        #[cfg(any(feature = "std", feature = "fair-admission"))]
+        let generation = crate::config::schema_generation();
+        #[cfg(any(feature = "std", feature = "fair-admission"))]
+        if self.received_queue.needs_victim_for(item.byte_cost()) {
+            let _ = self.received_queue.tag_items(generation, true, Self::rx_fair_tag);
+        }
         // During a saturation episode the item is classified once, here: the
         // class serves this admission's victim choice and becomes its tag.
         #[cfg(any(feature = "std", feature = "fair-admission"))]
         let hint = self
             .received_queue
             .tagging()
-            .then(|| (crate::config::schema_generation(), Self::rx_fair_tag(&item)));
+            .then(|| (generation, Self::rx_fair_tag(&item)));
         #[cfg(any(feature = "std", feature = "fair-admission"))]
         self.make_shared_queue_room_classified(
             item.byte_cost(),
@@ -177,6 +186,15 @@ impl RouterInner {
                 |queue, _incoming| {
                     #[cfg(any(feature = "std", feature = "fair-admission"))]
                     {
+                        if let Some((_, tag)) = hint
+                            && let Some(tags) = queue.current_tags(generation)
+                        {
+                            return crate::admission_fairness::queue_victim_tagged(
+                                tags,
+                                tag,
+                                &mut fair_victim,
+                            );
+                        }
                         crate::admission_fairness::queue_victim(
                             queue,
                             _incoming,
@@ -372,6 +390,19 @@ impl RouterInner {
                 _ => None,
             },
         )?;
+        // A full queue must pick a victim: classify each queued item once
+        // (kept in its tag lane) instead of re-parsing every queued frame for
+        // every admission while the queue stays full.
+        #[cfg(any(feature = "std", feature = "fair-admission"))]
+        let generation = crate::config::schema_generation();
+        #[cfg(any(feature = "std", feature = "fair-admission"))]
+        let incoming_tag = (self.transmit_queue.needs_victim_for(item.byte_cost())
+            && self.transmit_queue.tag_items(generation, true, Self::tx_fair_tag))
+        .then(|| {
+            let tag = Self::tx_fair_tag(&item);
+            self.transmit_queue.set_tag_hint(generation, tag);
+            tag
+        });
         let reliable_tx = &mut self.reliable_tx;
         let end_to_end = &mut self.end_to_end_reliable_tx;
         let responses = &mut self.discovery_side_throttle;
@@ -387,6 +418,15 @@ impl RouterInner {
                         #[cfg(any(feature = "std", feature = "fair-admission"))]
                         {
                             if Self::tx_bulk_owner(_incoming).is_some() {
+                                if let Some(tag) = incoming_tag
+                                    && let Some(tags) = queue.current_tags(generation)
+                                {
+                                    return crate::admission_fairness::queue_victim_tagged(
+                                        tags,
+                                        tag,
+                                        &mut fair_victim,
+                                    );
+                                }
                                 crate::admission_fairness::queue_victim(
                                     queue,
                                     _incoming,
@@ -429,6 +469,10 @@ impl RouterInner {
                 )
             }
         };
+        #[cfg(any(feature = "std", feature = "fair-admission"))]
+        if incoming_tag.is_some() {
+            self.transmit_queue.clear_tag_hint();
+        }
         if result.is_ok() && ordered_retry {
             self.tx_policy_flags |= 1;
         }

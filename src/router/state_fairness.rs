@@ -282,7 +282,7 @@ impl RouterInner {
     }
 
     #[cfg(any(feature = "std", feature = "fair-admission"))]
-    fn tx_fair_tag(item: &TxQueued) -> crate::queue::ItemTag {
+    pub(super) fn tx_fair_tag(item: &TxQueued) -> crate::queue::ItemTag {
         let owner = Self::tx_bulk_owner(item);
         crate::queue::ItemTag::new(
             owner,

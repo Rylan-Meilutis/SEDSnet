@@ -42,6 +42,22 @@ impl<T: ByteCost> BoundedDeque<T> {
         }
     }
 
+    /// Whether adding an item of `cost` must first evict one (the limits
+    /// `push_back_prioritized_select` checks, before any ring growth).
+    pub(crate) fn needs_victim_for(&self, cost: usize) -> bool {
+        self.cur_bytes.saturating_add(cost) > self.max_bytes
+            || self.q.len() >= self.max_elems
+            || (self.fixed_capacity && self.q.len() >= self.q.capacity())
+    }
+
+    /// The tags in queue order, when every item is tagged under schema
+    /// `generation` (else `None`: classify directly).
+    pub(crate) fn current_tags(&self, generation: u32) -> Option<(&[ItemTag], &[ItemTag])> {
+        let lane = self.lane.as_ref()?;
+        (lane.generation == generation && lane.untagged == 0 && lane.tags.len() == self.q.len())
+            .then(|| lane.tags.as_slices())
+    }
+
     /// Whether arbitration tags are being kept (a saturation episode).
     pub(crate) fn tagging(&self) -> bool {
         self.lane.is_some()
