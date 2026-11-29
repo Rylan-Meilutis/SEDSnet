@@ -150,7 +150,11 @@ mod platform {
 
     pub fn instructions() -> Option<u64> {
         let fd = (*COUNTER.get_or_init(|| {
-            if std::env::var_os("SEDSNET_PERF_NO_COUNTER").is_some() { None } else { counter::open() }
+            if std::env::var_os("SEDSNET_PERF_NO_COUNTER").is_some() {
+                None
+            } else {
+                counter::open()
+            }
         }))?;
         Some(counter::value(fd))
     }
@@ -173,7 +177,8 @@ mod platform {
     }
 
     pub fn trace_scenario(name: &str) -> bool {
-        std::env::var("SEDSNET_PERF_TRACE_ALLOCS").is_ok_and(|p| !p.is_empty() && name.starts_with(p.as_str()))
+        std::env::var("SEDSNET_PERF_TRACE_ALLOCS")
+            .is_ok_and(|p| !p.is_empty() && name.starts_with(p.as_str()))
     }
 
     pub fn tracing(on: bool) {
@@ -188,7 +193,11 @@ mod platform {
 fn main() {
     println!(
         "PERF platform=host counter={}",
-        if platform::instructions().is_some() { "perf_event" } else { "none" }
+        if platform::instructions().is_some() {
+            "perf_event"
+        } else {
+            "none"
+        }
     );
     scenarios::run_all();
 }

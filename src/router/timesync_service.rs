@@ -76,7 +76,9 @@ impl Router {
         now_ns: u64,
     ) -> bool {
         let usable = Self::timesync_has_usable_time_locked(st, now_ns);
-        st.tracker.as_ref().is_some_and(|t| t.leader_is_remote(now_ms, usable))
+        st.tracker
+            .as_ref()
+            .is_some_and(|t| t.leader_is_remote(now_ms, usable))
     }
 
     #[cfg(feature = "timesync")]

@@ -97,7 +97,9 @@ impl TimeSyncTracker {
             let rank = quality.rank();
             // Lowest rank, then lowest sender; the first of equals wins (as min_by).
             if best.is_none_or(|(b, b_rank)| {
-                rank.cmp(&b_rank).then_with(|| src.sender.cmp(&b.sender)).is_lt()
+                rank.cmp(&b_rank)
+                    .then_with(|| src.sender.cmp(&b.sender))
+                    .is_lt()
             }) {
                 best = Some((src, rank));
             }
@@ -124,7 +126,8 @@ impl TimeSyncTracker {
         has_usable_time: bool,
     ) -> Option<u64> {
         // Local UTC also outranks an unanchored remote for opportunistic roles.
-        let remote_may_lead = || best.is_some_and(|src| !self.local_anchored || src.quality().anchored);
+        let remote_may_lead =
+            || best.is_some_and(|src| !self.local_anchored || src.quality().anchored);
         match self.cfg.role {
             TimeSyncRole::Consumer => {
                 if has_usable_time && self.cfg.consumer_promotion_enabled && !remote_may_lead() {
@@ -146,10 +149,11 @@ impl TimeSyncTracker {
 
     /// Returns the elected leader between the local node and active remote sources.
     pub fn leader(&self, now_ms: u64, has_usable_time: bool) -> Option<TimeSyncLeader> {
-        self.leader_ref(now_ms, has_usable_time).map(|leader| match leader {
-            LeaderRef::Local { priority } => TimeSyncLeader::Local { priority },
-            LeaderRef::Remote(remote) => TimeSyncLeader::Remote(remote.clone()),
-        })
+        self.leader_ref(now_ms, has_usable_time)
+            .map(|leader| match leader {
+                LeaderRef::Local { priority } => TimeSyncLeader::Local { priority },
+                LeaderRef::Remote(remote) => TimeSyncLeader::Remote(remote.clone()),
+            })
     }
 
     /// [`Self::leader`] into `out`, reusing its sender buffer: no allocation
@@ -165,7 +169,10 @@ impl TimeSyncTracker {
 
     /// Whether [`Self::leader`] is a remote source (no allocation).
     pub(crate) fn leader_is_remote(&self, now_ms: u64, has_usable_time: bool) -> bool {
-        matches!(self.leader_ref(now_ms, has_usable_time), Some(LeaderRef::Remote(_)))
+        matches!(
+            self.leader_ref(now_ms, has_usable_time),
+            Some(LeaderRef::Remote(_))
+        )
     }
 
     /// [`Self::leader`] without copying the remote source (no allocation).
@@ -214,7 +221,11 @@ impl TimeSyncTracker {
             .filter(|src| self.is_candidate(src, now_ms))
             .map(|src| src.quality())
             .any(|q| q.priority == priority && q.stratum == 0 && q.anchored == self.local_anchored);
-        if tie_exists { priority.saturating_sub(1) } else { priority }
+        if tie_exists {
+            priority.saturating_sub(1)
+        } else {
+            priority
+        }
     }
 
     /// One poll's election: [`Self::refresh`], then [`Self::leader`] into
@@ -236,7 +247,9 @@ impl TimeSyncTracker {
         let elected = self.leader_ref_with(best, has_usable_time);
         Self::store_leader(elected.as_ref(), leader);
         match elected {
-            Some(LeaderRef::Local { priority }) => Some(self.announce_priority_for(priority, now_ms)),
+            Some(LeaderRef::Local { priority }) => {
+                Some(self.announce_priority_for(priority, now_ms))
+            }
             _ => None,
         }
     }
@@ -347,7 +360,9 @@ impl TimeSyncTracker {
     fn reselect_source(&mut self, now_ms: u64) -> TimeSyncUpdate {
         // Compare in place: the selection rarely changes, and copying the
         // sender names allocated on every time sync poll.
-        let best = self.best_active_source(now_ms).map(|src| src.sender.as_str());
+        let best = self
+            .best_active_source(now_ms)
+            .map(|src| src.sender.as_str());
         if best == self.current_source.as_deref() {
             return TimeSyncUpdate::NoChange;
         }

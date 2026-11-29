@@ -10,13 +10,19 @@ use alloc::vec::Vec;
 const INLINE: usize = 4;
 
 pub(crate) enum EndpointList {
-    Inline { len: u8, eps: [DataEndpoint; INLINE] },
+    Inline {
+        len: u8,
+        eps: [DataEndpoint; INLINE],
+    },
     Heap(Vec<DataEndpoint>),
 }
 
 impl Default for EndpointList {
     fn default() -> Self {
-        Self::Inline { len: 0, eps: [DataEndpoint(0); INLINE] }
+        Self::Inline {
+            len: 0,
+            eps: [DataEndpoint(0); INLINE],
+        }
     }
 }
 

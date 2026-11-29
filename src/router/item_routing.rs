@@ -137,7 +137,10 @@ impl Router {
         match data {
             RouterItem::Packet(pkt) => {
                 pkt.validate()?;
-                Ok((EndpointList::sorted_unique(pkt.endpoints().iter().copied()), pkt.data_type()))
+                Ok((
+                    EndpointList::sorted_unique(pkt.endpoints().iter().copied()),
+                    pkt.data_type(),
+                ))
             }
             RouterItem::Packed(bytes) => {
                 let env = wire_format::peek_routing_envelope_unchecked(bytes.as_ref())?;

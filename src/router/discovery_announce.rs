@@ -183,8 +183,10 @@ impl Router {
         if recovering {
             drop(st);
             for side in recovery_sides {
-                let pkt =
-                    discovery::build_discovery_topology_request(self.sender_arc().as_ref(), now_ms)?;
+                let pkt = discovery::build_discovery_topology_request(
+                    self.sender_arc().as_ref(),
+                    now_ms,
+                )?;
                 self.emit_internal_tx(
                     RouterTxItem::ToSide {
                         src: None,

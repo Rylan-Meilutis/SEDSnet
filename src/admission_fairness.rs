@@ -123,7 +123,9 @@ impl Loads {
         Some(slot)
     }
     fn slot_of(&self, sender: u32) -> Option<usize> {
-        self.peers[..self.len].iter().position(|p| p.sender == sender)
+        self.peers[..self.len]
+            .iter()
+            .position(|p| p.sender == sender)
     }
     /// Queue limits must shed the dominant sender even when that sender is
     /// the producer of the new frame. Otherwise its newest frame repeatedly

@@ -181,7 +181,9 @@ impl Router {
                 }
 
                 self.note_heard_sender(pkt.sender(), item.src);
-                let eps = crate::endpoint_list::EndpointList::sorted_unique(pkt.endpoints().iter().copied());
+                let eps = crate::endpoint_list::EndpointList::sorted_unique(
+                    pkt.endpoints().iter().copied(),
+                );
                 let had_local_handler = eps.iter().copied().any(|ep| {
                     self.endpoint_has_packet_handler(ep) || self.endpoint_has_packed_handler(ep)
                 });
@@ -395,7 +397,9 @@ impl Router {
                     None
                 };
 
-                let eps = crate::endpoint_list::EndpointList::sorted_unique(env.endpoints.iter().copied());
+                let eps = crate::endpoint_list::EndpointList::sorted_unique(
+                    env.endpoints.iter().copied(),
+                );
                 let had_local_handler = eps.iter().copied().any(|ep| {
                     self.endpoint_has_packet_handler(ep) || self.endpoint_has_packed_handler(ep)
                 });
@@ -516,7 +520,9 @@ impl Router {
                     return Ok(());
                 }
 
-                let eps = crate::endpoint_list::EndpointList::sorted_unique(pkt.endpoints().iter().copied());
+                let eps = crate::endpoint_list::EndpointList::sorted_unique(
+                    pkt.endpoints().iter().copied(),
+                );
 
                 let has_packed_local = eps
                     .iter()
@@ -590,7 +596,9 @@ impl Router {
                     None
                 };
 
-                let eps = crate::endpoint_list::EndpointList::sorted_unique(env.endpoints.iter().copied());
+                let eps = crate::endpoint_list::EndpointList::sorted_unique(
+                    env.endpoints.iter().copied(),
+                );
 
                 for dest in eps.iter().copied() {
                     for h in self.cfg.handlers().iter().filter(|h| h.endpoint == dest) {

@@ -24,7 +24,9 @@ use core::hint::black_box;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use sedsnet::config::{DataEndpoint, DataType};
-use sedsnet::router::{Clock, EndpointHandler, Router, RouterConfig, RouterSideId, RouterSideOptions};
+use sedsnet::router::{
+    Clock, EndpointHandler, Router, RouterConfig, RouterSideId, RouterSideOptions,
+};
 use sedsnet::timesync::{TimeSyncConfig, TimeSyncRole};
 use sedsnet::{TelemetryResult, wire_format};
 
@@ -85,7 +87,11 @@ fn selected(key: &str) -> bool {
 
 /// Shortens long loops when building a profile (the trace is per block).
 fn iterations(full: u32) -> u32 {
-    if ONLY.is_some() { (full / 10).max(1) } else { full }
+    if ONLY.is_some() {
+        (full / 10).max(1)
+    } else {
+        full
+    }
 }
 
 /// Boundaries of measured regions; the profiler attributes only the
@@ -294,7 +300,10 @@ pub struct Frames {
 
 impl Frames {
     fn with_capacity() -> Self {
-        Self { bytes: Vec::with_capacity(16 * 1024), frames: Vec::with_capacity(256) }
+        Self {
+            bytes: Vec::with_capacity(16 * 1024),
+            frames: Vec::with_capacity(256),
+        }
     }
     fn clear(&mut self) {
         self.bytes.clear();
@@ -352,7 +361,11 @@ struct Net {
 
 impl Net {
     fn new() -> Self {
-        Self { routers: Vec::new(), links: Vec::new(), scratch: Frames::with_capacity() }
+        Self {
+            routers: Vec::new(),
+            links: Vec::new(),
+            scratch: Frames::with_capacity(),
+        }
     }
 
     fn add(&mut self, router: Router) -> usize {
@@ -364,9 +377,21 @@ impl Net {
     fn link(&mut self, a: usize, b: usize, opts: RouterSideOptions, name: &str) -> usize {
         let a_out = Wire::new();
         let b_out = Wire::new();
-        let a_side = self.routers[a].add_side_packed_with_options(name, tx_into(&a_out), opts.clone());
+        let a_side =
+            self.routers[a].add_side_packed_with_options(name, tx_into(&a_out), opts.clone());
         let b_side = self.routers[b].add_side_packed_with_options(name, tx_into(&b_out), opts);
-        self.links.push((a, Link { side: a_side, out: a_out }, b, Link { side: b_side, out: b_out }));
+        self.links.push((
+            a,
+            Link {
+                side: a_side,
+                out: a_out,
+            },
+            b,
+            Link {
+                side: b_side,
+                out: b_out,
+            },
+        ));
         self.links.len() - 1
     }
 
@@ -441,7 +466,11 @@ impl Net {
             let b = unsafe { &*w.0.get() };
             (b.bytes.capacity() + b.frames.capacity() * 8) as u64
         };
-        let links: u64 = self.links.iter().map(|(_, a, _, b)| wire(&a.out) + wire(&b.out)).sum();
+        let links: u64 = self
+            .links
+            .iter()
+            .map(|(_, a, _, b)| wire(&a.out) + wire(&b.out))
+            .sum();
         links
             + (self.scratch.bytes.capacity() + self.scratch.frames.capacity() * 8) as u64
             + (self.links.capacity() * core::mem::size_of::<(usize, Link, usize, Link)>()) as u64
@@ -465,7 +494,11 @@ fn counting_handler(endpoint: &str) -> EndpointHandler {
 }
 
 fn timesync(role: TimeSyncRole, priority: u64) -> TimeSyncConfig {
-    TimeSyncConfig { role, priority, ..TimeSyncConfig::default() }
+    TimeSyncConfig {
+        role,
+        priority,
+        ..TimeSyncConfig::default()
+    }
 }
 
 /// A sensor board: stores to its SD card, time sync follower.
@@ -532,10 +565,16 @@ fn wire_codec() {
     let ty = DataType::named("IMU_DATA");
     let eps = [DataEndpoint::named("RADIO"), DataEndpoint::named("SD_CARD")];
     let pkts: Vec<_> = (0..N)
-        .map(|i| sedsnet::packet::Packet::from_f32_slice(ty, &imu(i), &eps, now_ms() + u64::from(i)).unwrap())
+        .map(|i| {
+            sedsnet::packet::Packet::from_f32_slice(ty, &imu(i), &eps, now_ms() + u64::from(i))
+                .unwrap()
+        })
         .collect();
     let mut m = Meter::new("wire.pack_small");
-    let frames: Vec<_> = pkts.iter().map(|p| m.region(1, || wire_format::pack_packet(p))).collect();
+    let frames: Vec<_> = pkts
+        .iter()
+        .map(|p| m.region(1, || wire_format::pack_packet(p)))
+        .collect();
     m.finish();
     let mut m = Meter::new("wire.unpack_small");
     for f in &frames {
@@ -550,7 +589,10 @@ fn wire_codec() {
         .map(|t| sedsnet::packet::Packet::from_str_slice(mty, t, &eps, now_ms()).unwrap())
         .collect();
     let mut m = Meter::new("wire.pack_text512");
-    let frames: Vec<_> = pkts.iter().map(|p| m.region(1, || wire_format::pack_packet(p))).collect();
+    let frames: Vec<_> = pkts
+        .iter()
+        .map(|p| m.region(1, || wire_format::pack_packet(p)))
+        .collect();
     m.finish();
     let mut m = Meter::new("wire.unpack_text512");
     for f in &frames {
@@ -604,7 +646,9 @@ fn leaf_log() {
         advance_ms(1);
         m.region(32, || {
             for i in 0..32 {
-                net.routers[leaf].log_queue(ty, &imu(round * 32 + i)).unwrap();
+                net.routers[leaf]
+                    .log_queue(ty, &imu(round * 32 + i))
+                    .unwrap();
             }
             net.routers[leaf].drain_queues_with_timeout(0).unwrap();
         });
@@ -646,7 +690,10 @@ fn leaf_receive() {
         net.pump();
     }
     // Each sample reaches the hub's RADIO handler and the leaf's SD handler.
-    assert!(DELIVERED.load(Ordering::Relaxed) - before >= 2 * N, "samples not delivered");
+    assert!(
+        DELIVERED.load(Ordering::Relaxed) - before >= 2 * N,
+        "samples not delivered"
+    );
     m.finish();
 }
 
@@ -840,7 +887,9 @@ fn relay_backlog() {
         let out = net.links[serial].1.out.clone();
         out.clear();
         advance_ms(1);
-        m.region(0, || net.routers[relay].drain_queues_with_timeout(0).unwrap());
+        m.region(0, || {
+            net.routers[relay].drain_queues_with_timeout(0).unwrap()
+        });
         m.ops += out.len() as u64;
         net.clear_wires();
         net.pump();
@@ -952,7 +1001,8 @@ fn crypto_paths() {
     const KEY: u32 = 0x5EED;
     sedsnet::crypto::register_software_key(KEY, b"0123456789abcdef0123456789abcdef").unwrap();
     let sealed = |r: RouterConfig| {
-        r.with_e2e_encryption(sedsnet::router::RouterE2eEncryptionMode::ForceAll).with_e2e_key_id(KEY)
+        r.with_e2e_encryption(sedsnet::router::RouterE2eEncryptionMode::ForceAll)
+            .with_e2e_key_id(KEY)
     };
     let mut net = Net::new();
     let leaf = net.add(Router::new_with_clock(
@@ -983,7 +1033,10 @@ fn crypto_paths() {
         });
         net.pump();
     }
-    assert!(DELIVERED.load(Ordering::Relaxed) - before >= N, "sealed samples not delivered");
+    assert!(
+        DELIVERED.load(Ordering::Relaxed) - before >= N,
+        "sealed samples not delivered"
+    );
     tx.finish();
     rx.finish();
     sedsnet::crypto::clear_software_keys();
@@ -1038,7 +1091,10 @@ fn idle_ticks(label: &'static str, net: &mut Net, dut: usize, ticks: u32) {
         let t4 = mark();
         black_box(r.has_queued_work());
         let t5 = mark();
-        for (i, (a, b)) in [(t0, t1), (t1, t2), (t2, t3), (t3, t4), (t4, t5)].into_iter().enumerate() {
+        for (i, (a, b)) in [(t0, t1), (t1, t2), (t2, t3), (t3, t4), (t4, t5)]
+            .into_iter()
+            .enumerate()
+        {
             if let (Some(x), Some(y)) = (a.0, b.0) {
                 parts[i] += y - x;
             }
@@ -1047,10 +1103,21 @@ fn idle_ticks(label: &'static str, net: &mut Net, dut: usize, ticks: u32) {
         idle_peers(net, dut);
     }
     let t = u64::from(split_ticks);
-    let names = ["rx", "poll_discovery", "drain_queues", "poll_timesync", "has_queued_work"];
+    let names = [
+        "rx",
+        "poll_discovery",
+        "drain_queues",
+        "poll_timesync",
+        "has_queued_work",
+    ];
     let mut line = format!("PERF info {label} per tick:");
     for i in 0..5 {
-        line.push_str(&format!(" {}={}/{}L", names[i], parts[i] / t, lock_parts[i] / t));
+        line.push_str(&format!(
+            " {}={}/{}L",
+            names[i],
+            parts[i] / t,
+            lock_parts[i] / t
+        ));
     }
     platform::emit(&line);
 }
@@ -1101,7 +1168,11 @@ fn footprint() {
     let before = platform::alloc_stats();
     let router = leaf_router("NODE_FOOT");
     let after = platform::alloc_stats();
-    emit_value("footprint.router_new", after.live - before.live, after.allocs - before.allocs);
+    emit_value(
+        "footprint.router_new",
+        after.live - before.live,
+        after.allocs - before.allocs,
+    );
     drop(router);
     let base = platform::alloc_stats();
     let (net, _leaf, _hub) = leaf_and_hub();

@@ -106,7 +106,12 @@ const ARENA_BYTES: usize = 16 * 1024 * 1024;
 const CLASSES: usize = 20;
 static mut NEXT: usize = 0;
 static mut FREE: [usize; CLASSES] = [0; CLASSES];
-static mut STATS: scenarios::AllocStats = scenarios::AllocStats { allocs: 0, bytes: 0, live: 0, peak: 0 };
+static mut STATS: scenarios::AllocStats = scenarios::AllocStats {
+    allocs: 0,
+    bytes: 0,
+    live: 0,
+    peak: 0,
+};
 
 fn class_of(size: usize) -> Option<usize> {
     let block = (size + 8).max(16).next_power_of_two();
@@ -116,7 +121,9 @@ fn class_of(size: usize) -> Option<usize> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn telemetryMalloc(size: usize) -> *mut core::ffi::c_void {
-    let Some(class) = class_of(size) else { return core::ptr::null_mut() };
+    let Some(class) = class_of(size) else {
+        return core::ptr::null_mut();
+    };
     unsafe {
         let base = ARENA_BASE as *mut u8;
         let block = if FREE[class] != 0 {

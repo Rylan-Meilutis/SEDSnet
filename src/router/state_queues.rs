@@ -154,7 +154,9 @@ impl RouterInner {
         let generation = crate::config::schema_generation();
         #[cfg(any(feature = "std", feature = "fair-admission"))]
         if self.received_queue.needs_victim_for(item.byte_cost()) {
-            let _ = self.received_queue.tag_items(generation, true, Self::rx_fair_tag);
+            let _ = self
+                .received_queue
+                .tag_items(generation, true, Self::rx_fair_tag);
         }
         // During a saturation episode the item is classified once, here: the
         // class serves this admission's victim choice and becomes its tag.
@@ -397,7 +399,9 @@ impl RouterInner {
         let generation = crate::config::schema_generation();
         #[cfg(any(feature = "std", feature = "fair-admission"))]
         let incoming_tag = (self.transmit_queue.needs_victim_for(item.byte_cost())
-            && self.transmit_queue.tag_items(generation, true, Self::tx_fair_tag))
+            && self
+                .transmit_queue
+                .tag_items(generation, true, Self::tx_fair_tag))
         .then(|| {
             let tag = Self::tx_fair_tag(&item);
             self.transmit_queue.set_tag_hint(generation, tag);
