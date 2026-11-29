@@ -20,7 +20,40 @@ static BYTES: AtomicU64 = AtomicU64::new(0);
 static LIVE: AtomicU64 = AtomicU64::new(0);
 static PEAK: AtomicU64 = AtomicU64::new(0);
 
+// Allocation tracing (SEDSNET_PERF_TRACE_ALLOCS=<scenario prefix>): prints
+// a backtrace of every allocation inside that scenario's measured regions.
+static TRACING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+thread_local! { static IN_TRACE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) }; }
+
+fn trace_alloc(size: u64) {
+    if !TRACING.load(Ordering::Relaxed) || IN_TRACE.with(|t| t.replace(true)) {
+        return;
+    }
+    let bt = std::backtrace::Backtrace::force_capture().to_string();
+    // Frame lines are followed by their "at <file>:<line>" lines; keep the
+    // frames located in the SEDSnet sources.
+    let mut frames: Vec<String> = Vec::new();
+    let mut name = "";
+    for line in bt.lines().map(str::trim) {
+        if let Some(at) = line.strip_prefix("at ") {
+            let in_sdk = at.contains("/src/")
+                && !at.contains("/rustc/")
+                && !at.contains("/.cargo/")
+                && !at.contains("perf-smoke");
+            if in_sdk && frames.len() < 10 {
+                let short = at.rsplit_once("/src/").map_or(at, |(_, rest)| rest);
+                frames.push(format!("{name} ({short})"));
+            }
+        } else if let Some((_, rest)) = line.split_once(": ") {
+            name = rest;
+        }
+    }
+    eprintln!("ALLOC {size} B\n    {}", frames.join("\n    "));
+    IN_TRACE.with(|t| t.set(false));
+}
+
 fn grew(size: u64) {
+    trace_alloc(size);
     ALLOCS.fetch_add(1, Ordering::Relaxed);
     BYTES.fetch_add(size, Ordering::Relaxed);
     let live = LIVE.fetch_add(size, Ordering::Relaxed) + size;
@@ -137,6 +170,14 @@ mod platform {
 
     pub fn locks() -> u64 {
         0
+    }
+
+    pub fn trace_scenario(name: &str) -> bool {
+        std::env::var("SEDSNET_PERF_TRACE_ALLOCS").is_ok_and(|p| !p.is_empty() && name.starts_with(p.as_str()))
+    }
+
+    pub fn tracing(on: bool) {
+        TRACING.store(on, Ordering::Relaxed);
     }
 
     pub fn emit(line: &str) {

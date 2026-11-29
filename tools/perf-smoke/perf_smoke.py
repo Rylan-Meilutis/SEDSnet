@@ -24,6 +24,8 @@ Usage:
   python3 tools/perf-smoke/perf_smoke.py --update   # rewrite the baseline
   python3 tools/perf-smoke/perf_smoke.py --profile idle.leaf_tick
       # per-function instruction profile of one mcu scenario (QEMU exec trace)
+  python3 tools/perf-smoke/perf_smoke.py --trace-allocs leaf.log_immediate
+      # call stacks of one host scenario's allocations
 
 Needs: rustup with the baseline's toolchain and its thumbv7em-none-eabihf
 target, qemu-system-arm.
@@ -288,6 +290,41 @@ def profile(toolchain: str | None, offline: bool, scenario: str, top: int) -> No
         log(f"  {insns:>12} {100 * insns / max(total, 1):5.1f}%  {name[:160]}")
 
 
+def trace_allocs(toolchain: str | None, offline: bool, scenario: str, top: int) -> None:
+    """Host only: where a scenario's measured regions allocate.
+
+    Builds the host binary with line tables (no LTO, for readable stacks) and
+    prints each distinct allocation call stack (SEDSnet frames) with counts.
+    """
+    env = os.environ.copy()
+    env.update(SEDSNET_EMBEDDED_SCHEMA_PATH=str(SCHEMA), CARGO_PROFILE_RELEASE_DEBUG="line-tables-only",
+               CARGO_PROFILE_RELEASE_LTO="off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS="16")
+    target_dir = HERE / "target" / "trace"
+    cmd = [*cargo_cmd(toolchain), "build", "--manifest-path", str(HERE / "Cargo.toml"),
+           "--target-dir", str(target_dir), "--release", "--features", HOST_FEATURES,
+           *(["--offline"] if offline else [])]
+    log("+ " + " ".join(cmd))
+    subprocess.run(cmd, cwd=tempfile.gettempdir(), env=env, check=True)
+    env = os.environ.copy()
+    env.update(SEDSNET_STATIC_SCHEMA_PATH=str(SCHEMA), SEDSNET_PERF_TRACE_ALLOCS=scenario)
+    proc = subprocess.run([str(target_dir / "release" / "perf-smoke-host")], capture_output=True,
+                          text=True, env=env, timeout=3600)
+    stacks: Counter[str] = Counter()
+    current: list[str] = []
+    for line in proc.stderr.splitlines() + ["ALLOC end"]:
+        if line.startswith("ALLOC"):
+            if current:
+                stacks["\n".join(current)] += 1
+            current = [line.split(" ", 1)[1]]
+        elif current:
+            current.append(line)
+    for line in proc.stdout.splitlines():
+        if f"name={scenario}" in line:
+            log(line)
+    for stack, n in stacks.most_common(top):
+        log(f"{n} x {stack}\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--platform", choices=("all", "mcu", "host"), default="all")
@@ -301,6 +338,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="also gate host instruction counts (same machine as the baseline only)")
     parser.add_argument("--profile", metavar="SCENARIO",
                         help="mcu: per-function instruction profile of one scenario (or name prefix)")
+    parser.add_argument("--trace-allocs", metavar="SCENARIO",
+                        help="host: call stacks of the allocations in one scenario (or name prefix)")
     parser.add_argument("--top", type=int, default=40)
     args = parser.parse_args(argv)
 
@@ -308,6 +347,10 @@ def main(argv: list[str] | None = None) -> int:
     tolerance = args.tolerance if args.tolerance is not None else baseline.get("tolerance", 0.10)
     toolchain = args.toolchain or baseline.get("toolchain")
     platforms = ("mcu", "host") if args.platform == "all" else (args.platform,)
+
+    if args.trace_allocs:
+        trace_allocs(toolchain, args.offline, args.trace_allocs, args.top)
+        return 0
 
     if args.profile:
         profile(toolchain, args.offline, args.profile, args.top)

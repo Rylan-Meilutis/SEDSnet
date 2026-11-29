@@ -188,6 +188,12 @@ mod platform {
         }
     }
 
+    pub fn trace_scenario(_name: &str) -> bool {
+        false
+    }
+
+    pub fn tracing(_on: bool) {}
+
     pub fn locks() -> u64 {
         u64::from(LOCKS.load(Ordering::Relaxed))
     }

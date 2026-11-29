@@ -119,7 +119,7 @@ impl Meter {
             max_region: 0,
             base_live,
             overhead,
-            traced: ONLY.is_some_and(|only| name.starts_with(only)),
+            traced: ONLY.is_some_and(|only| name.starts_with(only)) || platform::trace_scenario(name),
         }
     }
 
@@ -128,6 +128,7 @@ impl Meter {
     fn region<R>(&mut self, ops: u64, f: impl FnOnce() -> R) -> R {
         if self.traced {
             perf_region_begin();
+            platform::tracing(true);
         }
         let a0 = platform::alloc_stats();
         let l0 = platform::locks();
@@ -139,6 +140,7 @@ impl Meter {
         let l1 = platform::locks();
         let a1 = platform::alloc_stats();
         if self.traced {
+            platform::tracing(false);
             perf_region_end();
         }
         if let (Some(total), Some(i0), Some(i1)) = (self.insns.as_mut(), i0, i1) {
