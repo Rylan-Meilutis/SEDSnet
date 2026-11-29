@@ -30,3 +30,6 @@ telemetry_config.json
 /docs/*-20??-??-??.json
 /docs/qualification/*.json
 tools/mcu-icount/target/
+tools/perf-smoke/target/
+# The perf smoke pins its dependencies so its counts are reproducible.
+!tools/perf-smoke/Cargo.lock

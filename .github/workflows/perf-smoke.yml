@@ -1,0 +1,36 @@
+name: 'Performance smoke'
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  perf_smoke:
+    # Instruction counts come from QEMU's icount mode (exact and identical on
+    # any host); allocation and heap counts are deterministic. To accept an
+    # intended change, run `python3 tools/perf-smoke/perf_smoke.py --update`
+    # locally and commit tools/perf-smoke/baseline.json.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: 'Checkout code'
+        uses: actions/checkout@v4
+
+      - name: 'Install QEMU'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-arm
+          qemu-system-arm --version
+
+      - name: 'Install the baseline toolchain'
+        run: |
+          toolchain=$(python3 -c "import json; print(json.load(open('tools/perf-smoke/baseline.json'))['toolchain'])")
+          rustup toolchain install "$toolchain" --profile minimal --target thumbv7em-none-eabihf
+
+      - name: 'Run the performance smoke'
+        run: python3 tools/perf-smoke/perf_smoke.py

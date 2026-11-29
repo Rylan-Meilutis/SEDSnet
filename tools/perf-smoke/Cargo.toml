@@ -1,0 +1,46 @@
+[package]
+name = "perf-smoke"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Deterministic SEDSnet performance smoke: instruction, allocation and heap counts per scenario"
+
+# Standalone: built from outside the repository (see perf_smoke.py) so the
+# firmware link arguments in the repository's .cargo/config.toml stay out.
+[workspace]
+
+[features]
+# Hosted std build, instructions from the Linux user-space counter.
+host = ["sedsnet/std", "sedsnet/timesync", "sedsnet/compact-bundle"]
+# Cortex-M4 no_std build run under QEMU with deterministic instruction counting.
+mcu = ["sedsnet/embedded", "dep:cortex-m-rt"]
+
+[dependencies]
+sedsnet = { package = "SEDSnet", path = "../..", default-features = false }
+cortex-m-rt = { version = "0.7", optional = true }
+
+[[bin]]
+name = "perf-smoke-host"
+path = "src/bin/host.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "perf-smoke-mcu"
+path = "src/bin/mcu.rs"
+required-features = ["mcu"]
+test = false
+bench = false
+
+# Host numbers describe the published release profile.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = 0
+overflow-checks = false
+
+# Firmware numbers describe the size-optimized embedded profile boards use.
+[profile.mcu]
+inherits = "release"
+opt-level = "z"
+panic = "abort"
