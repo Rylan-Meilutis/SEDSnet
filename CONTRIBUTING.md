@@ -44,8 +44,12 @@ and testing rules, and how to submit changes.
 ## Formatting \& linting
 
 - Rust:
-    - Format: `cargo fmt --all`
+    - Format: `cargo fmt --all` (CI runs `cargo fmt --all --check`)
     - Lint: `python3 build.py check`
+    - Layout: keep source files under 1500 lines (`tests/test_source_file_size.py` enforces it).
+      Split a growing module into a root file plus a same-named directory of focused
+      submodules (for example `src/router.rs` and `src/router/`), re-exporting public items
+      from the root so public paths do not change.
 - Python:
     - Format with Black: `python -m black .`
     - Lint with ruff/flake8 as configured: `python -m ruff .` or `flake8 .`

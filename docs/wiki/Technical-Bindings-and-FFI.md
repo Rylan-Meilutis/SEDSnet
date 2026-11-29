@@ -5,7 +5,7 @@ This page describes how the Rust core is exposed to C/C++ and Python.
 ## C/C++ binding
 
 src/c_api.rs ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/c_api.rs))
-defines the C ABI surface.
+and its per-area submodules in src/c_api/ define the C ABI surface.
 
 C-Headers/sedsnet.h ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/C-Headers/sedsnet.h))
 declares the ABI structs and functions. It is not generated from an application schema.
@@ -36,7 +36,7 @@ Embedded builds provide allocator and error hooks so the core can run without st
 ## Python binding
 
 src/python_api.rs ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/python_api.rs))
-defines the pyo3 module.
+defines the pyo3 module; its classes and methods live in src/python_api/.
 
 python-files/sedsnet/sedsnet.pyi ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/python-files/sedsnet/sedsnet.pyi))
 contains type hints for the stable Python API surface.
