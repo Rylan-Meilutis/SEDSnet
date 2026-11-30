@@ -65,6 +65,8 @@ use crate::relay::{Relay, RelayConfig, RelaySideId, RelaySideOptions};
 #[cfg(feature = "compact-bundle")]
 mod compact_bundle;
 mod crypto;
+#[cfg(feature = "fec")]
+mod fec;
 mod identity;
 mod json;
 mod logging;

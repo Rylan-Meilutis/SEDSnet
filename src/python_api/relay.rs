@@ -10,7 +10,7 @@ use super::*;
 ///   - uses the same Clock abstraction as Router.
 #[pyclass(name = "Relay")]
 pub struct PyRelay {
-    inner: SArc<Relay>,
+    pub(super) inner: SArc<Relay>,
     _now_cb: Option<Py<PyAny>>,
     _tx_cbs: Vec<Option<Py<PyAny>>>,
 }

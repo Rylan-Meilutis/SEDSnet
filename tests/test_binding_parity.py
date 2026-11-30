@@ -106,6 +106,16 @@ RENAMED = {
     "seds_pkt_get_i64": "Packet.data_as_i64",
     "seds_pkt_get_f32": "Packet.data_as_f32",
     "seds_pkt_get_f64": "Packet.data_as_f64",
+    "seds_fec_encoder_new": "FecEncoder",
+    "seds_fec_encoder_protect": "FecEncoder.protect",
+    "seds_fec_encoder_due": "FecEncoder.due",
+    "seds_fec_encoder_emit_repairs": "FecEncoder.emit_repairs",
+    "seds_fec_encoder_set_active_repairs": "FecEncoder.set_active_repairs",
+    "seds_fec_encoder_stats": "FecEncoder.stats",
+    "seds_fec_decoder_new": "FecDecoder",
+    "seds_fec_decoder_accept_source": "FecDecoder.accept_source",
+    "seds_fec_decoder_accept_repair": "FecDecoder.accept_repair",
+    "seds_fec_decoder_stats": "FecDecoder.stats",
 }
 
 # C calls with no Python counterpart, and why.
@@ -129,6 +139,8 @@ C_ONLY = {
     "seds_packet_store_stats": "compact-packet-store arena is an embedded feature not built into Python wheels",
     "seds_router_rx_packed_packet_to_queue_isr": "interrupt-context enqueue; Python has no ISRs (use receive_packed_queue)",
     "seds_router_rx_packed_packet_to_queue_from_side_isr": "interrupt-context enqueue; Python has no ISRs (use receive_packed_queue_from_side)",
+    "seds_fec_encoder_free": "Python objects are garbage collected",
+    "seds_fec_decoder_free": "Python objects are garbage collected",
 }
 
 # Present in Python only when the extension is built with the named feature.
@@ -216,7 +228,7 @@ class BindingParityTests(unittest.TestCase):
                 continue
             exported.add(name)
             obj = getattr(seds.sedsnet, name)
-            if name in {"Router", "Relay", "Packet"}:
+            if name in {"Router", "Relay", "Packet", "FecEncoder", "FecDecoder"}:
                 exported |= {f"{name}.{m}" for m in vars(obj) if not m.startswith("_")}
         exported -= set(FEATURE_GATED)
         self.assertEqual(sorted(exported - stubs), [], "exported but missing from sedsnet.pyi")
