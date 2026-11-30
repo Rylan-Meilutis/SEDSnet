@@ -164,11 +164,14 @@ impl AdaptiveRouteStats {
     fn rate_sample(&mut self, sample_bps: u64, now_ms: u64, source: u8) {
         let current = self.estimated_bandwidth_bps;
         // A better-sourced sample replaces the estimate; same-source samples
-        // are smoothed 3:1 (overflow-free: each term is divided first).
+        // are smoothed, rising faster than falling (overflow-free: each term
+        // is divided first).
         self.estimated_bandwidth_bps = if current == 0 || source > self.rate_source {
             sample_bps
+        } else if sample_bps >= current {
+            current / 8 * 3 + sample_bps / 8 * 5
         } else {
-            current / 4 * 3 + sample_bps / 4
+            current / 8 * 7 + sample_bps / 8
         };
         self.rate_source = self.rate_source.max(source);
         self.peak_bandwidth_bps = self.peak_bandwidth_bps.max(sample_bps);
@@ -248,8 +251,20 @@ impl AdaptiveRouteStats {
         }
         est.last_refusal_ms = now_ms;
         let frame = u64::from(est.frame_bytes.max(16));
-        if sample > 0 {
-            self.rate_sample(sample, now_ms, 2);
+        // The router does not offer frames back to back (queue passes,
+        // pacing, other sides), so a window's accepted bytes can only
+        // under-read the drain rate: it never lowers a declared rate and,
+        // below the estimate, moves it slowly; it never marks a slow link.
+        if sample > 0 && self.rate_source < 3 {
+            let current = self.estimated_bandwidth_bps;
+            self.estimated_bandwidth_bps = if current == 0 || self.rate_source < 2 {
+                sample
+            } else if sample >= current {
+                current / 8 * 3 + sample / 8 * 5
+            } else {
+                current / 8 * 7 + sample / 8
+            };
+            self.rate_source = 2;
         }
         // Full now: at least one more frame's wait. Frames the router holds
         // for this side are counted at selection (`pinned` in

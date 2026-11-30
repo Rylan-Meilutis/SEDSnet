@@ -517,8 +517,8 @@ pub(crate) fn scenario_burst4(mode: crate::ReliableMode, tag: &str, declare: boo
     metrics(&sim, sim.data_ty, start)
 }
 
-/// Offered load above the fast link alone: 1 frame every 4 ms
-/// (about 1.25x the fast link with framing overhead).
+/// Offered load above the fast link alone but within both: two ~56-byte
+/// frames every 9 ms (about 12.4 kB/s against 11.5 + 2.4 kB/s).
 pub(crate) fn scenario_saturate(mode: crate::ReliableMode, tag: &str, declare: bool) -> Metrics {
     let mut sim = Sim::new(tag, mode, FAST, SLOW);
     if declare {
@@ -534,7 +534,8 @@ pub(crate) fn scenario_saturate(mode: crate::ReliableMode, tag: &str, declare: b
         1_500
     };
     for i in 0..publish_ms {
-        if i % 4 == 0 {
+        if i % 9 == 0 {
+            sim.publish(sim.data_ty);
             sim.publish(sim.data_ty);
         }
         sim.step();

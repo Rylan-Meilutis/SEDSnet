@@ -4,6 +4,9 @@ use super::*;
 
 /// Redundant paths whose router-held backlog selection counts.
 const MAX_SCHEDULED_SIDES: usize = 8;
+/// Queued frames a scheduling decision inspects for router-held backlog.
+#[cfg(feature = "path-estimation")]
+const MAX_PINNED_SCAN: usize = 128;
 
 impl Router {
     #[inline]
@@ -402,8 +405,10 @@ impl Router {
         let mut pinned = [0u64; MAX_SCHEDULED_SIDES];
         // Embedded builds without `path-estimation` model the driver backlog
         // only (no queue scan per scheduled frame).
+        // The scan is bounded: under deep saturation the pinned backlog is a
+        // lower bound, which is enough to steer new frames elsewhere.
         #[cfg(feature = "path-estimation")]
-        for queued in st.transmit_queue.iter() {
+        for queued in st.transmit_queue.iter().take(MAX_PINNED_SCAN) {
             if let RouterTxItem::ToSide { dst, data, .. } = &queued.item
                 && let Some(index) = sides[..count].iter().position(|side| side == dst)
             {

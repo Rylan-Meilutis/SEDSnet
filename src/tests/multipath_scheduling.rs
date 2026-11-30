@@ -391,27 +391,33 @@ fn ordered_streams_keep_one_path_while_frames_are_in_flight() {
 }
 
 #[test]
-fn refusals_clock_the_real_drain_rate_below_a_declared_one() {
+fn refusals_clock_the_drain_rate_of_an_undeclared_link() {
+    // Path 0 is undeclared; path 1 declares 100 kB/s.
     let mut f = Fixture::new(
         "REFUSE",
         crate::ReliableMode::None,
         240,
-        &[(100_000, 1_000)],
+        &[(0, 1_000), (100_000, 1_000)],
     );
-    // The driver takes 2 frames per 100 ms (~5 kB/s), refusing the rest.
-    for round in 0..40 {
+    // Both drivers take 2 frames per 100 ms (~5 kB/s) and refuse the rest.
+    for _ in 0..40 {
         for i in 0..6 {
             f.busy[0].store(i >= 2, Ordering::SeqCst);
+            f.busy[1].store(i >= 2, Ordering::SeqCst);
             f.send(f.ty, 240);
         }
         f.advance(100);
-        let _ = round;
     }
-    let stats = f.side_stats(0);
+    let learned = f.side_stats(0);
+    assert_eq!(learned.capacity_source, 2, "{learned:?}");
     assert!(
-        stats.estimated_capacity_bps < 20_000,
-        "declared 100 kB/s, drained ~5 kB/s: {stats:?}"
+        (2_000..20_000).contains(&learned.estimated_capacity_bps),
+        "drained ~5 kB/s: {learned:?}"
     );
+    // A refusal window can only under-read the drain rate: a declared rate
+    // stays.
+    let declared = f.side_stats(1);
+    assert_eq!(declared.estimated_capacity_bps, 100_000, "{declared:?}");
 }
 
 #[test]
