@@ -2006,6 +2006,15 @@ typedef SedsResult (* SedsCryptoOpenFn)(
     size_t * plaintext_len_out,
     void * user);
 
+/* Software fallback limits (see seds_crypto_register_software_key). Keys shorter than
+ * SEDS_CRYPTO_SOFTWARE_KEY_MIN_LEN bytes are rejected with SEDS_BAD_ARG; a 32-byte key is used as is
+ * and any other length is SHA-256 hashed. Re-registering a key_id rotates it in place. A key beyond
+ * SEDS_CRYPTO_SOFTWARE_KEY_SLOTS distinct ids fails with SEDS_SIZE_MISMATCH_ERROR. */
+#define SEDS_CRYPTO_SOFTWARE_KEY_MIN_LEN 16U
+#define SEDS_CRYPTO_SOFTWARE_KEY_SLOTS 8U
+#define SEDS_CRYPTO_SOFTWARE_TAG_LEN 16U
+#define SEDS_MANAGED_CREDENTIAL_LEN 80U
+
 typedef struct SedsManagedCredentialInfo {
     uint64_t subject_id;
     uint32_t key_id;
@@ -2021,6 +2030,15 @@ SedsResult seds_crypto_register_software_key(uint32_t key_id,
                                              const uint8_t * key,
                                              size_t key_len);
 void seds_crypto_clear_software_keys(void);
+/* Remove and wipe one software key; true when a key was registered under `key_id`. */
+bool seds_crypto_remove_software_key(uint32_t key_id);
+bool seds_crypto_software_key_registered(uint32_t key_id);
+/* True when at least one software key is registered. */
+bool seds_crypto_software_available(void);
+/* True when a C provider (seal and open) is registered. */
+bool seds_crypto_provider_registered(void);
+/* True when any source can seal: C provider, Rust/Python provider, or a software key. */
+bool seds_crypto_available(void);
 SedsResult seds_crypto_issue_managed_credential(const uint8_t * root_key,
                                                 size_t root_key_len,
                                                 uint64_t subject_id,

@@ -38,6 +38,37 @@ pub extern "C" fn seds_crypto_clear_software_keys() {
     clear_software_keys();
 }
 
+/// Remove and wipe the software key for `key_id`; true when one was registered.
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_crypto_remove_software_key(key_id: u32) -> bool {
+    crate::crypto::remove_software_key(key_id)
+}
+
+/// True when a software key is registered for `key_id`.
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_crypto_software_key_registered(key_id: u32) -> bool {
+    crate::crypto::software_key_registered(key_id)
+}
+
+/// True when at least one software key is registered.
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_crypto_software_available() -> bool {
+    crate::crypto::software_crypto_available()
+}
+
+/// True when a C provider (seal and open) is registered.
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_crypto_provider_registered() -> bool {
+    crate::crypto::c_cryptography_provider_registered()
+}
+
+/// True when any cryptography source can seal: a C provider, a Rust (or
+/// Python) provider, or at least one software key.
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_crypto_available() -> bool {
+    crate::crypto::registered_crypto_available()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_crypto_issue_managed_credential(
     root_key: *const u8,
