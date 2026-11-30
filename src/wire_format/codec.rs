@@ -203,25 +203,10 @@ pub(super) fn join_frame_with_crc(header: &[u8], payload: &[u8]) -> Arc<[u8]> {
 }
 
 /// The concatenated `parts` plus their CRC32 trailer, in one allocation.
+/// Side transport frames use the same layout and CRC.
+#[inline]
 pub(super) fn join_frame_parts_with_crc(parts: &[&[u8]]) -> Arc<[u8]> {
-    let mut hasher = crate::crc32::Crc32::new();
-    let mut len = CRC32_BYTES;
-    for part in parts {
-        hasher.update(part);
-        len += part.len();
-    }
-    let crc = hasher.finalize().to_le_bytes();
-    let mut frame = Arc::<[u8]>::new_uninit_slice(len);
-    let bytes = Arc::get_mut(&mut frame).unwrap();
-    for (slot, value) in bytes
-        .iter_mut()
-        .zip(parts.iter().flat_map(|part| part.iter()).chain(&crc))
-    {
-        slot.write(*value);
-    }
-    // SAFETY: the iterator above writes every part plus the CRC, which is the
-    // full allocation length. No uninitialized byte escapes.
-    unsafe { frame.assume_init() }
+    crate::side_transport::frame_with_crc_from_parts(parts)
 }
 
 #[inline]
