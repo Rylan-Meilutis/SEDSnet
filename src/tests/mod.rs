@@ -523,6 +523,9 @@ mod relay_reliable_tests;
 #[cfg(test)]
 mod reliable_tests;
 
+#[cfg(all(test, feature = "fec"))]
+mod fec_tests;
+
 #[cfg(test)]
 mod router_tests;
 #[test]

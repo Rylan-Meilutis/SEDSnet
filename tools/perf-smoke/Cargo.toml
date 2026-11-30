@@ -11,9 +11,12 @@ description = "Deterministic SEDSnet performance smoke: instruction, allocation 
 
 [features]
 # Hosted std build, instructions from the Linux user-space counter.
-host = ["sedsnet/std", "sedsnet/timesync", "sedsnet/compact-bundle"]
+host = ["sedsnet/std", "sedsnet/timesync", "sedsnet/compact-bundle", "fec"]
 # Cortex-M4 no_std build run under QEMU with deterministic instruction counting.
 mcu = ["sedsnet/embedded", "dep:cortex-m-rt"]
+# Packet FEC scenarios (not in the gated image; see src/scenarios.rs).
+fec = ["sedsnet/fec"]
+fec-xor = ["fec", "sedsnet/fec-xor"]
 
 [dependencies]
 sedsnet = { package = "SEDSnet", path = "../..", default-features = false }

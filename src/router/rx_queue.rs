@@ -190,6 +190,17 @@ impl Router {
         side: RouterSideId,
         crc_verified: bool,
     ) -> TelemetryResult<()> {
+        #[cfg(feature = "fec")]
+        if !crc_verified {
+            let mut recovered = Vec::new();
+            let repair = self.fec_before_rx(side, bytes, &mut recovered);
+            for frame in &recovered {
+                let _ = self.rx_packed_queue_from_side_frame(frame, side, false);
+            }
+            if repair {
+                return Ok(());
+            }
+        }
         #[cfg(feature = "compact-bundle")]
         if !crc_verified && crate::wire_bundle::is_bundle(bytes) {
             self.ensure_side_ingress_enabled(side)?;

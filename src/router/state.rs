@@ -27,6 +27,8 @@ pub(super) struct RouterInner {
     // Embedded side indexes use compact sorted vectors; desktop indexes use B-trees.
     pub(super) side_runtime_stats: RouterMap<RouterSideId, Box<SideRuntimeStatsInner>>,
     pub(super) side_transport: RouterMap<RouterSideId, Box<SideTransportState>>,
+    #[cfg(feature = "fec")]
+    pub(super) fec: RouterMap<RouterSideId, Box<super::fec_side::FecSideState>>,
     pub(super) local_services: Option<Box<LocalServicesState>>,
     pub(super) local_address: AddressBookEntry,
     pub(super) address_book: OrdMap<String, Box<AddressBookEntry>>,

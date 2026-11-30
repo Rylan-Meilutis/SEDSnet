@@ -83,6 +83,10 @@ pub struct SideOptions {
     /// discovery hears the second producer, two producers' templates under
     /// one id are told apart only by the 3-bit template generation.
     pub point_to_point: bool,
+    /// Packet-level FEC this side sends (see [`crate::fec`]): `k` frames per
+    /// block, `r` repair frames after each block. Off by default; receiving
+    /// repairs needs no setting.
+    pub fec: crate::fec::FecParams,
 }
 
 impl Default for SideOptions {
@@ -101,6 +105,7 @@ impl Default for SideOptions {
             egress_enabled: true,
             compact_bundle: false,
             point_to_point: false,
+            fec: crate::fec::FecParams::OFF,
         }
     }
 }
@@ -140,6 +145,13 @@ impl SideOptions {
     #[inline]
     pub fn with_point_to_point(mut self) -> Self {
         self.point_to_point = true;
+        self
+    }
+
+    /// Send FEC repairs on this side (see [`crate::fec`]).
+    #[inline]
+    pub fn with_fec(mut self, params: crate::fec::FecParams) -> Self {
+        self.fec = params;
         self
     }
 

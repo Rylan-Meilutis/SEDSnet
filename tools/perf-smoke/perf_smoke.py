@@ -100,7 +100,9 @@ def build(platform: str, toolchain: str | None, offline: bool) -> Path:
         sys.path.insert(0, str(REPO))
         from build import apply_embedded_cflags_defaults
         apply_embedded_cflags_defaults(MCU_TARGET, env)
-        features = ",".join(["mcu", *(f"sedsnet/{f}" for f in MCU_EXTRA_FEATURES)])
+        # The harness's own `fec`/`fec-xor` features add the FEC scenarios.
+        local = [f for f in MCU_EXTRA_FEATURES if f in ("fec", "fec-xor")]
+        features = ",".join(["mcu", *local, *(f"sedsnet/{f}" for f in MCU_EXTRA_FEATURES)])
         cmd += ["--profile", "mcu", "--target", MCU_TARGET, "--features", features]
         out = target_dir / MCU_TARGET / "mcu" / "perf-smoke-mcu"
     else:

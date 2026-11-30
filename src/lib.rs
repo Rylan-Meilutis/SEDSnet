@@ -95,6 +95,7 @@ pub mod diagnostics;
 pub mod discovery;
 mod endpoint_list;
 mod error;
+pub mod fec;
 mod lock;
 mod macros;
 pub mod memory_admission;

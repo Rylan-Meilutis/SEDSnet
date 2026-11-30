@@ -631,6 +631,7 @@ impl Router {
     /// This polls built-in time sync and discovery when those features are compiled in, then
     /// drains queued TX/RX work for up to `timeout_ms` milliseconds.
     pub fn periodic(&self, timeout_ms: u32) -> TelemetryResult<()> {
+        self.fec_flush_due();
         #[cfg(feature = "timesync")]
         let _ = crate::memory_admission::allow_drain(self.poll_timesync())?;
 
@@ -646,6 +647,7 @@ impl Router {
     /// Discovery is still polled when that feature is compiled in, then queued TX/RX work is
     /// drained for up to `timeout_ms` milliseconds.
     pub fn periodic_no_timesync(&self, timeout_ms: u32) -> TelemetryResult<()> {
+        self.fec_flush_due();
         {
             let _ = crate::memory_admission::allow_drain(self.poll_discovery())?;
         }

@@ -668,6 +668,95 @@ fn leaf_log() {
     m.finish();
 }
 
+#[cfg(feature = "fec")]
+/// Packet FEC: the codec alone on 48-byte frames, and a board logging over
+/// a link that sends repairs (k = 8, r = 2), compared with `leaf.log_immediate`.
+fn fec_paths() {
+    use sedsnet::fec::{FecDecoder, FecEncoder, FecParams};
+    let frames: Vec<Vec<u8>> = (0..N)
+        .map(|i| {
+            let mut f: Vec<u8> = (0..44u32).map(|b| (i * 31 + b * 7) as u8 & 0x1F).collect();
+            let crc = sedsnet::crc32::crc32(&f);
+            f.extend_from_slice(&crc.to_le_bytes());
+            f
+        })
+        .collect();
+    // The XOR-only build has one repair row.
+    const R: u8 = if cfg!(feature = "fec-xor") { 1 } else { 2 };
+    for (name, r) in [("fec.encode48_r1", 1u8), ("fec.encode48_r2", 2u8)] {
+        if r > R {
+            continue;
+        }
+        let mut enc = FecEncoder::new(FecParams::new(8, r, 0));
+        let mut m = Meter::new(name);
+        for f in &frames {
+            m.region(1, || {
+                if enc.protect(f, 0) {
+                    let _ = enc.emit_repairs(|b| {
+                        black_box(b);
+                        Ok::<(), ()>(())
+                    });
+                }
+            });
+        }
+        m.finish();
+    }
+    // Receiver: keep every frame; one loss per block rebuilt from one repair.
+    let mut enc = FecEncoder::new(FecParams::new(8, R, 0));
+    let mut wire: Vec<(bool, Vec<u8>)> = Vec::new();
+    for (i, f) in frames.iter().enumerate() {
+        wire.push((i % 8 != 3, f.clone()));
+        if enc.protect(f, 0) {
+            let _ = enc.emit_repairs(|b| {
+                wire.push((true, b.to_vec()));
+                Ok::<(), ()>(())
+            });
+        }
+    }
+    let mut dec = FecDecoder::new(12);
+    let mut m = Meter::new("fec.rx48_k8_one_loss");
+    for (keep, f) in &wire {
+        if !keep {
+            continue;
+        }
+        m.region(1, || {
+            if sedsnet::fec::is_repair(f) {
+                dec.accept_repair(f, |r| {
+                    black_box(r);
+                });
+            } else if sedsnet::fec::frame_crc_ok(f) {
+                dec.accept_source(f);
+            }
+        });
+    }
+    assert!(dec.recovered >= N / 8 - 1, "fec did not recover");
+    m.finish();
+
+    let mut net = Net::new();
+    let leaf = net.add(leaf_router("NODE_LEAF"));
+    let hub = net.add(hub_router("NODE_HUB"));
+    net.link(
+        leaf,
+        hub,
+        bus_options().with_fec(FecParams::new(8, R, 0)),
+        "bus",
+    );
+    net.converge();
+    let ty = DataType::named("IMU_DATA");
+    for i in 0..16 {
+        advance_ms(1);
+        net.routers[leaf].log(ty, &imu(i)).unwrap();
+        net.pump();
+    }
+    let mut m = Meter::new("fec.leaf_log_k8r2");
+    for i in 0..N {
+        advance_ms(1);
+        m.region(1, || net.routers[leaf].log(ty, &imu(i)).unwrap());
+        net.pump();
+    }
+    m.finish();
+}
+
 /// A board receives a sample from the hub and stores it.
 fn leaf_receive() {
     let (mut net, leaf, hub) = leaf_and_hub();
@@ -1186,7 +1275,7 @@ fn footprint() {
 }
 
 pub fn run_all() {
-    let groups: [(&str, fn()); 13] = [
+    let groups: &[(&str, fn())] = &[
         ("footprint", footprint),
         ("wire", wire_codec),
         ("leaf.log", leaf_log),
@@ -1199,9 +1288,11 @@ pub fn run_all() {
         ("timesync", timesync_reads),
         ("queue", saturated_admission),
         ("crypto", crypto_paths),
+        #[cfg(feature = "fec")]
+        ("fec", fec_paths),
         ("idle", idle),
     ];
-    for (key, scenario) in groups {
+    for &(key, scenario) in groups {
         if selected(key) {
             scenario();
         }

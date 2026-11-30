@@ -71,6 +71,8 @@ impl Router {
                 destination_paths: Default::default(),
                 side_runtime_stats: Default::default(),
                 side_transport: Default::default(),
+                #[cfg(feature = "fec")]
+                fec: Default::default(),
                 local_services: local_services_enabled.then(|| {
                     Box::new(LocalServicesState {
                         #[cfg(feature = "std")]
@@ -177,6 +179,10 @@ impl Router {
             timesync_epoch,
             #[cfg(feature = "timesync")]
             timesync_heard: Default::default(),
+            #[cfg(feature = "fec")]
+            fec_tx_sides: core::sync::atomic::AtomicU32::new(0),
+            #[cfg(feature = "fec")]
+            fec_rx_sides: core::sync::atomic::AtomicU32::new(0),
         }
     }
 }

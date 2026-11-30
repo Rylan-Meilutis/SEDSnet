@@ -17,10 +17,10 @@ name = "sedsnet"
 crate-type = ["rlib", "staticlib"]
 
 [features]
-default = ["std", "timesync", "compact-bundle"]
+default = ["std", "timesync", "compact-bundle", "fec"]
 std = ["serde", "serde/std", "serde_json", "serde_json/std", "path-estimation"]
 embedded = ["timesync", "serde", "serde_json", "serde_json/alloc"]
-python = ["std", "pyo3/extension-module", "pyo3/abi3-py39", "timesync", "compact-bundle"]
+python = ["std", "pyo3/extension-module", "pyo3/abi3-py39", "timesync", "compact-bundle", "fec"]
 # Opt-in flash reduction: drop zstd's long-distance matcher and target-block-size
 # compressor, which SEDSnet never enables. Frames are unchanged. See src/zstd_lean.rs.
 zstd-lean = []
@@ -37,6 +37,11 @@ latest-value-egress = []
 ingress-target-filter = []
 # Stateless compact bundles on negotiated links (radio). Opt-in on embedded.
 compact-bundle = []
+# Hop-by-hop packet FEC (repair frames, src/fec.rs). Opt-in on embedded:
+# only nodes with a lossy side need it.
+fec = []
+# FEC limited to one XOR repair per block: no GF(2^8) tables or solver.
+fec-xor = ["fec"]
 compact-packet-store = []
 compact-packet-compression = ["compact-packet-store", "zstd-safe/experimental"]
 
@@ -46,6 +51,10 @@ bindings = "pyo3"
 [package.metadata.docs.rs]
 features = ["std", "timesync"]
 rustdoc-args = ["--cfg", "docsrs"]
+
+[[example]]
+name = "fec_sim"
+required-features = ["std", "fec"]
 
 [[test]]
 name = "rust-system-test"
