@@ -27,6 +27,23 @@ jobs:
           sudo apt-get install -y qemu-system-arm
           qemu-system-arm --version
 
+      - name: 'Install the Arm GNU toolchain'
+        # The mcu image compiles zstd's C sources, and the flash/RAM gate
+        # compares their size with the baseline, so the C compiler is pinned
+        # like the Rust toolchain: Arm GNU Toolchain 14.3.rel1 (GCC 14.3),
+        # the release the baseline was measured with. Ubuntu's
+        # gcc-arm-none-eabi is an older GCC and would shift the sizes.
+        env:
+          ARM_GNU_URL: https://developer.arm.com/-/media/Files/downloads/gnu/14.3.rel1/binrel/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi.tar.xz
+          ARM_GNU_SHA256: 8f6903f8ceb084d9227b9ef991490413014d991874a1e34074443c2a72b14dbd
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/arm-gnu.tar.xz" "$ARM_GNU_URL"
+          echo "$ARM_GNU_SHA256  $RUNNER_TEMP/arm-gnu.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/arm-gnu"
+          tar -xJf "$RUNNER_TEMP/arm-gnu.tar.xz" -C "$RUNNER_TEMP/arm-gnu" --strip-components=1
+          echo "$RUNNER_TEMP/arm-gnu/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/arm-gnu/bin/arm-none-eabi-gcc" --version
+
       - name: 'Install the baseline toolchain'
         run: |
           toolchain=$(python3 -c "import json; print(json.load(open('tools/perf-smoke/baseline.json'))['toolchain'])")

@@ -74,6 +74,11 @@ class PerfSmokeGateTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/perf-smoke.yml").read_text()
         self.assertIn("python3 tools/perf-smoke/perf_smoke.py", workflow)
         self.assertIn("qemu-system-arm", workflow)
+        # The image gate measures zstd's C code: the compiler is pinned and
+        # checked, never whatever apt ships.
+        self.assertIn("arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi.tar.xz", workflow)
+        self.assertIn("sha256sum -c", workflow)
+        self.assertIn("GITHUB_PATH", workflow)
         self.assertNotIn("secrets.", workflow)
 
 
