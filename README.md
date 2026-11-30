@@ -211,6 +211,20 @@ frame rather than a fatal link error, so loss of the initial template frame heal
 
 ## Recent changelog milestones
 
+### Version 8.1.0 highlights
+
+- Wire format unchanged; Rust, C and Python API additions only.
+- Python can register, rotate and remove end-to-end encryption keys, install
+  a seal/open provider and seal or open payloads directly; removed and cleared
+  software keys are wiped from memory.
+- The C and Python bindings gain the functions the other bindings already
+  had (see `docs/binding-parity.md`); `sedsnet.pyi` lists every export, and
+  cross-binding wire vectors are checked by the Rust, C and Python tests.
+- Relays, and routers with no handler for a frame's endpoints, forward
+  E2E-sealed frames unchanged without holding the key.
+- Lower RAM and CPU per frame: embedded zstd decoder context shrinks from
+  about 94 KiB to 31 KiB, and frames take fewer allocations and instructions.
+
 ### Version 8.0.0 highlights
 
 - Breaking build change: the `discovery`, `compression` and `cryptography`

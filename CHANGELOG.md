@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 8.1.0
 
-Wire format unchanged. C ABI additions only.
+Wire format unchanged. Rust API, C ABI and Python additions only; nothing
+is removed. Python local network-time setters now raise on failure (see
+Fixed).
 
 ### Added
 
