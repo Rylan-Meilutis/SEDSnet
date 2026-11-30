@@ -36,7 +36,10 @@ impl<'a> ByteReader<'a> {
 }
 
 #[inline]
-fn write_wire_shape(shape: MessageElement, out: &mut Vec<u8>) -> Result<(), TelemetryError> {
+fn write_wire_shape(
+    shape: MessageElement,
+    out: &mut HeaderWriter<'_>,
+) -> Result<(), TelemetryError> {
     let dt = crate::config::message_data_type_code(shape.data_type());
     let class = crate::config::message_class_code(shape.message_type());
     let mut packed = dt | (class << 4);
@@ -72,7 +75,7 @@ pub(super) fn write_wire_contract(
     shape: Option<MessageElement>,
     target_senders: &[u64],
     has_reliable_header: bool,
-    out: &mut Vec<u8>,
+    out: &mut HeaderWriter<'_>,
 ) -> Result<(), TelemetryError> {
     // Keep the contract self-contained and compact. It exists only to preserve
     // delivery/decode intent for packets that are already in flight while
@@ -186,6 +189,7 @@ pub(super) fn crc32_bytes(data: &[u8]) -> u32 {
     crate::crc32::crc32(data)
 }
 
+#[cfg(test)]
 #[inline]
 pub(super) fn append_crc32(out: &mut Vec<u8>) {
     let crc = crc32_bytes(out);
@@ -195,20 +199,28 @@ pub(super) fn append_crc32(out: &mut Vec<u8>) {
 // Initialize every byte before publishing the shared frame. Keeping the
 // payload separate avoids a second full-size allocation during Arc creation.
 pub(super) fn join_frame_with_crc(header: &[u8], payload: &[u8]) -> Arc<[u8]> {
+    join_frame_parts_with_crc(&[header, payload])
+}
+
+/// The concatenated `parts` plus their CRC32 trailer, in one allocation.
+pub(super) fn join_frame_parts_with_crc(parts: &[&[u8]]) -> Arc<[u8]> {
     let mut hasher = crate::crc32::Crc32::new();
-    hasher.update(header);
-    hasher.update(payload);
+    let mut len = CRC32_BYTES;
+    for part in parts {
+        hasher.update(part);
+        len += part.len();
+    }
     let crc = hasher.finalize().to_le_bytes();
-    let mut frame = Arc::<[u8]>::new_uninit_slice(header.len() + payload.len() + crc.len());
+    let mut frame = Arc::<[u8]>::new_uninit_slice(len);
     let bytes = Arc::get_mut(&mut frame).unwrap();
     for (slot, value) in bytes
         .iter_mut()
-        .zip(header.iter().chain(payload).chain(&crc))
+        .zip(parts.iter().flat_map(|part| part.iter()).chain(&crc))
     {
         slot.write(*value);
     }
-    // SAFETY: the iterator above writes exactly header + payload + CRC bytes,
-    // which is the full allocation length. No uninitialized byte escapes.
+    // SAFETY: the iterator above writes every part plus the CRC, which is the
+    // full allocation length. No uninitialized byte escapes.
     unsafe { frame.assume_init() }
 }
 
@@ -300,9 +312,12 @@ pub(super) fn write_encrypted_payload(
 ) -> TelemetryResult<()> {
     let aad_end = out.len();
     let nonce = e2e_nonce_for_packet(pkt);
-    write_uleb128(u64::from(key_id), out);
-    write_uleb128(plaintext_wire_payload.len() as u64, out);
-    write_uleb128(nonce.len() as u64, out);
+    let mut fields = [0u8; 3 * 10];
+    let mut writer = HeaderWriter::new(&mut fields, 0);
+    write_uleb128(u64::from(key_id), &mut writer);
+    write_uleb128(plaintext_wire_payload.len() as u64, &mut writer);
+    write_uleb128(nonce.len() as u64, &mut writer);
+    out.extend_from_slice(writer.written());
     out.extend_from_slice(&nonce);
     // Seal in place: the tag length byte, a full-size tag slot and the
     // ciphertext go straight into `out` (sized by the caller for the whole
@@ -396,7 +411,7 @@ pub(super) fn reliable_wire_size(h: ReliableHeader) -> usize {
     }
 }
 
-pub(crate) fn write_reliable_header_encoded(h: ReliableHeader, out: &mut Vec<u8>) {
+pub(crate) fn write_reliable_header_encoded(h: ReliableHeader, out: &mut HeaderWriter<'_>) {
     let seq_present = h.seq != 0;
     let ack_present = h.ack != 0 || (h.flags & RELIABLE_FLAG_ACK_ONLY) != 0;
     let mut wire_flags = h.flags & RELIABLE_PUBLIC_FLAGS_MASK;

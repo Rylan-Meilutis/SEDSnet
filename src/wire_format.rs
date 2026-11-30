@@ -152,19 +152,68 @@ struct WireContract {
     target_senders: Option<Arc<[u64]>>,
 }
 
+/// Writes a frame header into a stack buffer when its computed size fits,
+/// else into a `Vec` reserved for that size. A header that outgrows the
+/// stack buffer moves to a `Vec` and continues, as a plain `Vec` would.
+pub(crate) struct HeaderWriter<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+    spill: Option<Vec<u8>>,
+}
+
+impl<'a> HeaderWriter<'a> {
+    fn new(stack: &'a mut [u8], capacity: usize) -> Self {
+        Self {
+            spill: (capacity > stack.len()).then(|| Vec::with_capacity(capacity)),
+            buf: stack,
+            len: 0,
+        }
+    }
+    fn written(&self) -> &[u8] {
+        self.spill.as_deref().unwrap_or(&self.buf[..self.len])
+    }
+    #[cold]
+    #[inline(never)]
+    fn spill(&mut self, bytes: &[u8]) {
+        let mut spill = Vec::with_capacity((self.len + bytes.len()) * 2);
+        spill.extend_from_slice(&self.buf[..self.len]);
+        spill.extend_from_slice(bytes);
+        self.spill = Some(spill);
+    }
+    #[inline]
+    fn push(&mut self, byte: u8) {
+        match (&mut self.spill, self.buf.get_mut(self.len)) {
+            (None, Some(slot)) => {
+                *slot = byte;
+                self.len += 1;
+            }
+            (Some(spill), _) => spill.push(byte),
+            (None, None) => self.spill(&[byte]),
+        }
+    }
+    #[inline]
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        if let Some(spill) = &mut self.spill {
+            spill.extend_from_slice(bytes);
+        } else if let Some(slots) = self.buf.get_mut(self.len..self.len + bytes.len()) {
+            slots.copy_from_slice(bytes);
+            self.len += bytes.len();
+        } else {
+            self.spill(bytes);
+        }
+    }
+}
+
 /// Encode a `u64` as ULEB128 and append it to `out`.
 #[inline]
-fn write_uleb128<T>(mut v: u64, out: &mut Vec<T>)
-where
-    T: From<u8>,
-{
+fn write_uleb128(mut v: u64, out: &mut HeaderWriter<'_>) {
     loop {
         let mut byte = (v & 0x7F) as u8;
         v >>= 7;
         if v != 0 {
             byte |= 0x80;
         }
-        out.push(T::from(byte));
+        out.push(byte);
         if v == 0 {
             break;
         }

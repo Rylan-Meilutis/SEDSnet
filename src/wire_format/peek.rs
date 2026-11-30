@@ -346,9 +346,10 @@ pub fn rewrite_reliable_header(
         ));
     }
     let data_len = buf.len() - CRC32_BYTES;
-    let mut encoded = Vec::with_capacity(old_len);
+    let mut scratch = [0u8; 16];
+    let mut encoded = HeaderWriter::new(&mut scratch, old_len);
     write_reliable_header_encoded(hdr, &mut encoded);
-    buf[off..off + old_len].copy_from_slice(&encoded);
+    buf[off..off + old_len].copy_from_slice(encoded.written());
     let crc = crc32_bytes(&buf[..data_len]);
     buf[data_len..data_len + CRC32_BYTES].copy_from_slice(&crc.to_le_bytes());
     Ok(true)
@@ -365,11 +366,12 @@ pub(crate) fn rewrite_reliable_header_owned(
     };
     let data_len = buf.len() - CRC32_BYTES;
     let hdr = ReliableHeader { flags, seq, ack };
-    let mut out = Vec::with_capacity(data_len - old_len + reliable_wire_size(hdr) + CRC32_BYTES);
-    out.extend_from_slice(&buf[..off]);
-    write_reliable_header_encoded(hdr, &mut out);
-    out.extend_from_slice(&buf[off + old_len..data_len]);
-    let crc = crc32_bytes(&out);
-    out.extend_from_slice(&crc.to_le_bytes());
-    Ok(Some(Arc::from(out)))
+    let mut scratch = [0u8; 16];
+    let mut encoded = HeaderWriter::new(&mut scratch, reliable_wire_size(hdr));
+    write_reliable_header_encoded(hdr, &mut encoded);
+    Ok(Some(join_frame_parts_with_crc(&[
+        &buf[..off],
+        encoded.written(),
+        &buf[off + old_len..data_len],
+    ])))
 }

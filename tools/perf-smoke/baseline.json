@@ -61,157 +61,157 @@
         "locks_per_op": null,
         "clock_per_op": null,
         "max_insns": null,
-        "setup_allocs": 19265
+        "setup_allocs": 18766
       },
       "wire.pack_small": {
         "ops": 200,
-        "insns_per_op": 4127.08,
-        "allocs_per_op": 2.0,
-        "bytes_per_op": 83.0,
-        "peak": 13631,
+        "insns_per_op": 3843.08,
+        "allocs_per_op": 1.0,
+        "bytes_per_op": 60.0,
+        "peak": 13608,
         "locks_per_op": 0.0,
         "clock_per_op": 0.0,
-        "max_insns": 4129
+        "max_insns": 3845
       },
       "wire.unpack_small": {
         "ops": 200,
-        "insns_per_op": 2857.0,
+        "insns_per_op": 2855.0,
         "allocs_per_op": 2.0,
         "bytes_per_op": 56.0,
         "peak": 56,
         "locks_per_op": 0.0,
         "clock_per_op": 0.0,
-        "max_insns": 2857
+        "max_insns": 2855
       },
       "wire.pack_text512": {
         "ops": 50,
-        "insns_per_op": 34917.24,
-        "allocs_per_op": 4.0,
-        "bytes_per_op": 29116.0,
+        "insns_per_op": 34434.12,
+        "allocs_per_op": 3.0,
+        "bytes_per_op": 29091.0,
         "peak": 34683,
         "locks_per_op": 0.0,
         "clock_per_op": 0.0,
-        "max_insns": 34929
+        "max_insns": 34440
       },
       "wire.unpack_text512": {
         "ops": 50,
-        "insns_per_op": 8634.62,
+        "insns_per_op": 8630.74,
         "allocs_per_op": 5.0,
         "bytes_per_op": 32416.0,
         "peak": 31876,
         "locks_per_op": 0.0,
         "clock_per_op": 0.0,
-        "max_insns": 8642
+        "max_insns": 8644
       },
       "leaf.log_immediate": {
         "ops": 200,
-        "insns_per_op": 27748.9,
-        "allocs_per_op": 5.0,
-        "bytes_per_op": 197.76,
+        "insns_per_op": 27459.9,
+        "allocs_per_op": 4.0,
+        "bytes_per_op": 173.76,
         "peak": 188,
         "locks_per_op": 15.0,
         "clock_per_op": 13.0,
-        "max_insns": 27956
+        "max_insns": 27667
       },
       "leaf.log_queue_drain": {
         "ops": 200,
-        "insns_per_op": 30511.51,
-        "allocs_per_op": 5.0,
-        "bytes_per_op": 197.84,
+        "insns_per_op": 30222.51,
+        "allocs_per_op": 4.0,
+        "bytes_per_op": 173.84,
         "peak": 188,
         "locks_per_op": 20.0,
         "clock_per_op": 14.0,
-        "max_insns": 30581
+        "max_insns": 30292
       },
       "leaf.queue_burst32": {
         "ops": 256,
-        "insns_per_op": 32752.02,
-        "allocs_per_op": 5.01,
-        "bytes_per_op": 241.91,
+        "insns_per_op": 32447.52,
+        "allocs_per_op": 4.01,
+        "bytes_per_op": 215.97,
         "peak": 12696,
         "locks_per_op": 20.0,
         "clock_per_op": 13.0,
-        "max_insns": 1050861
+        "max_insns": 1041117
       },
       "leaf.log_text512": {
         "ops": 50,
-        "insns_per_op": 96003.4,
-        "allocs_per_op": 12.04,
-        "bytes_per_op": 31001.8,
+        "insns_per_op": 93257.4,
+        "allocs_per_op": 10.04,
+        "bytes_per_op": 30943.8,
         "peak": 32868,
         "locks_per_op": 18.0,
         "clock_per_op": 15.0,
-        "max_insns": 97215
+        "max_insns": 94469
       },
       "leaf.rx_deliver": {
         "ops": 200,
-        "insns_per_op": 27548.74,
+        "insns_per_op": 27542.52,
         "allocs_per_op": 5.11,
         "bytes_per_op": 179.08,
         "peak": 196,
         "locks_per_op": 16.22,
         "clock_per_op": 9.11,
-        "max_insns": 29583
+        "max_insns": 29575
       },
       "relay.forward_small": {
         "ops": 200,
-        "insns_per_op": 26817.53,
+        "insns_per_op": 26813.31,
         "allocs_per_op": 2.11,
         "bytes_per_op": 120.28,
         "peak": 196,
         "locks_per_op": 24.22,
         "clock_per_op": 11.11,
-        "max_insns": 27411
+        "max_insns": 27405
       },
       "relay.forward_reliable": {
         "ops": 200,
-        "insns_per_op": 148799.61,
-        "allocs_per_op": 23.05,
-        "bytes_per_op": 801.18,
-        "peak": 12108,
+        "insns_per_op": 148468.61,
+        "allocs_per_op": 22.05,
+        "bytes_per_op": 757.18,
+        "peak": 12064,
         "locks_per_op": 67.0,
         "clock_per_op": 33.0,
-        "max_insns": 85191
+        "max_insns": 84864
       },
       "relay.backlog_drain": {
         "ops": 480,
-        "insns_per_op": 18104.97,
+        "insns_per_op": 18102.97,
         "allocs_per_op": 1.0,
         "bytes_per_op": 53.8,
         "peak": 27124,
         "locks_per_op": 12.04,
         "clock_per_op": 6.01,
-        "max_insns": 2179483
+        "max_insns": 2179243
       },
       "reliable.send_and_ack": {
         "ops": 200,
-        "insns_per_op": 83440.1,
-        "allocs_per_op": 20.0,
-        "bytes_per_op": 866.62,
+        "insns_per_op": 83102.1,
+        "allocs_per_op": 19.0,
+        "bytes_per_op": 826.62,
         "peak": 2640,
         "locks_per_op": 56.0,
         "clock_per_op": 26.0,
-        "max_insns": 55316
+        "max_insns": 54986
       },
       "discovery.announce_tx": {
         "ops": 32,
-        "insns_per_op": 297944.47,
-        "allocs_per_op": 91.0,
-        "bytes_per_op": 7693.0,
+        "insns_per_op": 290759.47,
+        "allocs_per_op": 88.0,
+        "bytes_per_op": 7629.0,
         "peak": 5537,
         "locks_per_op": 68.0,
         "clock_per_op": 26.0,
-        "max_insns": 298504
+        "max_insns": 291319
       },
       "discovery.announce_rx": {
         "ops": 32,
-        "insns_per_op": 253601.16,
-        "allocs_per_op": 52.0,
-        "bytes_per_op": 8074.0,
+        "insns_per_op": 253321.16,
+        "allocs_per_op": 51.0,
+        "bytes_per_op": 8053.0,
         "peak": 5537,
         "locks_per_op": 104.0,
         "clock_per_op": 88.0,
-        "max_insns": 254340
+        "max_insns": 254060
       },
       "timesync.network_time_ms": {
         "ops": 200,
@@ -235,71 +235,71 @@
       },
       "crypto.seal_tx": {
         "ops": 100,
-        "insns_per_op": 76098.37,
+        "insns_per_op": 76177.37,
         "allocs_per_op": 6.0,
         "bytes_per_op": 390.0,
         "peak": 276,
         "locks_per_op": 18.0,
         "clock_per_op": 16.0,
-        "max_insns": 76130
+        "max_insns": 76209
       },
       "crypto.open_rx": {
         "ops": 100,
-        "insns_per_op": 128683.75,
+        "insns_per_op": 128673.75,
         "allocs_per_op": 12.0,
         "bytes_per_op": 634.0,
         "peak": 276,
         "locks_per_op": 19.0,
         "clock_per_op": 14.0,
-        "max_insns": 128685
+        "max_insns": 128675
       },
       "idle.leaf_tick": {
         "ops": 30000,
-        "insns_per_op": 6443.82,
+        "insns_per_op": 6443.73,
         "allocs_per_op": 0.01,
-        "bytes_per_op": 0.42,
+        "bytes_per_op": 0.41,
         "peak": 902,
         "locks_per_op": 10.03,
         "clock_per_op": 4.02,
-        "max_insns": 54422,
+        "max_insns": 54414,
         "busy_ticks": 30000
       },
       "idle.relay_tick": {
         "ops": 30000,
-        "insns_per_op": 8048.52,
-        "allocs_per_op": 0.05,
-        "bytes_per_op": 1.56,
+        "insns_per_op": 8047.54,
+        "allocs_per_op": 0.04,
+        "bytes_per_op": 1.48,
         "peak": 1722,
         "locks_per_op": 10.1,
         "clock_per_op": 4.06,
-        "max_insns": 262049,
+        "max_insns": 261530,
         "busy_ticks": 30000
       },
       "idle.periodic_tick": {
         "ops": 30000,
-        "insns_per_op": 6444.67,
+        "insns_per_op": 6444.58,
         "allocs_per_op": 0.01,
-        "bytes_per_op": 0.42,
+        "bytes_per_op": 0.41,
         "peak": 902,
         "locks_per_op": 9.03,
         "clock_per_op": 4.02,
-        "max_insns": 82196
+        "max_insns": 82182
       },
       "stack.high_water": {
         "ops": 1,
         "insns_per_op": null,
         "allocs_per_op": null,
-        "bytes_per_op": 9672.0,
-        "peak": 9672,
+        "bytes_per_op": 9736.0,
+        "peak": 9736,
         "locks_per_op": null,
         "clock_per_op": null,
         "max_insns": null
       }
     },
     "image": {
-      "flash": 385984,
+      "flash": 386488,
       "ram": 708,
-      "text": 348844,
+      "text": 349348,
       "rodata": 36008,
       "data": 108,
       "bss": 600
@@ -328,17 +328,17 @@
         "locks_per_op": null,
         "clock_per_op": null,
         "max_insns": null,
-        "setup_allocs": 42262
+        "setup_allocs": 41763
       },
       "wire.pack_small": {
         "ops": 200,
-        "insns_per_op": 3284.16,
-        "allocs_per_op": 2.0,
-        "bytes_per_op": 79.16,
-        "peak": 16047,
+        "insns_per_op": 3199.16,
+        "allocs_per_op": 1.0,
+        "bytes_per_op": 64.16,
+        "peak": 16032,
         "locks_per_op": 0.0,
         "clock_per_op": 0.0,
-        "max_insns": 3686
+        "max_insns": 3601
       },
       "wire.unpack_small": {
         "ops": 200,
@@ -352,13 +352,13 @@
       },
       "wire.pack_text512": {
         "ops": 50,
-        "insns_per_op": 18945.38,
-        "allocs_per_op": 3.0,
-        "bytes_per_op": 651.0,
-        "peak": 6939,
+        "insns_per_op": 18779.38,
+        "allocs_per_op": 2.0,
+        "bytes_per_op": 634.0,
+        "peak": 6922,
         "locks_per_op": 0.0,
         "clock_per_op": 0.0,
-        "max_insns": 19257
+        "max_insns": 19091
       },
       "wire.unpack_text512": {
         "ops": 50,
@@ -372,43 +372,43 @@
       },
       "leaf.log_immediate": {
         "ops": 200,
-        "insns_per_op": 18529.21,
-        "allocs_per_op": 4.0,
-        "bytes_per_op": 193.76,
+        "insns_per_op": 18448.21,
+        "allocs_per_op": 3.0,
+        "bytes_per_op": 177.76,
         "peak": 192,
         "locks_per_op": 0.0,
         "clock_per_op": 13.0,
-        "max_insns": 18549
+        "max_insns": 18468
       },
       "leaf.log_queue_drain": {
         "ops": 200,
-        "insns_per_op": 20350.26,
-        "allocs_per_op": 4.0,
-        "bytes_per_op": 193.84,
+        "insns_per_op": 20269.27,
+        "allocs_per_op": 3.0,
+        "bytes_per_op": 177.84,
         "peak": 192,
         "locks_per_op": 0.0,
         "clock_per_op": 14.0,
-        "max_insns": 20370
+        "max_insns": 20289
       },
       "leaf.queue_burst32": {
         "ops": 256,
-        "insns_per_op": 21708.6,
-        "allocs_per_op": 4.0,
-        "bytes_per_op": 203.44,
+        "insns_per_op": 21638.26,
+        "allocs_per_op": 3.0,
+        "bytes_per_op": 185.5,
         "peak": 2096,
         "locks_per_op": 0.0,
         "clock_per_op": 13.0,
-        "max_insns": 695109
+        "max_insns": 692858
       },
       "leaf.log_text512": {
         "ops": 50,
-        "insns_per_op": 52383.68,
-        "allocs_per_op": 9.02,
-        "bytes_per_op": 1988.96,
-        "peak": 1876,
+        "insns_per_op": 51150.68,
+        "allocs_per_op": 7.02,
+        "bytes_per_op": 1946.96,
+        "peak": 1850,
         "locks_per_op": 0.0,
         "clock_per_op": 15.0,
-        "max_insns": 53119
+        "max_insns": 51886
       },
       "leaf.rx_deliver": {
         "ops": 200,
@@ -422,63 +422,63 @@
       },
       "relay.forward_small": {
         "ops": 200,
-        "insns_per_op": 18478.15,
+        "insns_per_op": 18479.15,
         "allocs_per_op": 2.11,
         "bytes_per_op": 124.16,
         "peak": 200,
         "locks_per_op": 0.0,
         "clock_per_op": 11.11,
-        "max_insns": 18605
+        "max_insns": 18607
       },
       "relay.forward_reliable": {
         "ops": 200,
-        "insns_per_op": 89395.53,
-        "allocs_per_op": 14.23,
-        "bytes_per_op": 651.12,
-        "peak": 25116,
+        "insns_per_op": 89394.53,
+        "allocs_per_op": 13.23,
+        "bytes_per_op": 615.12,
+        "peak": 25112,
         "locks_per_op": 0.0,
         "clock_per_op": 34.0,
-        "max_insns": 49729
+        "max_insns": 49728
       },
       "relay.backlog_drain": {
         "ops": 340,
-        "insns_per_op": 12091.89,
+        "insns_per_op": 12092.89,
         "allocs_per_op": 1.0,
         "bytes_per_op": 57.79,
         "peak": 11144,
         "locks_per_op": 0.0,
         "clock_per_op": 6.01,
-        "max_insns": 1027848
+        "max_insns": 1027933
       },
       "reliable.send_and_ack": {
         "ops": 200,
-        "insns_per_op": 52115.56,
-        "allocs_per_op": 12.01,
-        "bytes_per_op": 770.56,
-        "peak": 3580,
+        "insns_per_op": 52095.86,
+        "allocs_per_op": 11.01,
+        "bytes_per_op": 738.56,
+        "peak": 3576,
         "locks_per_op": 0.0,
         "clock_per_op": 26.0,
-        "max_insns": 36346
+        "max_insns": 36386
       },
       "discovery.announce_tx": {
         "ops": 32,
-        "insns_per_op": 197477.28,
-        "allocs_per_op": 167.0,
-        "bytes_per_op": 16176.0,
+        "insns_per_op": 193583.16,
+        "allocs_per_op": 164.0,
+        "bytes_per_op": 16136.0,
         "peak": 10611,
         "locks_per_op": 0.0,
         "clock_per_op": 26.0,
-        "max_insns": 197886
+        "max_insns": 194006
       },
       "discovery.announce_rx": {
         "ops": 32,
-        "insns_per_op": 241073.75,
-        "allocs_per_op": 172.0,
-        "bytes_per_op": 15031.0,
+        "insns_per_op": 240566.09,
+        "allocs_per_op": 171.0,
+        "bytes_per_op": 15018.0,
         "peak": 10610,
         "locks_per_op": 0.0,
         "clock_per_op": 88.0,
-        "max_insns": 242144
+        "max_insns": 241681
       },
       "timesync.network_time_ms": {
         "ops": 200,
@@ -502,17 +502,17 @@
       },
       "crypto.seal_tx": {
         "ops": 100,
-        "insns_per_op": 62172.63,
+        "insns_per_op": 62350.63,
         "allocs_per_op": 5.0,
         "bytes_per_op": 382.0,
         "peak": 254,
         "locks_per_op": 0.0,
         "clock_per_op": 16.0,
-        "max_insns": 62177
+        "max_insns": 62355
       },
       "crypto.open_rx": {
         "ops": 100,
-        "insns_per_op": 110822.76,
+        "insns_per_op": 110822.77,
         "allocs_per_op": 9.0,
         "bytes_per_op": 414.0,
         "peak": 254,
@@ -522,29 +522,29 @@
       },
       "idle.leaf_tick": {
         "ops": 30000,
-        "insns_per_op": 4050.23,
+        "insns_per_op": 4050.22,
         "allocs_per_op": 0.01,
         "bytes_per_op": 0.28,
         "peak": 1470,
         "locks_per_op": 0.0,
         "clock_per_op": 4.02,
-        "max_insns": 30214,
+        "max_insns": 30161,
         "busy_ticks": 30000
       },
       "idle.relay_tick": {
         "ops": 30000,
-        "insns_per_op": 5634.94,
-        "allocs_per_op": 0.04,
-        "bytes_per_op": 1.37,
+        "insns_per_op": 5634.75,
+        "allocs_per_op": 0.03,
+        "bytes_per_op": 1.32,
         "peak": 2314,
         "locks_per_op": 0.0,
         "clock_per_op": 4.06,
-        "max_insns": 142854,
+        "max_insns": 143013,
         "busy_ticks": 30000
       },
       "idle.periodic_tick": {
         "ops": 30000,
-        "insns_per_op": 4026.2,
+        "insns_per_op": 4026.19,
         "allocs_per_op": 0.01,
         "bytes_per_op": 0.28,
         "peak": 1470,

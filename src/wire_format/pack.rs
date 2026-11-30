@@ -43,7 +43,8 @@ pub fn pack_reliable_ack(sender: &str, ty: DataType, timestamp_ms: u64, ack: u32
     let source_address = source_address_for_sender(sender);
 
     // No payload and no endpoints for ACK-only control frames.
-    let mut out = Vec::with_capacity(32);
+    let mut scratch = [0u8; 48];
+    let mut out = HeaderWriter::new(&mut scratch, 0);
     out.push(ENDPOINTS_LIST | FLAG_RELIABLE_HEADER_PRESENT);
     write_uleb128(ty.as_u32() as u64, &mut out);
     write_uleb128(source_address as u64, &mut out);
@@ -57,9 +58,7 @@ pub fn pack_reliable_ack(sender: &str, ty: DataType, timestamp_ms: u64, ack: u32
         },
         &mut out,
     );
-    append_crc32(&mut out);
-
-    Arc::<[u8]>::from(out)
+    join_frame_with_crc(out.written(), &[])
 }
 
 // Discovery must bootstrap across peers before optional codec support is known.
@@ -242,7 +241,8 @@ pub(crate) fn payload_encoding_for_side(
     };
     // The logical size field follows the timestamp exactly when the payload
     // is compressed: rebuild the per-packet fields around it.
-    let mut prefix = Vec::with_capacity(header_len + 10);
+    let mut scratch = [0u8; HEADER_STACK_BYTES];
+    let mut prefix = HeaderWriter::new(&mut scratch, header_len + 10);
     prefix.push(new_flags);
     prefix.extend_from_slice(&data[1..header.static_end]);
     write_uleb128(header.timestamp_ms, &mut prefix);
@@ -253,7 +253,7 @@ pub(crate) fn payload_encoding_for_side(
         write_uleb128(u64::from(header.nonce), &mut prefix);
     }
     prefix.extend_from_slice(&data[header.reliable_off..header.payload_off]);
-    Ok(Some(join_frame_with_crc(&prefix, &new_payload)))
+    Ok(Some(join_frame_with_crc(prefix.written(), &new_payload)))
 }
 
 /// Conservative size credit before retaining a compressed-to-raw conversion.
@@ -388,7 +388,7 @@ fn with_packet_frame_parts<T>(
     } else {
         0
     };
-    let capacity = header_size_bytes(pkt)
+    let header_capacity = header_size_bytes(pkt)
         + endpoint_bytes
         + contract_len
         + reliable_len
@@ -396,29 +396,13 @@ fn with_packet_frame_parts<T>(
             uleb128_size(pkt.data_size() as u64)
         } else {
             0
-        }
-        + payload_wire.len()
-        + CRC32_BYTES;
-    let capacity = capacity
-        + e2e.map_or(0, |seal| {
-            uleb128_size(u64::from(seal.key_id))
-                + uleb128_size(payload_wire.len() as u64)
-                + uleb128_size(E2E_NONCE_LEN as u64)
-                + E2E_NONCE_LEN
-                + uleb128_size(E2E_TAG_CAP as u64)
-                + E2E_TAG_CAP
-        });
-    // Plain frames need only a small header scratch buffer. Construct the
-    // final Arc directly: Vec -> Arc otherwise retains two frame-sized
-    // allocations alongside the schema payload on embedded routers.
-    let scratch_capacity = if encrypted {
-        capacity
-    } else {
-        capacity - payload_wire.len() - CRC32_BYTES
-    };
-    let mut out = Vec::with_capacity(scratch_capacity);
-    #[cfg(debug_assertions)]
-    let initial_capacity = out.capacity();
+        };
+    // The header is written into a scratch buffer of its exact size: on the
+    // stack when it fits HEADER_STACK_BYTES, which ordinary headers do. Plain
+    // frames then join header and payload straight into the final Arc
+    // (Vec -> Arc would hold two frame-sized allocations at once).
+    let mut stack_scratch = [0u8; HEADER_STACK_BYTES];
+    let mut out = HeaderWriter::new(&mut stack_scratch, header_capacity);
 
     // FLAGS byte
     let mut flags: u8 = 0;
@@ -482,15 +466,28 @@ fn with_packet_frame_parts<T>(
     if let Some(hdr) = reliable {
         write_reliable_header_encoded(hdr, &mut out);
     }
-    if let Some(e2e) = e2e {
-        write_encrypted_payload(pkt, e2e.key_id, &payload_wire, &mut out)?;
-        return consume(&out, &[]);
-    }
-    #[cfg(debug_assertions)]
-    debug_assert_eq!(
-        out.capacity(),
-        initial_capacity,
-        "packet header grew its buffer"
+    let header = out.written();
+    debug_assert!(
+        header.len() <= header_capacity,
+        "packet header outgrew its computed size"
     );
-    consume(&out, &payload_wire)
+    if let Some(e2e) = e2e {
+        let capacity = header.len()
+            + uleb128_size(u64::from(e2e.key_id))
+            + uleb128_size(payload_wire.len() as u64)
+            + uleb128_size(E2E_NONCE_LEN as u64)
+            + E2E_NONCE_LEN
+            + uleb128_size(E2E_TAG_CAP as u64)
+            + E2E_TAG_CAP
+            + payload_wire.len()
+            + CRC32_BYTES;
+        let mut frame = Vec::with_capacity(capacity);
+        frame.extend_from_slice(header);
+        write_encrypted_payload(pkt, e2e.key_id, &payload_wire, &mut frame)?;
+        return consume(&frame, &[]);
+    }
+    consume(header, &payload_wire)
 }
+
+/// Frame headers up to this size are assembled on the stack.
+const HEADER_STACK_BYTES: usize = 64;
