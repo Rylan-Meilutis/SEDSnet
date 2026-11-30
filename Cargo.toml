@@ -18,12 +18,17 @@ crate-type = ["rlib", "staticlib"]
 
 [features]
 default = ["std", "timesync", "compact-bundle"]
-std = ["serde", "serde/std", "serde_json", "serde_json/std"]
+std = ["serde", "serde/std", "serde_json", "serde_json/std", "path-estimation"]
 embedded = ["timesync", "serde", "serde_json", "serde_json/alloc"]
 python = ["std", "pyo3/extension-module", "pyo3/abi3-py39", "timesync", "compact-bundle"]
 # Opt-in flash reduction: drop zstd's long-distance matcher and target-block-size
 # compressor, which SEDSnet never enables. Frames are unchanged. See src/zstd_lean.rs.
 zstd-lean = []
+# Measured path estimation for multipath scheduling: one-way latency from hop
+# ACK and time-sync round trips, refusal-clocked drain rate, hop loss and RX
+# liveness (suspect/down failover). Implied by `std`; opt-in on embedded, where
+# scheduling otherwise uses declared rate/latency and modelled backlog only.
+path-estimation = []
 timesync = []
 # Private handle-managed packet arena; leaves the application allocator unchanged.
 fair-admission = []

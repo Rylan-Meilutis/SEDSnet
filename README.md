@@ -764,6 +764,10 @@ Full release history: [CHANGELOG.md](./CHANGELOG.md).
   files.
 - Fixed-size packed sides transparently split/reassemble packets for CAN, I2C, and fixed-frame
   radios, while link-probe samples seed adaptive routing for asymmetric or time-sliced links.
+- Redundant discovered paths (for example an umbilical and a radio to the same board) are
+  scheduled per frame by earliest expected delivery from each side's backlog, rate and one-way
+  latency (`set_side_link_estimate` declares a link; hosted builds also measure latency, drain
+  rate, loss and liveness), so bursts spill to a slow path only what arrives as soon over it.
 - Discovery-aware forwarding avoids blind unknown-route user-data flooding once topology exists,
   protecting low-bandwidth sides unless explicit route policy selects them.
 - Discovery and time-sync control traffic is dynamically throttled per measured slow link, using

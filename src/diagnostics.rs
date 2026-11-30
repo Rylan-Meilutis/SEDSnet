@@ -28,6 +28,45 @@ pub struct AdaptiveLinkStats {
     pub effective_weight: u64,
     pub last_observed_ms: u64,
     pub sample_count: u64,
+    /// Where `estimated_capacity_bps` comes from: 0 unknown, 1 a lower bound
+    /// from non-blocking handler calls, 2 measured (blocking calls, probes,
+    /// refusal-clocked drain), 3 declared by `set_side_link_estimate`.
+    pub capacity_source: u8,
+    /// One-way latency estimate, microseconds (0: unknown). Learned from hop
+    /// ACK, time-sync and receipt round trips, or declared.
+    pub latency_us: u64,
+    pub latency_samples: u64,
+    /// Loss estimate from hop retransmits, in 1/1024 units.
+    pub loss_per_1024: u16,
+    /// Modelled time until frames already handed to the side finish
+    /// serializing, microseconds.
+    pub backlog_us: u64,
+    /// Smoothed gap between frames received from peers on the side, ms.
+    pub rx_gap_ms: u64,
+    pub last_rx_ms: u64,
+    /// "healthy", "suspect" (also copied onto another path) or "down".
+    pub health: &'static str,
+}
+
+/// One board's path estimate over one first-hop side
+/// ([`crate::router::Router::export_destination_paths`], hosted builds).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DestinationPathStats {
+    /// The board's sender hash.
+    pub destination: u64,
+    /// The board's sender ID when a sample carried it.
+    pub sender_id: Option<String>,
+    pub side_id: usize,
+    pub side_name: String,
+    /// One-way latency estimate, microseconds (half the smoothed, min-biased
+    /// round trip).
+    pub latency_us: u64,
+    pub samples: u64,
+    pub last_sample_ms: u64,
+    /// The first-hop side's capacity estimate, bytes/s (0: unknown).
+    pub first_hop_capacity_bps: u64,
+    /// "receipt" (end-to-end acknowledgement) or "timesync" (exchange).
+    pub source: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

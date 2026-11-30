@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Wire format and Rust, C and Python APIs unchanged.
+Wire format unchanged. Rust API, C ABI and Python additions only; nothing is removed.
 
 ### Changed
 
@@ -16,6 +16,43 @@ Wire format and Rust, C and Python APIs unchanged.
   - Host names are copied without the core formatting machinery, which no
     longer links into embedded images.
   - The perf-smoke baseline takes the lower flash and instruction counts.
+- Redundant discovered paths are scheduled per frame by earliest expected delivery
+  (modelled backlog + serialization at the side's rate + one-way latency + loss penalty)
+  instead of the adaptive weighted round robin, whose cursor in practice kept every frame on
+  the lowest side id. A burst fills the low-latency path and spills only the frames that
+  arrive no later over a slower one, so in-order consumers are not held behind the slow
+  path; light traffic stays on the lowest-latency path; sustained load uses both paths.
+  Urgent-class types go on every live path, fastest first. Reliable types with an
+  end-to-end receipt contract keep fanning out to every candidate path.
+- With `path-estimation` (implied by `std`; opt-in on embedded): one-way latency from
+  hop ACK and time-sync round trips (windowed minimum), drain rate clocked from driver
+  refusals, loss from hop timeouts, router-held pinned frames counted as backlog, and RX
+  liveness: a chatty link gone quiet is suspect (frames also offered on the best healthy
+  path), then down (one probe copy per second) until heard again, with a 500 ms backup
+  hold on recovery. Ordered types keep one path while frames are in flight on it.
+  `RouteSelectionMode::Failover` skips a side judged down before its lease expires.
+- Embedded builds without `path-estimation` no longer divide per handed-over frame for a
+  non-blocking handler's lower-bound rate (perf smoke: 175-640 fewer Cortex-M4
+  instructions per transmit-path operation, image 112 bytes smaller).
+
+### Added
+
+- `Router::set_side_link_estimate(side, rate_bps, latency_us)` / `Relay::set_side_link_estimate`,
+  C `seds_router_set_side_link_estimate` / `seds_relay_set_side_link_estimate`, Python
+  `set_side_link_estimate` (Router and Relay): declare a side's serialization rate and
+  one-way latency (0 leaves either to learning).
+- Runtime stats `adaptive` per side: `capacity_source`, `latency_us`, `latency_samples`,
+  `loss_per_1024`, `backlog_us`, `rx_gap_ms`, `last_rx_ms`, `health` (Rust
+  `AdaptiveLinkStats`, C runtime stats JSON, Python dict).
+- Hosted builds: `export_destination_paths()` (Router and Relay; C
+  `seds_*_export_destination_paths[_len]`, `[]` without std; Python) reports one-way
+  latency to individual boards over each first-hop side from end-to-end receipts and
+  time-sync exchanges, with the first hop's capacity estimate (bounded to 64 rows).
+- Cargo feature `path-estimation` (CMake `SEDSNET_PATH_ESTIMATION`, build.py
+  `--features path-estimation`).
+- `src/tests/multipath_sim.rs`: a two-router umbilical-plus-radio simulation reporting path
+  use, latency percentiles, head-of-line stall, throughput and failover gap
+  (`cargo test --lib multipath_sim::report -- --ignored --nocapture`).
 
 ## 8.1.0
 

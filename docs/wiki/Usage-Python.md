@@ -244,7 +244,10 @@ Discovery is always built in:
 
 - routers and relays learn endpoint reachability per side
 - discovery also propagates a transitive router graph, not just flattened endpoint sets
-- normal traffic defaults to adaptive discovered-path load balancing
+- normal traffic goes, frame by frame, on the discovered path with the earliest expected delivery
+  (backlog, rate and latency per side); declare a link with
+  `router.set_side_link_estimate(side_id, rate_bps, latency_us)` and read the estimates from
+  `export_runtime_stats()["sides"][i]["adaptive"]` and `router.export_destination_paths()`
 - reliable traffic still fans out across all known discovered candidates
 - topology changes send an immediate address update and a bounded three-send
   added/changed/removed node delta, while full graph snapshots are reserved for bootstrap and

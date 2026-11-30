@@ -225,6 +225,10 @@ impl Router {
             st.source_route_modes.remove(&Some(side));
             st.route_selection_cursors.remove(&Some(side));
             st.adaptive_route_stats.remove(&side);
+            #[cfg(feature = "path-estimation")]
+            st.ordered_paths.retain(|_, path| *path != side);
+            #[cfg(feature = "std")]
+            st.destination_paths.retain(|(_, path), _| *path != side);
             st.discovery_side_throttle.remove(&side);
             #[cfg(feature = "timesync")]
             st.timesync_side_throttle.remove(&side);

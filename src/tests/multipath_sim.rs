@@ -1,0 +1,744 @@
+//! Two-path load-balancing simulation: one peer reachable over a fast,
+//! low-latency link (an umbilical: UART/CAN class) and over a slow,
+//! high-latency link (a radio). Both routers learn both paths through
+//! discovery; links model serialization rate, propagation latency, a bounded
+//! driver queue (a full queue refuses with "side tx busy"), loss and outages.
+//!
+//! The scenarios measure which path each frame takes, delivery latency, the
+//! head-of-line stall an in-order consumer would see, throughput and the
+//! failover gap. `cargo test multipath_sim -- --nocapture` prints the table.
+use super::*;
+use crate::MessageElement;
+use crate::router::{Clock, RouterSideId};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+struct SimClock(Arc<AtomicU64>);
+impl Clock for SimClock {
+    fn now_ms(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LinkSpec {
+    /// Serialization rate, bytes per second.
+    pub rate_bps: u64,
+    /// One-way propagation latency, microseconds.
+    pub latency_us: u64,
+    /// Frames the driver accepts ahead of the wire before refusing.
+    pub queue_frames: usize,
+}
+
+pub(crate) const FAST: LinkSpec = LinkSpec {
+    rate_bps: 11_520,
+    latency_us: 2_000,
+    queue_frames: 16,
+};
+pub(crate) const SLOW: LinkSpec = LinkSpec {
+    rate_bps: 2_400,
+    latency_us: 60_000,
+    queue_frames: 16,
+};
+
+#[derive(Default)]
+struct LinkState {
+    free_at_us: u64,
+    /// (departure us, arrival us, bytes)
+    flight: Vec<(u64, u64, Vec<u8>)>,
+    up: bool,
+    sent: u64,
+    /// Data-type frames handed to this link: (sim ms, seq).
+    data_frames: Vec<(u64, u64)>,
+}
+
+struct Link {
+    spec: Mutex<LinkSpec>,
+    state: Mutex<LinkState>,
+}
+
+pub(crate) struct Sim {
+    pub now: Arc<AtomicU64>,
+    pub nodes: [Router; 2],
+    /// [node][path] side ids; path 0 = fast, 1 = slow.
+    pub sides: [[RouterSideId; 2]; 2],
+    links: [[Arc<Link>; 2]; 2],
+    pub data_ty: DataType,
+    pub urgent_ty: DataType,
+    pub reverse_ty: DataType,
+    pub ep: DataEndpoint,
+    pub reverse_ep: DataEndpoint,
+    /// (type, seq, delivery ms) at node 1.
+    pub got: Arc<Mutex<Vec<(DataType, u64, u64)>>>,
+    pub published: Vec<(DataType, u64, u64)>,
+    seq: u64,
+    /// Node 1 sends downlink telemetry this often (0: never).
+    pub reverse_every_ms: u64,
+}
+
+pub(crate) struct SimSchema {
+    data: DataType,
+    urgent: DataType,
+    reverse: DataType,
+    ep: DataEndpoint,
+    reverse_ep: DataEndpoint,
+}
+
+pub(crate) fn sim_schema(tag: &str, mode: crate::ReliableMode) -> SimSchema {
+    crate::tests::ensure_common_test_schema();
+    let ep = crate::config::register_endpoint(&format!("MP_SIM_EP_{tag}"), false).unwrap();
+    let reverse_ep =
+        crate::config::register_endpoint(&format!("MP_SIM_REV_EP_{tag}"), false).unwrap();
+    let reverse = crate::config::register_data_type_with_description(
+        &format!("MP_SIM_REVERSE_{tag}"),
+        "multipath sim downlink telemetry",
+        MessageElement::Static(40, crate::MessageDataType::UInt8, crate::MessageClass::Data),
+        &[reverse_ep],
+        crate::ReliableMode::None,
+        100,
+    )
+    .unwrap();
+    let data = crate::config::register_data_type_with_description(
+        &format!("MP_SIM_DATA_{tag}"),
+        "multipath sim stream",
+        MessageElement::Static(40, crate::MessageDataType::UInt8, crate::MessageClass::Data),
+        &[ep],
+        mode,
+        100,
+    )
+    .unwrap();
+    let urgent = crate::config::register_data_type_with_description(
+        &format!("MP_SIM_URGENT_{tag}"),
+        "multipath sim urgent command",
+        MessageElement::Static(8, crate::MessageDataType::UInt8, crate::MessageClass::Data),
+        &[ep],
+        crate::ReliableMode::None,
+        250,
+    )
+    .unwrap();
+    crate::message_meta::set_type_scheduling_class(urgent, -1);
+    SimSchema {
+        data,
+        urgent,
+        reverse,
+        ep,
+        reverse_ep,
+    }
+}
+
+impl Sim {
+    pub(crate) fn new(
+        tag: &str,
+        mode: crate::ReliableMode,
+        fast: LinkSpec,
+        slow: LinkSpec,
+    ) -> Self {
+        let schema = sim_schema(tag, mode);
+        let (data_ty, urgent_ty, ep) = (schema.data, schema.urgent, schema.ep);
+        let now = Arc::new(AtomicU64::new(1_000));
+        let got: Arc<Mutex<Vec<(DataType, u64, u64)>>> = Arc::default();
+        let mk_links = || {
+            [fast, slow].map(|spec| {
+                Arc::new(Link {
+                    spec: Mutex::new(spec),
+                    state: Mutex::new(LinkState {
+                        up: true,
+                        ..Default::default()
+                    }),
+                })
+            })
+        };
+        let links = [mk_links(), mk_links()];
+        let a = Router::new_with_clock(
+            RouterConfig::new([EndpointHandler::new_packet_handler(
+                schema.reverse_ep,
+                |_| Ok(()),
+            )])
+            .with_sender("MP_A"),
+            Box::new(SimClock(now.clone())),
+        );
+        let sink = got.clone();
+        let clock = now.clone();
+        let b = Router::new_with_clock(
+            RouterConfig::new([EndpointHandler::new_packet_handler(ep, move |p| {
+                sink.lock().unwrap().push((
+                    p.data_type(),
+                    u64::from_le_bytes(p.payload()[..8].try_into().unwrap()),
+                    clock.load(Ordering::SeqCst),
+                ));
+                Ok(())
+            })])
+            .with_sender("MP_B"),
+            Box::new(SimClock(now.clone())),
+        );
+        let nodes = [a, b];
+        let mut sides = [[0; 2]; 2];
+        for node in 0..2 {
+            for path in 0..2 {
+                let link = links[node][path].clone();
+                let clock = now.clone();
+                let opts = crate::router::RouterSideOptions {
+                    reliable_enabled: true,
+                    ..Default::default()
+                };
+                sides[node][path] = nodes[node].add_side_packed_with_options(
+                    ["FAST", "SLOW"][path],
+                    move |bytes: &[u8]| {
+                        let now_us = clock.load(Ordering::SeqCst) * 1_000;
+                        let spec = *link.spec.lock().unwrap();
+                        let mut st = link.state.lock().unwrap();
+                        let queued = st.flight.iter().filter(|f| f.0 > now_us).count();
+                        if queued >= spec.queue_frames {
+                            return Err(TelemetryError::Io("side tx busy"));
+                        }
+                        let ser = (bytes.len() as u64 * 1_000_000).div_ceil(spec.rate_bps.max(1));
+                        let depart = st.free_at_us.max(now_us) + ser;
+                        st.free_at_us = depart;
+                        st.sent += 1;
+                        if let Ok(info) = crate::wire_format::peek_frame_info(bytes)
+                            && info.envelope.ty == data_ty
+                            && let Ok(pkt) = crate::wire_format::unpack_packet(bytes)
+                        {
+                            let seq = u64::from_le_bytes(pkt.payload()[..8].try_into().unwrap());
+                            st.data_frames.push((now_us / 1_000, seq));
+                        }
+                        let lost = !st.up;
+                        if !lost {
+                            st.flight
+                                .push((depart, depart + spec.latency_us, bytes.to_vec()));
+                        } else {
+                            // Occupies the wire, never arrives.
+                            st.flight.push((depart, u64::MAX, Vec::new()));
+                        }
+                        Ok(())
+                    },
+                    opts,
+                );
+            }
+        }
+        Self {
+            now,
+            nodes,
+            sides,
+            links,
+            data_ty,
+            urgent_ty,
+            reverse_ty: schema.reverse,
+            ep,
+            reverse_ep: schema.reverse_ep,
+            got,
+            published: Vec::new(),
+            seq: 0,
+            reverse_every_ms: 50,
+        }
+    }
+
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.now.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn set_up(&self, path: usize, up: bool) {
+        for links in &self.links {
+            links[path].state.lock().unwrap().up = up;
+        }
+    }
+
+    pub(crate) fn publish(&mut self, ty: DataType) -> u64 {
+        self.seq += 1;
+        let len = if ty == self.urgent_ty { 8 } else { 40 };
+        let mut payload = vec![0u8; len];
+        payload[..8].copy_from_slice(&self.seq.to_le_bytes());
+        let pkt = Packet::new(
+            ty,
+            &[self.ep],
+            "MP_A",
+            self.now_ms(),
+            Arc::<[u8]>::from(payload),
+        )
+        .unwrap();
+        self.published.push((ty, self.seq, self.now_ms()));
+        let _ = self.nodes[0].tx_queue(pkt);
+        self.seq
+    }
+
+    /// Node 1 publishes one downlink frame toward node 0.
+    pub(crate) fn publish_reverse(&self) {
+        let pkt = Packet::new(
+            self.reverse_ty,
+            &[self.reverse_ep],
+            "MP_B",
+            self.now_ms(),
+            Arc::<[u8]>::from(vec![0u8; 40]),
+        )
+        .unwrap();
+        let _ = self.nodes[1].tx_queue(pkt);
+    }
+
+    /// One millisecond: service both routers, then deliver due frames.
+    pub(crate) fn step(&mut self) {
+        if self.reverse_every_ms != 0 && self.now_ms().is_multiple_of(self.reverse_every_ms) {
+            self.publish_reverse();
+        }
+        for node in &self.nodes {
+            let _ = node.periodic(0);
+        }
+        let now_us = self.now_ms() * 1_000;
+        for node in 0..2 {
+            for path in 0..2 {
+                let due: Vec<Vec<u8>> = {
+                    let mut st = self.links[node][path].state.lock().unwrap();
+                    let mut due = Vec::new();
+                    st.flight.retain(|f| {
+                        if f.1 <= now_us {
+                            due.push(f.2.clone());
+                            false
+                        } else {
+                            f.1 != u64::MAX || f.0 > now_us
+                        }
+                    });
+                    due
+                };
+                let peer = 1 - node;
+                for bytes in due {
+                    let _ = self.nodes[peer].rx_packed_from_side(&bytes, self.sides[peer][path]);
+                }
+            }
+        }
+        for node in &self.nodes {
+            let _ = node.periodic(0);
+        }
+        self.now.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn run_ms(&mut self, ms: u64) {
+        for _ in 0..ms {
+            self.step();
+        }
+    }
+
+    /// The application declares both links' rate and latency.
+    pub(crate) fn declare_links(&self) {
+        for node in 0..2 {
+            for path in 0..2 {
+                let spec = *self.links[node][path].spec.lock().unwrap();
+                self.nodes[node]
+                    .set_side_link_estimate(
+                        self.sides[node][path],
+                        spec.rate_bps,
+                        spec.latency_us as u32,
+                    )
+                    .unwrap();
+            }
+        }
+    }
+
+    /// Lets discovery learn both paths, then clears the counters.
+    pub(crate) fn warm_up(&mut self) {
+        self.warm_up_for(15_000);
+    }
+
+    /// `warm_up` with a shorter settling time.
+    pub(crate) fn warm_up_for(&mut self, ms: u64) {
+        self.run_ms(ms);
+        for links in &self.links {
+            for link in links {
+                link.state.lock().unwrap().data_frames.clear();
+            }
+        }
+        self.got.lock().unwrap().clear();
+        self.published.clear();
+    }
+
+    /// Data frames node 0 handed to each path since warm-up, by seq.
+    pub(crate) fn path_frames(&self, path: usize) -> Vec<(u64, u64)> {
+        self.links[0][path]
+            .state
+            .lock()
+            .unwrap()
+            .data_frames
+            .clone()
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Metrics {
+    pub published: usize,
+    pub delivered: usize,
+    pub fast_frames: usize,
+    pub slow_frames: usize,
+    pub p50_ms: u64,
+    pub p95_ms: u64,
+    pub max_ms: u64,
+    /// Mean / max time an in-order consumer holds a frame for an earlier one.
+    pub hol_mean_ms: f64,
+    pub hol_max_ms: u64,
+    pub out_of_order: usize,
+    /// Longest gap between consecutive deliveries (failover).
+    pub max_gap_ms: u64,
+    pub throughput_bps: u64,
+}
+
+pub(crate) fn metrics(sim: &Sim, ty: DataType, since_ms: u64) -> Metrics {
+    let published: Vec<_> = sim
+        .published
+        .iter()
+        .filter(|p| p.0 == ty && p.2 >= since_ms)
+        .collect();
+    let got = sim.got.lock().unwrap().clone();
+    let mut first: std::collections::BTreeMap<u64, u64> = Default::default();
+    let mut arrival_order = Vec::new();
+    for (t, seq, at) in got.iter() {
+        if *t == ty && !first.contains_key(seq) {
+            first.insert(*seq, *at);
+            arrival_order.push(*seq);
+        }
+    }
+    let mut lat = Vec::new();
+    let mut hol = Vec::new();
+    let mut release = 0u64;
+    let mut last_delivery: Option<u64> = None;
+    let mut max_gap = 0;
+    let mut bytes = 0u64;
+    let (mut t0, mut t1) = (u64::MAX, 0);
+    for (_, seq, at) in &published {
+        let Some(&got_at) = first.get(seq) else {
+            continue;
+        };
+        lat.push(got_at - at);
+        release = release.max(got_at);
+        hol.push(release - got_at);
+        bytes += 40;
+        t0 = t0.min(*at);
+        t1 = t1.max(got_at);
+    }
+    let mut deliveries: Vec<u64> = published
+        .iter()
+        .filter_map(|p| first.get(&p.1).copied())
+        .collect();
+    deliveries.sort_unstable();
+    for d in deliveries {
+        if let Some(prev) = last_delivery {
+            max_gap = max_gap.max(d - prev);
+        }
+        last_delivery = Some(d);
+    }
+    let mut ooo = 0;
+    for w in arrival_order.windows(2) {
+        if w[1] < w[0] {
+            ooo += 1;
+        }
+    }
+    let seqs: std::collections::BTreeSet<u64> = published.iter().map(|p| p.1).collect();
+    let count = |path| {
+        sim.path_frames(path)
+            .iter()
+            .filter(|(_, s)| seqs.contains(s))
+            .count()
+    };
+    lat.sort_unstable();
+    let pct = |p: usize| {
+        lat.get((lat.len().saturating_sub(1)) * p / 100)
+            .copied()
+            .unwrap_or(0)
+    };
+    Metrics {
+        published: published.len(),
+        delivered: lat.len(),
+        fast_frames: count(0),
+        slow_frames: count(1),
+        p50_ms: pct(50),
+        p95_ms: pct(95),
+        max_ms: lat.last().copied().unwrap_or(0),
+        hol_mean_ms: if hol.is_empty() {
+            0.0
+        } else {
+            hol.iter().sum::<u64>() as f64 / hol.len() as f64
+        },
+        hol_max_ms: hol.iter().copied().max().unwrap_or(0),
+        out_of_order: ooo,
+        max_gap_ms: max_gap,
+        throughput_bps: if t1 > t0 { bytes * 1000 / (t1 - t0) } else { 0 },
+    }
+}
+
+fn report(name: &str, m: &Metrics) {
+    println!(
+        "MPSIM {name:<28} pub {:>4} got {:>4} fast {:>4} slow {:>4} | lat p50 {:>5} p95 {:>5} max {:>5} ms | hol mean {:>7.1} max {:>5} ms ooo {:>3} | gap {:>5} ms | {:>6} B/s",
+        m.published,
+        m.delivered,
+        m.fast_frames,
+        m.slow_frames,
+        m.p50_ms,
+        m.p95_ms,
+        m.max_ms,
+        m.hol_mean_ms,
+        m.hol_max_ms,
+        m.out_of_order,
+        m.max_gap_ms,
+        m.throughput_bps
+    );
+}
+
+/// Light periodic stream: 20 Hz, well under either link's capacity.
+pub(crate) fn scenario_light(mode: crate::ReliableMode, tag: &str, declare: bool) -> Metrics {
+    let mut sim = Sim::new(tag, mode, FAST, SLOW);
+    if declare {
+        sim.declare_links();
+    }
+    sim.warm_up();
+    let start = sim.now_ms();
+    for i in 0..4_000u64 {
+        if i % 50 == 0 {
+            sim.publish(sim.data_ty);
+        }
+        sim.step();
+    }
+    sim.run_ms(3_000);
+    metrics(&sim, sim.data_ty, start)
+}
+
+/// Bursts of four frames every 100 ms (the four-packet dispatch example).
+pub(crate) fn scenario_burst4(mode: crate::ReliableMode, tag: &str, declare: bool) -> Metrics {
+    let mut sim = Sim::new(tag, mode, FAST, SLOW);
+    if declare {
+        sim.declare_links();
+    }
+    sim.warm_up();
+    let start = sim.now_ms();
+    for i in 0..4_000u64 {
+        if i % 100 == 0 {
+            for _ in 0..4 {
+                sim.publish(sim.data_ty);
+            }
+        }
+        sim.step();
+    }
+    sim.run_ms(3_000);
+    metrics(&sim, sim.data_ty, start)
+}
+
+/// Offered load above the fast link alone: 1 frame every 4 ms
+/// (about 1.25x the fast link with framing overhead).
+pub(crate) fn scenario_saturate(mode: crate::ReliableMode, tag: &str, declare: bool) -> Metrics {
+    let mut sim = Sim::new(tag, mode, FAST, SLOW);
+    if declare {
+        sim.declare_links();
+    }
+    sim.warm_up();
+    let start = sim.now_ms();
+    // Reliable modes saturate for less time: retransmit storms make the
+    // baseline's run very long.
+    let publish_ms = if mode == crate::ReliableMode::None {
+        4_000
+    } else {
+        1_500
+    };
+    for i in 0..publish_ms {
+        if i % 4 == 0 {
+            sim.publish(sim.data_ty);
+        }
+        sim.step();
+    }
+    sim.run_ms(5_000);
+    metrics(&sim, sim.data_ty, start)
+}
+
+/// 20 Hz stream; the fast path goes dark at 2 s for 3 s, then returns.
+pub(crate) fn scenario_failover(
+    mode: crate::ReliableMode,
+    tag: &str,
+    declare: bool,
+) -> (Metrics, Metrics) {
+    let mut sim = Sim::new(tag, mode, FAST, SLOW);
+    if declare {
+        sim.declare_links();
+    }
+    sim.warm_up();
+    let start = sim.now_ms();
+    for i in 0..9_000u64 {
+        if i == 2_000 {
+            sim.set_up(0, false);
+        }
+        if i == 5_000 {
+            sim.set_up(0, true);
+        }
+        if i % 50 == 0 {
+            sim.publish(sim.data_ty);
+        }
+        sim.step();
+    }
+    sim.run_ms(5_000);
+    let all = metrics(&sim, sim.data_ty, start);
+    let after = metrics(&sim, sim.data_ty, start + 6_000);
+    (all, after)
+}
+
+/// Urgent commands during a saturating bulk stream.
+pub(crate) fn scenario_urgent(tag: &str, declare: bool) -> Metrics {
+    let mut sim = Sim::new(tag, crate::ReliableMode::None, FAST, SLOW);
+    if declare {
+        sim.declare_links();
+    }
+    sim.warm_up();
+    let start = sim.now_ms();
+    for i in 0..4_000u64 {
+        if i % 4 == 0 {
+            sim.publish(sim.data_ty);
+        }
+        if i % 500 == 250 {
+            sim.publish(sim.urgent_ty);
+        }
+        sim.step();
+    }
+    sim.run_ms(3_000);
+    let mut m = metrics(&sim, sim.urgent_ty, start);
+    // Urgent frames counted per path from the raw link logs is not tracked;
+    // report deliveries only.
+    m.fast_frames = 0;
+    m.slow_frames = 0;
+    m
+}
+
+fn run_case(scenario: &str, mode: crate::ReliableMode, declare: bool) {
+    let d = if declare { "decl" } else { "learn" };
+    let label = match mode {
+        crate::ReliableMode::None => "be",
+        crate::ReliableMode::Unordered => "unord",
+        crate::ReliableMode::Ordered => "ord",
+    };
+    let tag = format!("{}_{label}_{d}", scenario.to_uppercase());
+    let name = format!("{d}/{scenario}/{label}");
+    match scenario {
+        "light" => report(&name, &scenario_light(mode, &tag, declare)),
+        "burst4" => report(&name, &scenario_burst4(mode, &tag, declare)),
+        "saturate" => report(&name, &scenario_saturate(mode, &tag, declare)),
+        "failover" => {
+            let (all, after) = scenario_failover(mode, &tag, declare);
+            report(&name, &all);
+            report(&format!("{d}/failover-recovered/{label}"), &after);
+        }
+        "urgent" => report(
+            &format!("{d}/urgent-under-load"),
+            &scenario_urgent(&tag, declare),
+        ),
+        _ => unreachable!(),
+    }
+}
+
+/// Runs `case` in a fresh test process: discovery carries the whole
+/// process-global schema, so cases sharing a process would each warm up
+/// with a larger catalog than the last.
+fn isolated(name: &str, case: impl FnOnce()) {
+    const CHILD: &str = "SEDSNET_MULTIPATH_SIM_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        case();
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!("tests::multipath_sim::report::{name}"),
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        if let Some(at) = line.find("MPSIM") {
+            println!("{}", &line[at..]);
+        }
+    }
+    assert!(
+        output.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The before/after table: `cargo test --lib multipath_sim::report --
+/// --ignored --nocapture --test-threads 8`.
+macro_rules! report_cases {
+    ($($name:ident: $scenario:literal, $mode:ident, $declare:literal;)*) => {
+        mod report {
+            $(
+                #[test]
+                #[ignore = "simulation report; run explicitly"]
+                fn $name() {
+                    super::isolated(stringify!($name), || {
+                        super::run_case($scenario, crate::ReliableMode::$mode, $declare)
+                    });
+                }
+            )*
+        }
+    };
+}
+
+report_cases! {
+    learn_light_be: "light", None, false;
+    learn_burst4_be: "burst4", None, false;
+    learn_saturate_be: "saturate", None, false;
+    learn_failover_be: "failover", None, false;
+    learn_light_unord: "light", Unordered, false;
+    learn_burst4_unord: "burst4", Unordered, false;
+    learn_saturate_unord: "saturate", Unordered, false;
+    learn_failover_unord: "failover", Unordered, false;
+    learn_light_ord: "light", Ordered, false;
+    learn_burst4_ord: "burst4", Ordered, false;
+    learn_saturate_ord: "saturate", Ordered, false;
+    learn_failover_ord: "failover", Ordered, false;
+    learn_urgent: "urgent", None, false;
+    decl_light_be: "light", None, true;
+    decl_burst4_be: "burst4", None, true;
+    decl_saturate_be: "saturate", None, true;
+    decl_failover_be: "failover", None, true;
+    decl_light_unord: "light", Unordered, true;
+    decl_burst4_unord: "burst4", Unordered, true;
+    decl_saturate_unord: "saturate", Unordered, true;
+    decl_failover_unord: "failover", Unordered, true;
+    decl_light_ord: "light", Ordered, true;
+    decl_burst4_ord: "burst4", Ordered, true;
+    decl_saturate_ord: "saturate", Ordered, true;
+    decl_failover_ord: "failover", Ordered, true;
+    decl_urgent: "urgent", None, true;
+}
+
+/// Reliable traffic over both links teaches the sender each link's one-way
+/// latency from hop ACKs and the far board's latency from its receipts.
+#[test]
+fn hop_acks_and_receipts_teach_link_and_board_latency() {
+    let mut sim = Sim::new("ESTIMATES", crate::ReliableMode::Unordered, FAST, SLOW);
+    sim.warm_up_for(4_000);
+    for _ in 0..20 {
+        sim.publish(sim.data_ty);
+        sim.run_ms(50);
+    }
+    sim.run_ms(2_000);
+    let fast = sim.nodes[0]
+        .export_runtime_stats()
+        .sides
+        .into_iter()
+        .find(|side| side.side_id == sim.sides[0][0])
+        .unwrap()
+        .adaptive;
+    // The true one-way latency is 2 ms plus serialization; the estimate is
+    // the windowed minimum of half the hop round trip.
+    assert!(fast.latency_samples > 0, "{fast:?}");
+    assert!(
+        (1_000..=20_000).contains(&fast.latency_us),
+        "fast link one-way estimate {fast:?}"
+    );
+    let paths = sim.nodes[0].export_destination_paths();
+    // The only board that acknowledges anything is the receiver.
+    let row = paths
+        .iter()
+        .find(|row| row.source == "receipt")
+        .unwrap_or_else(|| panic!("no receipt-learned path to the board: {paths:?}"));
+    assert!(row.samples > 0 && row.latency_us > 0, "{row:?}");
+    assert_eq!(
+        row.side_name,
+        ["FAST", "SLOW"][usize::from(row.side_id != sim.sides[0][0])]
+    );
+}

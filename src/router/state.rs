@@ -16,6 +16,13 @@ pub(super) struct RouterInner {
     pub(super) source_route_modes: RouterMap<Option<RouterSideId>, RouteSelectionMode>,
     pub(super) route_selection_cursors: RouterMap<Option<RouterSideId>, u64>,
     pub(super) adaptive_route_stats: RouterMap<RouterSideId, AdaptiveRouteStats>,
+    /// The path each Ordered type currently keeps among redundant paths.
+    #[cfg(feature = "path-estimation")]
+    pub(super) ordered_paths: RouterMap<u32, RouterSideId>,
+    /// Hosted builds: one-way latency to individual boards per first-hop
+    /// side, from receipts and time-sync exchanges (bounded).
+    #[cfg(feature = "std")]
+    pub(super) destination_paths: RouterMap<(u64, RouterSideId), side_stats::DestinationPathState>,
     // Own each large side value once and keep sparse index entries pointer-sized.
     // Embedded side indexes use compact sorted vectors; desktop indexes use B-trees.
     pub(super) side_runtime_stats: RouterMap<RouterSideId, Box<SideRuntimeStatsInner>>,

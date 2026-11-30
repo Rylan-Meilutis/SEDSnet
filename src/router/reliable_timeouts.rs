@@ -125,6 +125,13 @@ impl Router {
                     requeue.push((*side, ty, seq));
                 }
             }
+            // Each hop timeout is loss evidence for its link.
+            #[cfg(feature = "path-estimation")]
+            for (side, _, _) in &requeue {
+                if let Some(stats) = st.adaptive_route_stats.get_mut(side) {
+                    stats.note_hop_loss(now);
+                }
+            }
         }
 
         for (side, ty, probe, first) in resyncs {

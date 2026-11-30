@@ -70,6 +70,12 @@ Cargo.toml ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/Cargo.t
 - `timesync`: enables time sync helpers and built-in time sync packet types.
 - `zstd-lean` (opt-in): leaves zstd's long-distance matcher and
   target-block-size compressor out of the link (see "Embedded flash size").
+- `path-estimation` (implied by `std`; opt-in on embedded, CMake `SEDSNET_PATH_ESTIMATION=ON`):
+  measured one-way latency (hop ACK and time-sync round trips), refusal-clocked drain rate,
+  hop loss, RX-liveness failover and Ordered-type path stickiness for multipath scheduling.
+  Without it an embedded build schedules redundant paths from declared rates/latencies
+  (`set_side_link_estimate`), probe samples and the modelled driver backlog only, and the
+  per-frame cost and flash stay below the previous adaptive balancer.
 
 Discovery, payload compression (implemented with `zstd-safe`) and end-to-end cryptography
 (Rust provider helpers plus C callback registration APIs) are always built in; they are not

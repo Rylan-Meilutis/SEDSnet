@@ -111,6 +111,16 @@ impl Relay {
             .note_side_link_probe_sample(side, bytes, duration_ms)
     }
 
+    /// See [`Router::set_side_link_estimate`].
+    pub fn set_side_link_estimate(
+        &self,
+        side: RelaySideId,
+        rate_bps: u64,
+        latency_us: u32,
+    ) -> TelemetryResult<()> {
+        self.core.set_side_link_estimate(side, rate_bps, latency_us)
+    }
+
     pub fn add_side_packed<N, F>(&self, name: N, tx: F) -> RelaySideId
     where
         N: AsRef<str>,
@@ -291,6 +301,14 @@ impl Relay {
 
     pub fn export_runtime_stats(&self) -> RuntimeStatsSnapshot {
         self.core.export_runtime_stats()
+    }
+
+    /// See [`Router::export_destination_paths`].
+    #[cfg(feature = "std")]
+    pub fn export_destination_paths(
+        &self,
+    ) -> alloc::vec::Vec<crate::diagnostics::DestinationPathStats> {
+        self.core.export_destination_paths()
     }
 
     pub fn export_memory_layout_json(&self) -> String {

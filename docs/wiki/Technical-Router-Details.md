@@ -126,8 +126,8 @@ With discovery enabled, forwarding also consults the learned side map:
   the detailed graph for a side. Disabling the topology type on a constrained egress avoids that
   transient allocation without disabling the smaller discovery address/reachability packets.
 - Reliable packets are sent to all known candidate sides for their endpoints.
-- Non-reliable discovered traffic defaults to adaptive one-path load balancing derived from recent
-  measured side transmit bandwidth.
+- Non-reliable discovered traffic is scheduled frame by frame onto the redundant path with the
+  earliest expected delivery (see [Multipath scheduling](#multipath-scheduling)).
 - For time sync traffic, exact discovered source IDs win over generic `SEDSNET_TIME_SYNC` endpoint matches
   when the router knows which source it currently wants to talk to.
 - Source-side `SEDSNET_TIME_SYNC_RESPONSE` traffic is returned to the requesting ingress side rather than
@@ -154,6 +154,69 @@ With discovery enabled, forwarding also consults the learned side map:
   discovered time source IDs, the top-level `routers` graph, and per-side announcer detail.
 - `note_side_link_probe_sample()` seeds adaptive path selection from a transport-measured bring-up
   or runtime probe without emitting synthetic library probe frames.
+- `set_side_link_estimate(side, rate_bps, latency_us)` declares a side's serialization rate and
+  one-way latency; zero leaves either to learning.
+- `export_destination_paths()` (hosted builds) reports one-way latency to individual boards over
+  each first-hop side.
+
+## Multipath scheduling
+
+When discovery finds the same destination behind several sides (for example an umbilical UART/CAN
+link and a radio to the same board) and no explicit route mode is set, each frame goes on the path
+where it is expected to arrive first:
+
+```
+arrival(side) = max(now, side backlog end) + (router-held bytes for side + frame) / rate
+                + one-way latency + loss penalty
+```
+
+The router keeps a small link model per side. Hosted builds (`std`) and embedded builds with the
+`path-estimation` feature measure everything below; other embedded builds use the declared rate
+and latency, probe samples, blocking handler calls and the modelled driver backlog only (no
+per-frame division or queue scan, and less flash than the previous adaptive balancer).
+
+- **Rate** (bytes/s): declared with `set_side_link_estimate`, a transport probe
+  (`note_side_link_probe_sample`), blocking handler calls (2 ms or longer), or (estimation) clocked
+  from refusals: while a driver keeps answering "side tx busy", the bytes it accepted between refusals
+  over the time between them is its real drain rate, which can also lower a declared rate. A handler
+  that returns at once only bounds the rate from below and seeds an unknown link.
+- **Backlog**: each handoff extends the side's modelled serialization end; with estimation,
+  frames the router holds pinned to the side after a refusal are added at selection.
+- **One-way latency** (declared, or with estimation measured): half the round trip of hop ACKs (frames acknowledged on their first offer),
+  time-sync exchanges answered over the side, or the declared value. Samples are min-biased (fall
+  fast, rise slowly) so queueing does not inflate the propagation estimate.
+- **Loss** (estimation): hop retransmit timeouts that are not explained by modelled queueing; each 1/1024 of
+  loss adds about 1 ms of expected-delivery cost.
+- **Liveness** (estimation): the smoothed gap between frames from known peers on the side. A chatty link
+  (gap under 1 s) that goes quiet for 4 gaps (at least 250 ms), or two hop timeouts in a row,
+  is *suspect*: it keeps its traffic but each frame is also offered on the best healthy path. Quiet
+  for 16 gaps (at least 1.5 s) it is *down*: traffic moves off it and one probe copy per second
+  goes over it. When it is heard again it keeps backup copies for 500 ms before carrying traffic
+  alone. Links whose peers rarely talk are judged by discovery leases only.
+
+Because backlogs only grow as frames are assigned, consecutive frames get non-decreasing expected
+arrivals: a burst fills the fast path first and only spills the frames that arrive no later over the
+slow path, so a receiver consuming in order is not stalled behind the slow path. Light traffic stays
+on the lowest-latency path.
+
+- Urgent-class types (`set_type_scheduling_class(ty, -1)`) go on every live path, fastest first;
+  the receiver's duplicate filter keeps the first copy.
+- Ordered types keep one path while frames are in flight on it (hop reliable history or modelled
+  backlog), since receivers order per link; they move once the old path has drained
+  (estimation; otherwise the monotonic expected arrivals keep their order in the model).
+- Reliable types whose end-to-end receipt contract names their destinations keep the existing
+  policy of sending to every candidate path.
+- `RouteSelectionMode::Failover` skips a side judged down (estimation) before its discovery lease
+  expires.
+  `Fanout` and `Weighted` are unchanged.
+
+Every estimate is visible per side in `export_runtime_stats()` (`adaptive`: `capacity_source`,
+`latency_us`, `loss_per_1024`, `backlog_us`, `rx_gap_ms`, `health`, ...). Hosted builds also keep a
+bounded table (64 rows) of one-way latency to individual boards per first-hop side, learned from
+end-to-end receipts and time-sync exchanges, exported by `export_destination_paths()`.
+
+No wire format changes: every signal is an existing frame (hop ACK, receipt, time-sync response,
+ordinary traffic and discovery keepalives).
 
 ## Queue variants and processing
 

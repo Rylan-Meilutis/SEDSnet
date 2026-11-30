@@ -68,6 +68,9 @@ option(SEDSNET_COMPACT_BUNDLE "Build negotiated compact-bundle radio framing" OF
 option(SEDSNET_FAIR_ADMISSION "Reclaim competing bulk traffic on embedded memory refusal" OFF)
 option(SEDSNET_COMPACT_PACKET_STORE "Enable private compactable packet arena" OFF)
 option(SEDSNET_COMPACT_PACKET_COMPRESSION "Enable indexed Zstd arena buffers" OFF)
+option(SEDSNET_PATH_ESTIMATION
+    "Opt-in (embedded): measured latency, drain rate, loss and liveness for multipath scheduling (implied by std)"
+    OFF)
 option(SEDSNET_ZSTD_LEAN
     "Opt-in: omit zstd long-distance matching and target-block-size code SEDSnet never uses (frames unchanged)"
     OFF)
@@ -223,6 +226,9 @@ if (SEDSNET_EMBEDDED_BUILD_STD)
 endif ()
 if (SEDSNET_ZSTD_LEAN)
     list(APPEND RS_ARGS_BOOTSTRAP "--features" "zstd-lean")
+endif ()
+if (SEDSNET_PATH_ESTIMATION)
+    list(APPEND RS_ARGS_BOOTSTRAP "--features" "path-estimation")
 endif ()
 if (SEDSNET_ZSTD_LTO AND SEDSNET_EMBEDDED_BUILD AND NOT RUST_TRIPLE STREQUAL "")
     # LTO bytecode only links with the GCC that wrote it: compile zstd with

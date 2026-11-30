@@ -821,6 +821,7 @@ Runtime side policy and routing controls are also available:
 - `seds_router_set_side_ingress_enabled`
 - `seds_router_set_side_egress_enabled`
 - `seds_router_note_side_link_probe_sample`
+- `seds_router_set_side_link_estimate`
 - `seds_router_set_route`
 - `seds_router_clear_route`
 - `seds_router_set_typed_route`
@@ -832,6 +833,7 @@ Runtime side policy and routing controls are also available:
 - `seds_relay_set_side_ingress_enabled`
 - `seds_relay_set_side_egress_enabled`
 - `seds_relay_note_side_link_probe_sample`
+- `seds_relay_set_side_link_estimate`
 - `seds_relay_set_route`
 - `seds_relay_clear_route`
 - `seds_relay_set_typed_route`
@@ -865,6 +867,14 @@ headroom than Ethernet. Those same samples also throttle built-in control traffi
 minimal reachability pings across measured slow sides between infrequent full refreshes, and
 router-managed time sync throttles only the measured slow egress while fast sides keep the
 configured normal cadence.
+
+Without an explicit route mode, redundant discovered paths are scheduled per frame by earliest
+expected delivery. Declare a link you know with
+`seds_router_set_side_link_estimate(r, side_id, rate_bps, latency_us)` (0 leaves a value to
+learning). The runtime stats JSON reports each side's `adaptive` estimates (`latency_us`,
+`backlog_us`, `loss_per_1024`, `health`, ...), and `seds_router_export_destination_paths[_len]`
+(or the relay variants) return per-board one-way latency over each first-hop side as JSON (hosted
+builds; `[]` on embedded builds).
 
 `SedsRouteSelectionMode` controls multi-path behavior:
 

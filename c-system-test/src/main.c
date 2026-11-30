@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -118,12 +119,20 @@ static void print_relay_diagnostics(const char *label, SedsRelay *relay)
         relay,
         seds_relay_export_runtime_stats_len,
         seds_relay_export_runtime_stats);
+    char *paths = export_relay_json(
+        relay,
+        seds_relay_export_destination_paths_len,
+        seds_relay_export_destination_paths);
 
     printf("\n[%s] topology graph:\n%s\n", label, topology ? topology : "<unavailable>");
     printf("[%s] runtime stats:\n%s\n", label, runtime ? runtime : "<unavailable>");
+    printf("[%s] destination paths:\n%s\n", label, paths ? paths : "<unavailable>");
+    assert(paths && paths[0] == '[');
+    assert(runtime && strstr(runtime, "\"latency_us\":") != NULL);
 
     free(topology);
     free(runtime);
+    free(paths);
 }
 
 // --------- global stop flag ----------
@@ -278,6 +287,10 @@ int main(void)
         true
     );
     assert(side_bus1 >= 0 && side_bus2 >= 0);
+    // Declared link estimates (bytes/s, one-way us) seed path scheduling.
+    assert(seds_relay_set_side_link_estimate(relay, side_bus1, 125000, 500) == SEDS_OK);
+    assert(seds_relay_set_side_link_estimate(relay, side_bus2, 125000, 500) == SEDS_OK);
+    assert(seds_relay_set_side_link_estimate(relay, 99, 1, 1) != SEDS_OK);
 
     // Attach relay info to buses so bus_send can feed the relay
     bus1.relay = relay;

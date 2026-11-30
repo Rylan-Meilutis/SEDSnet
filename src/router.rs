@@ -759,6 +759,10 @@ mod unit_tests;
 mod failover_min_selection;
 
 #[cfg(all(test, feature = "std"))]
+#[path = "tests/multipath_scheduling.rs"]
+mod multipath_scheduling;
+
+#[cfg(all(test, feature = "std"))]
 #[path = "tests/hop_outage_resync.rs"]
 mod hop_outage_resync;
 

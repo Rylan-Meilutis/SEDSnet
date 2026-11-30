@@ -65,6 +65,10 @@ impl Router {
                 source_route_modes: Default::default(),
                 route_selection_cursors: Default::default(),
                 adaptive_route_stats: Default::default(),
+                #[cfg(feature = "path-estimation")]
+                ordered_paths: Default::default(),
+                #[cfg(feature = "std")]
+                destination_paths: Default::default(),
                 side_runtime_stats: Default::default(),
                 side_transport: Default::default(),
                 local_services: local_services_enabled.then(|| {

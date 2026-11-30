@@ -87,6 +87,9 @@ non-zero.
 | Compact bundle side | `set_side_compact_bundle`, `side_compact_bundle_active` (feature `compact-bundle`) | yes | **added** |
 | Latest-value egress side | `set_latest_value_side` (feature `latest-value-egress`) | yes | **added** (same feature) |
 | Link probe sample | `note_side_link_probe_sample` | yes | **added** (Router and Relay) |
+| Link estimate (rate, one-way latency) | `set_side_link_estimate` | `seds_*_set_side_link_estimate` | `set_side_link_estimate` (Router and Relay) |
+| Per-side path estimates | `export_runtime_stats().sides[].adaptive` | runtime stats JSON `adaptive` | `export_runtime_stats()["sides"][]["adaptive"]` |
+| Per-board path estimates (hosted) | `export_destination_paths` | `seds_*_export_destination_paths[_len]` (`[]` without std) | `export_destination_paths` (Router and Relay) |
 | Route / typed route / mode / weight / priority | yes | yes | yes |
 | Queue processing, timeouts, periodic | yes | yes | yes; `process_tx_queue`/`process_rx_queue` aliases **added** |
 | Dispatch / drain with timeout | yes | yes | **added** (Router; Relay drain) |

@@ -123,6 +123,10 @@ impl Router {
                 if let Some(sender_hash) = Self::end_to_end_ack_sender_hash(pkt) {
                     let _removed = sent.pending_destinations.remove(&sender_hash);
                     #[cfg(feature = "std")]
+                    let receipt_round_trip = _removed
+                        .filter(|_| sent.retries == 0)
+                        .map(|side| (side, sent.last_send_ms));
+                    #[cfg(feature = "std")]
                     if reliable_trace_enabled() {
                         eprintln!(
                             "[sedsnet-reliable] receipt time={} id={packet_id:#x} sender={sender_hash:#x} matched={} remaining={:?}",
@@ -154,6 +158,19 @@ impl Router {
                             .is_some_and(|sent| sent.pending_destinations.is_empty())
                     {
                         st.end_to_end_reliable_tx.remove(&packet_id);
+                    }
+                    #[cfg(feature = "std")]
+                    if let Some((side, sent_at)) = receipt_round_trip {
+                        let now_ms = self.clock.now_ms();
+                        Self::note_destination_round_trip_locked(
+                            &mut st,
+                            sender_hash,
+                            None,
+                            side,
+                            now_ms.saturating_sub(sent_at).saturating_mul(1_000),
+                            now_ms,
+                            "receipt",
+                        );
                     }
                     #[cfg(feature = "std")]
                     let completion_cutoff = completion.as_ref().map_or(0, |_| completion::serial());

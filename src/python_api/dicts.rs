@@ -335,6 +335,14 @@ pub(super) fn runtime_stats_snapshot_to_pydict(
         adaptive.set_item("effective_weight", side.adaptive.effective_weight)?;
         adaptive.set_item("last_observed_ms", side.adaptive.last_observed_ms)?;
         adaptive.set_item("sample_count", side.adaptive.sample_count)?;
+        adaptive.set_item("capacity_source", side.adaptive.capacity_source)?;
+        adaptive.set_item("latency_us", side.adaptive.latency_us)?;
+        adaptive.set_item("latency_samples", side.adaptive.latency_samples)?;
+        adaptive.set_item("loss_per_1024", side.adaptive.loss_per_1024)?;
+        adaptive.set_item("backlog_us", side.adaptive.backlog_us)?;
+        adaptive.set_item("rx_gap_ms", side.adaptive.rx_gap_ms)?;
+        adaptive.set_item("last_rx_ms", side.adaptive.last_rx_ms)?;
+        adaptive.set_item("health", side.adaptive.health)?;
         side_dict.set_item("adaptive", adaptive)?;
 
         let data_types = PyList::empty(py);
@@ -502,5 +510,27 @@ pub(super) fn runtime_stats_snapshot_to_pydict(
         "timesync_sub_minimum_rejects",
         snap.timesync_sub_minimum_rejects,
     )?;
+    Ok(out.unbind())
+}
+
+/// Per-board path estimates (`export_destination_paths`) as a list of dicts.
+pub(super) fn destination_paths_to_pylist(
+    py: Python<'_>,
+    rows: Vec<crate::diagnostics::DestinationPathStats>,
+) -> PyResult<Py<PyList>> {
+    let out = PyList::empty(py);
+    for row in rows {
+        let item = PyDict::new(py);
+        item.set_item("destination", row.destination)?;
+        item.set_item("sender_id", row.sender_id)?;
+        item.set_item("side_id", row.side_id)?;
+        item.set_item("side_name", row.side_name)?;
+        item.set_item("latency_us", row.latency_us)?;
+        item.set_item("samples", row.samples)?;
+        item.set_item("last_sample_ms", row.last_sample_ms)?;
+        item.set_item("first_hop_capacity_bps", row.first_hop_capacity_bps)?;
+        item.set_item("source", row.source)?;
+        out.append(item)?;
+    }
     Ok(out.unbind())
 }

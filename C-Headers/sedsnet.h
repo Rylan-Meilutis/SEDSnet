@@ -1045,6 +1045,19 @@ int32_t seds_router_export_runtime_stats_len(SedsRouter * r);
  */
 SedsResult seds_router_export_runtime_stats(SedsRouter * r, char * buf, size_t buf_len);
 
+/** @brief Required buffer length (with NUL) for the per-board path estimates JSON. */
+int32_t seds_router_export_destination_paths_len(SedsRouter * r);
+
+/**
+ * @brief Export per-board path estimates as a JSON array.
+ *
+ * Each row is one board (sender hash, sender id when known) over one first-hop
+ * side: one-way latency learned from end-to-end receipts and time-sync
+ * exchanges, sample count, and the first hop's capacity estimate. Hosted
+ * builds track these; embedded builds return `[]`.
+ */
+SedsResult seds_router_export_destination_paths(SedsRouter * r, char * buf, size_t buf_len);
+
 /** Allocation-free delivery summary. Flags: queued=1, waiting=2, proxy=4,
  * tracked owners=8. pending_count may exceed the four copied owner hashes. */
 typedef struct SedsReliablePendingRow {
@@ -1378,6 +1391,20 @@ SedsResult seds_router_note_side_link_probe_sample(SedsRouter * r,
                                                    int32_t side_id,
                                                    size_t bytes,
                                                    uint64_t duration_ms);
+
+/**
+ * @brief Declare a router side's link for path scheduling.
+ *
+ * @p rate_bps is the side's serialization rate in bytes per second and
+ * @p latency_us its one-way latency in microseconds; either may be 0 to leave
+ * it to learning. Among redundant discovered paths each frame goes where it is
+ * expected to arrive first (backlog + serialization + latency); measurement
+ * keeps refining both values.
+ */
+SedsResult seds_router_set_side_link_estimate(SedsRouter * r,
+                                              int32_t side_id,
+                                              uint64_t rate_bps,
+                                              uint32_t latency_us);
 
 /**
  * @brief Override whether traffic from @p src_side_id may be routed to @p dst_side_id.
@@ -1807,6 +1834,12 @@ int32_t seds_relay_export_runtime_stats_len(SedsRelay * r);
  */
 SedsResult seds_relay_export_runtime_stats(SedsRelay * r, char * buf, size_t buf_len);
 
+/** @brief Required buffer length (with NUL) for the relay per-board path estimates JSON. */
+int32_t seds_relay_export_destination_paths_len(SedsRelay * r);
+
+/** @brief Export relay per-board path estimates as JSON (see seds_router_export_destination_paths). */
+SedsResult seds_relay_export_destination_paths(SedsRelay * r, char * buf, size_t buf_len);
+
 /** @brief Return required buffer length for relay memory-layout JSON. */
 int32_t seds_relay_export_memory_layout_len(SedsRelay * r);
 
@@ -1925,6 +1958,11 @@ SedsResult seds_relay_note_side_link_probe_sample(SedsRelay * r,
                                                   int32_t side_id,
                                                   size_t bytes,
                                                   uint64_t duration_ms);
+/** @brief Declare a relay side's link (bytes/s, one-way us; 0 = learn). See seds_router_set_side_link_estimate. */
+SedsResult seds_relay_set_side_link_estimate(SedsRelay * r,
+                                             int32_t side_id,
+                                             uint64_t rate_bps,
+                                             uint32_t latency_us);
 /** @brief Allow or block routing from @p src_side_id toward @p dst_side_id (-1 => locally-originated relay TX). */
 SedsResult seds_relay_set_route(SedsRelay * r, int32_t src_side_id, int32_t dst_side_id, bool enabled);
 /** @brief Clear a route override so the relay falls back to its default routing behavior. */

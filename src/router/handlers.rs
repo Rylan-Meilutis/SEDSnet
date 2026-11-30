@@ -2,10 +2,51 @@
 
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RouteSelectionOrigin {
+#[derive(Clone, Copy)]
+pub(super) enum RouteSelectionOrigin<'a> {
     Flood,
-    Discovered,
+    /// Discovered redundant paths: the scheduler picks by expected delivery
+    /// of this frame.
+    Discovered(FrameHint<'a>),
+}
+
+/// The frame path scheduling places. Its properties are read only when
+/// there is a choice of paths, so single-path routing pays nothing.
+#[derive(Clone, Copy)]
+pub(super) struct FrameHint<'a> {
+    pub(super) data: &'a RouterItem,
+    pub(super) ty: DataType,
+}
+
+impl<'a> FrameHint<'a> {
+    pub(super) fn of(data: &'a RouterItem, ty: DataType) -> Self {
+        Self { data, ty }
+    }
+
+    /// Approximate wire size: exact for packed frames, payload plus a
+    /// typical header for decoded packets (no packing just to measure).
+    pub(super) fn bytes(&self) -> u64 {
+        Self::wire_bytes(self.data)
+    }
+
+    #[cfg_attr(not(feature = "path-estimation"), inline(always))]
+    pub(super) fn wire_bytes(data: &RouterItem) -> u64 {
+        match data {
+            RouterItem::Packed(bytes) => bytes.len() as u64,
+            RouterItem::Packet(pkt) => pkt.payload().len() as u64 + 24,
+        }
+    }
+
+    /// Urgent-class traffic: every live path, fastest first.
+    pub(super) fn urgent(&self) -> bool {
+        crate::message_meta::type_is_urgent(self.ty)
+    }
+
+    /// The type when it is delivered in order: it keeps one path at a time.
+    #[cfg(feature = "path-estimation")]
+    pub(super) fn ordered(&self) -> Option<DataType> {
+        matches!(reliable_mode(self.ty), crate::ReliableMode::Ordered).then_some(self.ty)
+    }
 }
 
 // -------------------- endpoint + board config --------------------

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Redundant paths whose router-held backlog selection counts.
+const MAX_SCHEDULED_SIDES: usize = 8;
+
 impl Router {
     #[inline]
     pub(super) fn route_allowed_locked(
@@ -290,15 +293,17 @@ impl Router {
         st: &mut RouterInner,
         src: Option<RouterSideId>,
         mut sides: Vec<RouterSideId>,
-        origin: RouteSelectionOrigin,
+        origin: RouteSelectionOrigin<'_>,
     ) -> Vec<RouterSideId> {
         if sides.len() <= 1 {
             return sides;
         }
 
         let selection_mode = st.source_route_modes.get(&src).copied();
-        if selection_mode.is_none() && origin == RouteSelectionOrigin::Discovered {
-            return self.apply_adaptive_discovery_selection_locked(st, src, sides);
+        if selection_mode.is_none()
+            && let RouteSelectionOrigin::Discovered(hint) = origin
+        {
+            return self.apply_adaptive_discovery_selection_locked(st, sides, hint);
         }
 
         match selection_mode.unwrap_or(RouteSelectionMode::Fanout) {
@@ -328,15 +333,35 @@ impl Router {
             RouteSelectionMode::Failover => {
                 // Only the minimum survives. Preserve the exact priority/ID
                 // key and the existing Vec allocation without sorting losers.
+                // With `path-estimation`, a side judged down yields to a live
+                // one before its lease expires.
+                let priority = |side: &RouterSideId| {
+                    (
+                        st.route_priorities.get(&(src, *side)).copied().unwrap_or(0),
+                        *side,
+                    )
+                };
+                #[cfg(feature = "path-estimation")]
+                let best = {
+                    let now_ms = self.clock.now_ms();
+                    sides
+                        .iter()
+                        .copied()
+                        .min_by_key(|side| {
+                            (
+                                st.adaptive_route_stats
+                                    .get(side)
+                                    .is_some_and(|s| s.health(now_ms) == LinkHealth::Down),
+                                priority(side),
+                            )
+                        })
+                        .expect("multiple candidate sides")
+                };
+                #[cfg(not(feature = "path-estimation"))]
                 let best = sides
                     .iter()
                     .copied()
-                    .min_by_key(|side| {
-                        (
-                            st.route_priorities.get(&(src, *side)).copied().unwrap_or(0),
-                            *side,
-                        )
-                    })
+                    .min_by_key(priority)
                     .expect("multiple candidate sides");
                 sides[0] = best;
                 sides.truncate(1);
@@ -345,54 +370,144 @@ impl Router {
         }
     }
 
-    fn apply_adaptive_discovery_selection_locked(
+    /// Earliest-expected-delivery path scheduling among redundant discovered
+    /// paths. Each side's cost is when this frame would arrive over it: its
+    /// modelled backlog drains, the frame serializes at the side's rate and
+    /// then propagates for the side's one-way latency (plus a loss penalty).
+    /// Because backlogs only grow as frames are assigned, consecutive frames
+    /// get non-decreasing arrival estimates: a burst fills the fast path
+    /// first and spills to a slow path only the frames that arrive no later
+    /// over it, so an in-order consumer is not stalled behind the slow path.
+    ///
+    /// Urgent traffic goes on every live path, fastest first. A suspect side
+    /// (a chatty peer gone quiet, or hop retransmit timeouts) keeps its
+    /// traffic but each frame is also offered on the best healthy side; a
+    /// down side gets one probe copy per interval until RX proves it back.
+    /// Ordered types keep one path and move only once the old path has no
+    /// frame in flight, so the receiver's per-link ordering stays global.
+    pub(super) fn apply_adaptive_discovery_selection_locked(
         &self,
         st: &mut RouterInner,
-        src: Option<RouterSideId>,
         mut sides: Vec<RouterSideId>,
+        hint: FrameHint<'_>,
     ) -> Vec<RouterSideId> {
-        crate::small_sort::sort(&mut sides);
-        let mut unmeasured: Vec<_> = sides
-            .iter()
-            .copied()
-            .filter(|side| !st.adaptive_route_stats.contains_key(side))
-            .collect();
-        if !unmeasured.is_empty() {
-            let cursor = st.route_selection_cursors.entry(src).or_insert(0);
-            let pick = (*cursor as usize) % unmeasured.len();
-            *cursor = cursor.wrapping_add(1);
-            return vec![unmeasured.swap_remove(pick)];
-        }
-
         let now_ms = self.clock.now_ms();
-        let total_weight = sides.iter().fold(0_u64, |acc, side| {
-            acc + st
-                .adaptive_route_stats
-                .get(side)
-                .map(|stats| stats.weight(now_ms))
-                .unwrap_or(1)
-        });
-        if total_weight == 0 {
-            sides.truncate(1);
+        let bytes = hint.bytes();
+        // One row per candidate (beyond the first few, sides are ignored):
+        // (expected arrival, side, health). Frames refused by a full driver
+        // wait in the router pinned to their side and add to its backlog.
+        let mut rows = [(u64::MAX, RouterSideId::MAX, LinkHealth::Down); MAX_SCHEDULED_SIDES];
+        let count = sides.len().min(MAX_SCHEDULED_SIDES);
+        #[cfg_attr(not(feature = "path-estimation"), allow(unused_mut))]
+        let mut pinned = [0u64; MAX_SCHEDULED_SIDES];
+        // Embedded builds without `path-estimation` model the driver backlog
+        // only (no queue scan per scheduled frame).
+        #[cfg(feature = "path-estimation")]
+        for queued in st.transmit_queue.iter() {
+            if let RouterTxItem::ToSide { dst, data, .. } = &queued.item
+                && let Some(index) = sides[..count].iter().position(|side| side == dst)
+            {
+                pinned[index] += FrameHint::wire_bytes(data);
+            }
+        }
+        let mut probe = None;
+        for index in 0..count {
+            let side = sides[index];
+            rows[index] = match st.adaptive_route_stats.get_mut(&side) {
+                Some(stats) => {
+                    let health = stats.health(now_ms);
+                    if health == LinkHealth::Down && probe.is_none() && stats.take_probe(now_ms) {
+                        probe = Some(side);
+                    }
+                    let cost = stats.expected_arrival_us(bytes, pinned[index], now_ms);
+                    (cost, side, health)
+                }
+                None => (now_ms.saturating_mul(1_000), side, LinkHealth::Healthy),
+            };
+        }
+        // Fastest first (insertion sort: a handful of rows).
+        let rows = &mut rows[..count];
+        for i in 1..rows.len() {
+            let mut j = i;
+            while j > 0 && (rows[j].0, rows[j].1) < (rows[j - 1].0, rows[j - 1].1) {
+                rows.swap(j, j - 1);
+                j -= 1;
+            }
+        }
+        sides.clear();
+        let live = |row: &(u64, RouterSideId, LinkHealth)| row.2 != LinkHealth::Down;
+        let Some(best) = rows.iter().find(|row| live(row)) else {
+            // Every path looks down: keep the frame moving on the fastest.
+            sides.push(rows[0].1);
+            return sides;
+        };
+        if hint.urgent() {
+            for row in rows.iter() {
+                if live(row) || Some(row.1) == probe {
+                    sides.push(row.1);
+                }
+            }
             return sides;
         }
-
-        let cursor = st.route_selection_cursors.entry(src).or_insert(0);
-        let pick = *cursor % total_weight;
-        *cursor = cursor.wrapping_add(1);
-        let mut remaining = pick;
-        for side in sides {
-            let weight = st
-                .adaptive_route_stats
-                .get(&side)
-                .map(|stats| stats.weight(now_ms))
-                .unwrap_or(1);
-            if remaining < weight {
-                return vec![side];
+        #[cfg(not(feature = "path-estimation"))]
+        sides.push(best.1);
+        #[cfg(feature = "path-estimation")]
+        {
+            let ordered = hint.ordered();
+            let chosen = match ordered {
+                Some(ty) => self.sticky_ordered_path_locked(st, ty, best.1, rows, now_ms),
+                None => best.1,
+            };
+            sides.push(chosen);
+            let chosen_health = rows.iter().find(|row| row.1 == chosen).map(|row| row.2);
+            if chosen_health != Some(LinkHealth::Healthy)
+                && let Some(backup) = rows.iter().find(|row| row.2 == LinkHealth::Healthy)
+                && backup.1 != chosen
+            {
+                sides.push(backup.1);
             }
-            remaining -= weight;
+            if let Some(side) = probe
+                && ordered.is_none()
+            {
+                sides.push(side);
+            }
         }
-        Vec::new()
+        sides
+    }
+
+    /// The path an Ordered type keeps: its current one while that is live
+    /// and the stream has frames in flight on it; otherwise `best`.
+    #[cfg(feature = "path-estimation")]
+    fn sticky_ordered_path_locked(
+        &self,
+        st: &mut RouterInner,
+        ty: DataType,
+        best: RouterSideId,
+        rows: &[(u64, RouterSideId, LinkHealth)],
+        now_ms: u64,
+    ) -> RouterSideId {
+        let current = st.ordered_paths.get(&ty.as_u32()).copied();
+        if let Some(current) = current
+            && current != best
+            && let Some(row) = rows.iter().find(|row| row.1 == current)
+        {
+            let live = row.2 != LinkHealth::Down;
+            let in_flight = st
+                .reliable_tx
+                .get(&Self::reliable_key(current, ty))
+                .is_some_and(|stream| !stream.sent.is_empty())
+                || st
+                    .adaptive_route_stats
+                    .get(&current)
+                    .is_some_and(|s| s.in_flight(now_ms));
+            if live && in_flight {
+                return current;
+            }
+        }
+        if current != Some(best) {
+            st.ordered_paths.insert(ty.as_u32(), best);
+        }
+        best
     }
 
     fn record_side_tx_sample(
@@ -403,7 +518,10 @@ impl Router {
         ended_ms: u64,
     ) {
         let mut st = self.state.lock();
-        Self::record_side_tx_sample_locked(&mut st, side, bytes, started_ms, ended_ms);
+        st.adaptive_route_stats
+            .entry(side)
+            .or_default()
+            .probe_sample(bytes, ended_ms.saturating_sub(started_ms), ended_ms);
     }
 
     pub(super) fn record_side_tx_sample_locked(
@@ -413,12 +531,11 @@ impl Router {
         started_ms: u64,
         ended_ms: u64,
     ) {
-        let sample_ms = ended_ms.saturating_sub(started_ms).max(1);
-        let sample_bps = side_stats::bytes_per_second(bytes as u64, sample_ms);
-        st.adaptive_route_stats
-            .entry(side)
-            .or_default()
-            .observe(bytes, sample_bps, ended_ms);
+        st.adaptive_route_stats.entry(side).or_default().observe(
+            bytes,
+            ended_ms.saturating_sub(started_ms),
+            ended_ms,
+        );
     }
 
     /// Seed adaptive route selection with a transport-measured link probe.
@@ -437,6 +554,27 @@ impl Router {
         }
         let ended_ms = self.clock.now_ms();
         self.record_side_tx_sample(side, bytes, ended_ms.saturating_sub(duration_ms), ended_ms);
+        Ok(())
+    }
+
+    /// Declare a side's link: its serialization rate in bytes per second and
+    /// its one-way latency in microseconds. Either may be zero to leave it to
+    /// learning. Path scheduling uses these until measurement refines them
+    /// (with `path-estimation`, refusal-clocked drain can lower a declared
+    /// rate and hop ACK and time-sync round trips refine the latency).
+    pub fn set_side_link_estimate(
+        &self,
+        side: RouterSideId,
+        rate_bps: u64,
+        latency_us: u32,
+    ) -> TelemetryResult<()> {
+        let now_ms = self.clock.now_ms();
+        let mut st = self.state.lock();
+        let _ = Self::side_ref(&st, side).map_err(|_| TelemetryError::BadArg)?;
+        st.adaptive_route_stats
+            .entry(side)
+            .or_default()
+            .configure(rate_bps, latency_us, now_ms);
         Ok(())
     }
 

@@ -397,6 +397,7 @@ impl Router {
         endpoints: &[DataEndpoint],
         matches: &[DiscoveryCandidateMatch],
         now_ms: u64,
+        hint: FrameHint<'_>,
     ) -> Vec<RouterSideId> {
         let mut selected = Vec::new();
         for endpoint in endpoints {
@@ -429,7 +430,7 @@ impl Router {
                     .into_iter()
                     .map(|candidate| candidate.side)
                     .collect(),
-                RouteSelectionOrigin::Discovered,
+                RouteSelectionOrigin::Discovered(hint),
             );
             for side in sides {
                 if !selected.contains(&side) {
@@ -456,7 +457,7 @@ impl Router {
         {
             RouteSelectionOrigin::Flood
         } else {
-            RouteSelectionOrigin::Discovered
+            RouteSelectionOrigin::Discovered(FrameHint::of(data, ty))
         };
 
         let mut matches = matches;
