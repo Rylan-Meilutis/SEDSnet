@@ -79,19 +79,19 @@ impl Router {
         &self,
         eps: &'a [DataEndpoint],
         prefer_nonlocal: bool,
-    ) -> alloc::borrow::Cow<'a, [DataEndpoint]> {
+    ) -> ScoringEndpoints<'a> {
         if !prefer_nonlocal || eps.iter().all(|&ep| !self.cfg.is_local_endpoint(ep)) {
-            return alloc::borrow::Cow::Borrowed(eps);
+            return ScoringEndpoints::Borrowed(eps);
         }
-        let nonlocal: Vec<DataEndpoint> = eps
-            .iter()
-            .copied()
-            .filter(|&ep| !self.cfg.is_local_endpoint(ep))
-            .collect();
+        let nonlocal = crate::endpoint_list::EndpointList::collected(
+            eps.iter()
+                .copied()
+                .filter(|&ep| !self.cfg.is_local_endpoint(ep)),
+        );
         if nonlocal.is_empty() {
-            alloc::borrow::Cow::Borrowed(eps)
+            ScoringEndpoints::Borrowed(eps)
         } else {
-            alloc::borrow::Cow::Owned(nonlocal)
+            ScoringEndpoints::Filtered(nonlocal)
         }
     }
 
@@ -483,6 +483,25 @@ impl Router {
                 }
                 Self::decode_end_to_end_reliable_ack(pkt.payload()).map(Some)
             }
+        }
+    }
+}
+
+/// A packet's endpoints for route scoring: all of them, or the non-local
+/// ones kept in place (inline up to four, so the usual case allocates
+/// nothing).
+pub(super) enum ScoringEndpoints<'a> {
+    Borrowed(&'a [DataEndpoint]),
+    Filtered(crate::endpoint_list::EndpointList),
+}
+
+impl core::ops::Deref for ScoringEndpoints<'_> {
+    type Target = [DataEndpoint];
+
+    fn deref(&self) -> &[DataEndpoint] {
+        match self {
+            Self::Borrowed(eps) => eps,
+            Self::Filtered(eps) => eps,
         }
     }
 }
