@@ -347,7 +347,7 @@ fn ordered_streams_keep_one_path_while_frames_are_in_flight() {
         let pkt = Packet::new(ty, &[f.ep], "MPS_LOCAL", 1, Arc::<[u8]>::from(payload)).unwrap();
         let packed = crate::wire_format::pack_packet(&pkt);
         assert!((240..=290).contains(&packed.len()), "{}", packed.len());
-        RouterItem::Packed(packed)
+        RouterItem::Packed(crate::shared_bytes::convert(packed))
     };
     let ordered_frame = frame(f.ty);
     let hint = FrameHint::of(&ordered_frame, f.ty);
