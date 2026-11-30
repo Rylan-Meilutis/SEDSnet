@@ -134,6 +134,7 @@ pub mod timesync;
 pub mod timesync_discipline;
 mod type_stats;
 mod varint;
+mod wide_div;
 #[cfg(feature = "compact-bundle")]
 pub mod wire_bundle;
 pub mod wire_format;

@@ -16,13 +16,17 @@ pub(super) struct AdaptiveRouteStats {
 
 /// `bytes * 1000 / ms` (saturating at u64::MAX), the rate of `bytes` sent
 /// over `ms` milliseconds. It runs for every frame sent: 64-bit division
-/// unless the scaled count overflows u64 (over 18 PB), since 128-bit
-/// division is a long software routine on 32-bit MCUs.
+/// unless the scaled count overflows u64 (over 18 PB), which takes the
+/// shared out-of-line wide division instead of an inline 128-bit one.
 #[inline]
 pub(super) fn bytes_per_second(bytes: u64, ms: u64) -> u64 {
     match bytes.checked_mul(1000) {
         Some(scaled) => scaled / ms,
-        None => (u128::from(bytes) * 1000 / u128::from(ms)).min(u128::from(u64::MAX)) as u64,
+        None => {
+            let scaled = u128::from(bytes) * 1000;
+            crate::wide_div::div_wide((scaled >> 64) as u64, scaled as u64, ms)
+                .map_or(u64::MAX, |(rate, _)| rate)
+        }
     }
 }
 
