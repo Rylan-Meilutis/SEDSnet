@@ -32,6 +32,10 @@ add_executable(c_system_runtime_schema_test
         src/runtime_schema_test.c
 )
 
+add_executable(c_system_cross_binding_test
+        src/cross_binding_test.c
+)
+
 # 2) Local includes (your own headers)
 target_include_directories(c_system_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -70,6 +74,11 @@ target_link_libraries(c_system_multi_endpoint_topology_test PRIVATE sedsnet)
 target_include_directories(c_system_multi_endpoint_topology_test PRIVATE "${SEDSNET_INCLUDE_DIR}")
 target_link_libraries(c_system_runtime_schema_test PRIVATE sedsnet::c_wrapper)
 target_include_directories(c_system_runtime_schema_test PRIVATE "${SEDSNET_INCLUDE_DIR}")
+target_link_libraries(c_system_cross_binding_test PRIVATE sedsnet)
+target_include_directories(c_system_cross_binding_test PRIVATE "${SEDSNET_INCLUDE_DIR}")
+# The vectors file is shared with the Rust and Python cross-binding tests.
+target_compile_definitions(c_system_cross_binding_test PRIVATE
+    SEDSNET_XB_VECTORS="${SEDSNET_ROOT}/tests/fixtures/cross_binding_vectors.txt")
 
 # These are test programs: NDEBUG must never remove their checks or setup calls.
 set(_SEDSNET_C_TEST_TARGETS
@@ -78,6 +87,7 @@ set(_SEDSNET_C_TEST_TARGETS
     c_system_board_topology_timesync_test
     c_system_multi_endpoint_topology_test
     c_system_runtime_schema_test
+    c_system_cross_binding_test
 )
 include(CTest)
 foreach(_test IN LISTS _SEDSNET_C_TEST_TARGETS)
