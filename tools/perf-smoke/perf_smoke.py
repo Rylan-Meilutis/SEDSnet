@@ -18,6 +18,12 @@ Gates (per scenario, against baseline.json):
   heap high-water (mcu, host)  > baseline * (1 + tolerance) + 64 B -> fail
   lock calls/op (mcu)          > baseline * (1 + tolerance)   -> fail
   hand-set absolute limits in baseline.json "limits"          -> fail
+  mcu image flash or RAM       > baseline * (1 + image tolerance) -> fail
+
+The mcu image is the harness ELF: SEDSnet as the scenarios link it, with
+zstd compiled using build.py's firmware C flags. Flash counts the loaded
+sections (vector table, code, read-only data, .data initialisers); RAM counts
+static .data, .bss and .uninit (the heap and stack are measured per scenario).
 
 Usage:
   python3 tools/perf-smoke/perf_smoke.py            # build, run, compare
@@ -26,6 +32,8 @@ Usage:
       # per-function instruction profile of one mcu scenario (QEMU exec trace)
   python3 tools/perf-smoke/perf_smoke.py --trace-allocs leaf.log_immediate
       # call stacks of one host scenario's allocations
+  python3 tools/perf-smoke/perf_smoke.py --sizes
+      # build the mcu image only and compare its flash/RAM with the baseline
 
 Needs: rustup with the baseline's toolchain and its thumbv7em-none-eabihf
 target, qemu-system-arm.
@@ -52,6 +60,8 @@ ICOUNT_SHIFT = 7  # must match ICOUNT_SHIFT in src/bin/mcu.rs
 HOST_FEATURES = "host,sedsnet/compact-packet-compression,sedsnet/fair-admission,sedsnet/latest-value-egress"
 GATED_FIELDS = ("insns_per_op", "allocs_per_op", "peak", "locks_per_op")
 PEAK_SLACK_BYTES = 64
+IMAGE_TOLERANCE = 0.01
+IMAGE_FIELDS = ("flash", "ram", "text", "rodata", "data", "bss")
 
 
 def log(msg: str) -> None:
@@ -85,6 +95,11 @@ def build(platform: str, toolchain: str | None, offline: bool) -> Path:
     if offline:
         cmd.append("--offline")
     if platform == "mcu":
+        # Boards build SEDSnet through build.py, which compiles zstd with
+        # size-oriented C flags; measure the same zstd.
+        sys.path.insert(0, str(REPO))
+        from build import apply_embedded_cflags_defaults
+        apply_embedded_cflags_defaults(MCU_TARGET, env)
         features = ",".join(["mcu", *(f"sedsnet/{f}" for f in MCU_EXTRA_FEATURES)])
         cmd += ["--profile", "mcu", "--target", MCU_TARGET, "--features", features]
         out = target_dir / MCU_TARGET / "mcu" / "perf-smoke-mcu"
@@ -96,6 +111,61 @@ def build(platform: str, toolchain: str | None, offline: bool) -> Path:
     # firmware link arguments that the harness binary must not get.
     subprocess.run(cmd, cwd=tempfile.gettempdir(), env=env, check=True)
     return out
+
+
+def elf_image(path: Path) -> dict[str, int]:
+    """Flash and static RAM of a little-endian ELF32 image, from its section headers."""
+    import struct
+    data = path.read_bytes()
+    if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
+        raise SystemExit(f"error: {path} is not a little-endian ELF32 image")
+    shoff, = struct.unpack_from("<I", data, 0x20)
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x2E)
+    headers = [struct.unpack_from("<IIIIII", data, shoff + i * shentsize) for i in range(shnum)]
+    names_off = headers[shstrndx][4]
+
+    def name(offset: int) -> str:
+        end = data.index(b"\0", names_off + offset)
+        return data[names_off + offset:end].decode()
+
+    sht_nobits, shf_write, shf_alloc = 8, 1, 2
+    image = dict.fromkeys(IMAGE_FIELDS, 0)
+    for sh_name, sh_type, sh_flags, _addr, _offset, size in headers:
+        if not sh_flags & shf_alloc:
+            continue
+        if sh_type != sht_nobits:
+            image["flash"] += size
+        if sh_flags & shf_write:
+            image["ram"] += size
+        key = name(sh_name).lstrip(".")
+        if key in ("text", "rodata", "data", "bss"):
+            image[key] += size
+    return image
+
+
+def compare_image(current: dict[str, int], baseline: dict[str, int] | None,
+                  tolerance: float) -> tuple[list[str], list[str]]:
+    failures: list[str] = []
+    notes: list[str] = []
+    log("\nmcu image (bytes; baseline in parentheses when different)")
+    for field in IMAGE_FIELDS:
+        cur = current[field]
+        base = (baseline or {}).get(field)
+        delta = "" if base is None or base == cur else f" ({base}, {cur - base:+d})"
+        log(f"  {field:<8} {cur:>9}{delta}")
+    if baseline is None:
+        notes.append("mcu image: not in baseline (run --update)")
+        return failures, notes
+    for field in ("flash", "ram"):
+        b, c = baseline.get(field), current[field]
+        if b is None:
+            continue
+        allowed = b * (1 + tolerance)
+        if c > allowed:
+            failures.append(f"mcu image: {field} {c} > allowed {allowed:.0f} (baseline {b})")
+        elif c < b * (1 - tolerance):
+            notes.append(f"mcu image: {field} improved {b} -> {c}; consider --update to lock it in")
+    return failures, notes
 
 
 def qemu_cmd(elf: Path, extra: list[str] | None = None) -> list[str]:
@@ -347,6 +417,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mcu-features", default="",
                         help="extra SEDSnet features for the mcu build (e.g. fair-admission); "
                              "the baseline describes the default embedded build")
+    parser.add_argument("--sizes", action="store_true",
+                        help="build the mcu image only and compare its flash/RAM with the baseline")
     parser.add_argument("--top", type=int, default=40)
     args = parser.parse_args(argv)
 
@@ -366,11 +438,24 @@ def main(argv: list[str] | None = None) -> int:
         profile(toolchain, args.offline, args.profile, args.top)
         return 0
 
+    image_tolerance = baseline.get("image_tolerance", IMAGE_TOLERANCE)
+    if args.sizes:
+        image = elf_image(build("mcu", toolchain, args.offline))
+        failures, notes = compare_image(image, baseline.get("mcu", {}).get("image"), image_tolerance)
+        for n in notes:
+            log(f"note: {n}")
+        for f in failures:
+            log(f"FAIL {f}")
+        return 1 if failures else 0
+
     results: dict[str, dict] = {}
+    images: dict[str, dict[str, int]] = {}
     metas: dict[str, dict] = {}
     infos: dict[str, list[str]] = {}
     for platform in platforms:
         binary = build(platform, toolchain, args.offline)
+        if platform == "mcu":
+            images[platform] = elf_image(binary)
         output = run(platform, binary)
         meta, scenarios = parse(output)
         infos[platform] = [line[len("PERF info "):] for line in output.splitlines()
@@ -390,6 +475,11 @@ def main(argv: list[str] | None = None) -> int:
                        baseline.get("limits", {}).get(platform, {}), tolerance, gate_insns)
         failures += f
         notes += n
+        if platform in images:
+            f, n = compare_image(images[platform], baseline.get(platform, {}).get("image"),
+                                 image_tolerance)
+            failures += f
+            notes += n
 
     version = rustc_version(toolchain)
     if baseline.get("rustc") and baseline.get("rustc") != version:
@@ -399,11 +489,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.update:
         updated = dict(baseline)
         updated.setdefault("tolerance", 0.10)
+        updated.setdefault("image_tolerance", IMAGE_TOLERANCE)
         updated["toolchain"] = toolchain or baseline.get("toolchain")
         updated["rustc"] = version
         updated.setdefault("limits", {})
         for platform in platforms:
             updated[platform] = {"counter": metas[platform].get("counter"), "scenarios": results[platform]}
+            if platform in images:
+                updated[platform]["image"] = images[platform]
         BASELINE.write_text(json.dumps(updated, indent=2, sort_keys=False) + "\n")
         log(f"\nwrote {BASELINE.relative_to(REPO)}")
         hard = [f for f in failures if "hard limit" in f]
