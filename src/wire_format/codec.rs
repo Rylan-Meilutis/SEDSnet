@@ -289,6 +289,9 @@ fn e2e_nonce_for_packet(pkt: &Packet) -> [u8; E2E_NONCE_LEN] {
     nonce
 }
 
+// The tag length is written as a single ULEB128 byte.
+const _: () = assert!(E2E_TAG_CAP < 0x80);
+
 pub(super) fn write_encrypted_payload(
     pkt: &Packet,
     key_id: u32,
@@ -297,26 +300,40 @@ pub(super) fn write_encrypted_payload(
 ) -> TelemetryResult<()> {
     let aad_end = out.len();
     let nonce = e2e_nonce_for_packet(pkt);
-    let mut ciphertext = vec![0u8; plaintext_wire_payload.len()];
-    let mut tag = [0u8; E2E_TAG_CAP];
-    let (ciphertext_len, tag_len) = crate::crypto::seal_with_registered_crypto(
-        key_id,
-        &nonce,
-        &out[..aad_end],
-        plaintext_wire_payload,
-        &mut ciphertext,
-        &mut tag,
-    )?;
-    if ciphertext_len > ciphertext.len() || tag_len > tag.len() {
-        return Err(TelemetryError::SizeMismatchError);
-    }
     write_uleb128(u64::from(key_id), out);
     write_uleb128(plaintext_wire_payload.len() as u64, out);
     write_uleb128(nonce.len() as u64, out);
     out.extend_from_slice(&nonce);
-    write_uleb128(tag_len as u64, out);
-    out.extend_from_slice(&tag[..tag_len]);
-    out.extend_from_slice(&ciphertext[..ciphertext_len]);
+    // Seal in place: the tag length byte, a full-size tag slot and the
+    // ciphertext go straight into `out` (sized by the caller for the whole
+    // frame), and a shorter tag closes the gap with one move. No separate
+    // ciphertext or tag buffer.
+    let tag_len_at = out.len();
+    let ciphertext_at = tag_len_at + 1 + E2E_TAG_CAP;
+    out.resize(ciphertext_at + plaintext_wire_payload.len(), 0);
+    let (head, ciphertext) = out.split_at_mut(ciphertext_at);
+    let (head, tag) = head.split_at_mut(tag_len_at + 1);
+    let (ciphertext_len, tag_len) = crate::crypto::seal_with_registered_crypto(
+        key_id,
+        &nonce,
+        &head[..aad_end],
+        plaintext_wire_payload,
+        ciphertext,
+        tag,
+    )?;
+    if ciphertext_len > plaintext_wire_payload.len() || tag_len > E2E_TAG_CAP {
+        return Err(TelemetryError::SizeMismatchError);
+    }
+    // E2E_TAG_CAP < 0x80: the length is a one-byte ULEB128.
+    out[tag_len_at] = tag_len as u8;
+    let gap = E2E_TAG_CAP - tag_len;
+    if gap != 0 {
+        out.copy_within(
+            ciphertext_at..ciphertext_at + ciphertext_len,
+            ciphertext_at - gap,
+        );
+    }
+    out.truncate(ciphertext_at - gap + ciphertext_len);
     Ok(())
 }
 
