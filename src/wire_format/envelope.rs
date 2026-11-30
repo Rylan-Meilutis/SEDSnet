@@ -121,14 +121,36 @@ impl RoutingEnvelope<'_> {
     pub(super) fn into_owned(self) -> TelemetryEnvelope {
         TelemetryEnvelope {
             ty: self.ty,
-            endpoints: self.endpoints().collect::<Arc<[_]>>(),
+            endpoints: self.owned_endpoints(),
             sender: sender_name_for_address(self.source_address),
             source_address: self.source_address,
             timestamp_ms: self.timestamp_ms,
             time_epoch: self.time_epoch,
             wire_shape: self.wire_shape,
-            target_senders: self.target_senders().collect::<Arc<[_]>>(),
+            // An empty `Arc<[u64]>` does not allocate.
+            target_senders: if self.targets.is_empty() {
+                Arc::default()
+            } else {
+                self.target_senders().collect::<Arc<[_]>>()
+            },
         }
+    }
+
+    /// The endpoints in one allocation. Collecting the (not exact-size)
+    /// iterator into an `Arc` directly builds a `Vec` first and copies it.
+    fn owned_endpoints(&self) -> Arc<[DataEndpoint]> {
+        // Hosted builds keep the schema's list in an `Arc`; share it when it
+        // already is the sorted, distinct sequence the iterator yields.
+        #[cfg(feature = "std")]
+        if self.endpoint_list.is_none()
+            && let Some(endpoints) = &self.schema_endpoints
+            && endpoints.is_sorted_by(|a, b| a < b)
+        {
+            return endpoints.clone();
+        }
+        Arc::from(&*crate::endpoint_list::EndpointList::collected(
+            self.endpoints(),
+        ))
     }
 }
 

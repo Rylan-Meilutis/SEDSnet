@@ -27,12 +27,18 @@ impl Default for EndpointList {
 }
 
 impl EndpointList {
-    /// The endpoints of `iter`, sorted ascending with duplicates removed.
-    pub(crate) fn sorted_unique(iter: impl IntoIterator<Item = DataEndpoint>) -> Self {
+    /// The endpoints of `iter`, in order, duplicates kept.
+    pub(crate) fn collected(iter: impl IntoIterator<Item = DataEndpoint>) -> Self {
         let mut list = Self::default();
         for ep in iter {
             list.push(ep);
         }
+        list
+    }
+
+    /// The endpoints of `iter`, sorted ascending with duplicates removed.
+    pub(crate) fn sorted_unique(iter: impl IntoIterator<Item = DataEndpoint>) -> Self {
+        let mut list = Self::collected(iter);
         let values = list.as_mut_slice();
         crate::small_sort::sort(values);
         let mut kept = 0usize;
@@ -110,5 +116,18 @@ mod tests {
         let input: Vec<u32> = expected.iter().chain(expected.iter()).copied().collect();
         expected.reverse();
         assert_eq!(list(&input), expected);
+    }
+
+    #[test]
+    fn collected_keeps_order_and_duplicates() {
+        let collected = |values: &[u32]| -> Vec<u32> {
+            EndpointList::collected(values.iter().copied().map(DataEndpoint))
+                .iter()
+                .map(|ep| ep.0)
+                .collect()
+        };
+        assert_eq!(collected(&[]), Vec::<u32>::new());
+        assert_eq!(collected(&[9, 3, 9]), [9, 3, 9]);
+        assert_eq!(collected(&[5, 1, 4, 1, 3, 2]), [5, 1, 4, 1, 3, 2]);
     }
 }
