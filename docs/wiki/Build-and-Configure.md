@@ -76,6 +76,11 @@ Cargo.toml ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/Cargo.t
   Without it an embedded build schedules redundant paths from declared rates/latencies
   (`set_side_link_estimate`), probe samples and the modelled driver backlog only, and the
   per-frame cost and flash stay below the previous adaptive balancer.
+- `fec` (in `default` and `python`; opt-in on `embedded`): packet FEC, Reed-Solomon repairs
+  up to 4 per block (see [Packet-FEC](Packet-FEC)). Without it a node sends no repairs, drops
+  received ones and `SideOptions` has no `fec` field.
+- `fec-xor` (implies `fec`): FEC limited to one XOR repair per block, without the GF(2^8)
+  tables; for boards with a lossy side and little flash (the RF board).
 
 Discovery, payload compression (implemented with `zstd-safe`) and end-to-end cryptography
 (Rust provider helpers plus C callback registration APIs) are always built in; they are not
@@ -328,6 +333,8 @@ Common CMake variables:
 - `SEDSNET_ENABLE_C_WRAPPER` (ON/OFF, builds `sedsnet::c_wrapper`)
 - `SEDSNET_ENABLE_CPP_WRAPPER` (ON/OFF, exposes `sedsnet::cpp_wrapper`)
 - `SEDSNET_ENV_<KEY>` for any config env var
+- `SEDSNET_FEC` / `SEDSNET_FEC_XOR` (ON/OFF, embedded builds): packet FEC (host builds always
+  have it); defines `SEDS_ENABLE_FEC` for the header
 
 After `add_subdirectory`, link the target:
 
@@ -391,6 +398,38 @@ Bare-metal builds expect the following symbols to be provided by the host enviro
 - `void telemetry_panic_hook(const char *, size_t)`
 
 See [Usage-C-Cpp](Usage-C-Cpp) for an example stub implementation.
+
+### Packet FEC profiles
+
+Packet FEC ([Packet-FEC](Packet-FEC)) is compiled out of the default `embedded` build. Boards
+choose:
+
+| Board | Build | Why |
+|---|---|---|
+| Flight computer, CAN-only boards | `embedded` (no FEC) | no lossy side; repairs received are dropped |
+| RF board | `embedded,fec-xor` (CMake `SEDSNET_FEC_XOR=ON`) | one XOR repair per block covers the radio default (k = 2, r = 1) |
+| Ground station, hosts | default / `python` (full `fec`) | Reed-Solomon, up to 4 repairs per block |
+
+Measured on the perf-smoke Cortex-M4 image (QEMU icount, `opt-level = "z"`, fat LTO, Rust
+1.99.1). The default image is the gate every board starts from; `--mcu-features fec-xor` and
+`--mcu-features fec` are profiles with their own baseline sections:
+
+| | `embedded` (no FEC) | `+fec-xor` | `+fec` |
+|---|---|---|---|
+| Flash, library only | unchanged (8 B smaller than before FEC) | +6,088 B | +7,712 B (768 B GF tables) |
+| Flash, perf image with the `fec.*` scenarios | 383,048 B | 392,384 B | 394,008 B |
+| Static RAM | 708 B | 708 B | 708 B (FEC state is heap, per side, on first use) |
+| Stack high water | 9,736 B | 9,776 B | 9,776 B |
+| `leaf.log_immediate`, no side sending repairs | 25,808.8 insns (unchanged) | +50 (+0.19 %) | +174 (+0.67 %) |
+| `leaf.rx_deliver` | 27,569.5 (unchanged) | +29 | +90 |
+| `fec.leaf_log_k2r1` (radio default over a serial side) | - | 28,341 (+9.8 %) | 28,499 (+10.4 %) |
+| `fec.leaf_log_k8r2` (k = 8, r = 2, split to 64-byte frames) | - | 27,493 (k8 r1) | 28,626 (+10.9 %) |
+| `fec.encode48_r1` / `_r2`, per 48-byte frame | - | 864 / - | 901 / 1,784 |
+| `fec.rx48_k8_one_loss`, per frame | - | 1,574 | 1,630 |
+
+Instruction counts in the no-FEC build are identical to the build before FEC on every scenario:
+`SideOptions::fec` exists only with the feature and every hook compiles to nothing without it.
+Heap per FEC side: TX `r x (longest frame + 2) + 2k`, RX about `k + 4` recent frames.
 
 ### Embedded flash size
 

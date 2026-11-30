@@ -196,6 +196,8 @@ Capability flags:
 | `3` | `0x00000008` | E2E cryptography support is present |
 | `4` | `0x00000010` | End-to-end reliability support is present |
 | `5` | `0x00000020` | Unchanged compact timestamp omission supported |
+| `6` | `0x00000040` | Canonical payload compression can be decoded |
+| `7` | `0x00000080` | The side sends FEC repair frames (SEDSnet 9.0); a receiver arms its FEC decoder on hearing it, so the first block is covered. See [Packet-FEC](Packet-FEC) |
 
 Profile codes:
 

@@ -15,9 +15,10 @@ Two tests keep it true:
   `tests/cross_binding_vectors.rs` (Rust), `c-system-test/src/cross_binding_test.c`
   (C) and `tests/cross_binding/python_node.py` (Python). Each registers the same
   schema and keys through its own API, regenerates every crypto output, managed
-  credential, discovery announcement and plain/sealed data frame and requires
-  them byte for byte, then decodes every frame, relays a sealed frame without the
-  key, and checks that removing or rotating a key makes the frame fail.
+  credential, discovery announcement, plain/sealed data frame and FEC repair frame
+  and requires them byte for byte, then decodes every frame, rebuilds lost frames
+  from the FEC repairs, relays a sealed frame without the key, and checks that
+  removing or rotating a key makes the frame fail.
 
 ## Conventions
 
@@ -126,6 +127,19 @@ non-zero.
 | Validate a frame | `unpack_packet` + `validate` | `seds_pkt_validate_packed` | `validate_packed` **added** |
 | Compact bundles pack / budget / unpack / frame ok / priority / node table | `wire_bundle::*` | yes; `seds_compact_bundle_unpack` **added** | **added** |
 | `RouteSelectionMode` enum | yes | yes | members fixed (the Python enum was empty: the Rust range had min and max swapped) |
+
+### Packet FEC (feature `fec`, SEDSnet 9.0)
+
+| Feature | Rust | C (`SEDS_ENABLE_FEC`) | Python |
+|---|---|---|---|
+| Side parameters | `SideOptions::with_fec`, `set_side_fec`, `side_fec` (Router and Relay) | `SedsFecParams`, `seds_{router,relay}_set_side_fec`, `seds_{router,relay}_side_fec` **added** | `set_side_fec(side, k, r, flush_ms, window, adaptive)`, `side_fec` -> dict **added** |
+| Counters | `fec_side_stats` -> `FecStats` | `SedsFecStats`, `seds_{router,relay}_fec_side_stats` **added** | `fec_side_stats` -> dict (`loss_permille` `None` until measured) **added** |
+| Loss hint for adaptive sides | `set_side_fec_loss_hint(side, Option<u16>)` | `seds_{router,relay}_set_side_fec_loss_hint` (negative clears) **added** | `set_side_fec_loss_hint(side, None)` **added** |
+| Bundle-writer hooks | `fec_protect_frame`, `fec_flush_side` (emit callback) | `seds_{router,relay}_fec_protect_frame`, `seds_{router,relay}_fec_flush_side` (`SedsTransmitFn`) **added** | return `list[bytes]` **added** |
+| Standalone encoder | `fec::FecEncoder` | `seds_fec_encoder_new/protect/due/emit_repairs/set_active_repairs/stats/free` **added** | `FecEncoder` **added** |
+| Standalone decoder | `fec::FecDecoder` | `seds_fec_decoder_new/accept_source/accept_repair/stats/free` **added** | `FecDecoder` **added** |
+| Helpers and constants | `is_repair`, `adapt_repairs`, `FEC_MAX_R`, `FEC_*`, `discovery::LINK_CAPABILITY_FEC` | `seds_fec_is_repair`, `seds_fec_adapt_repairs`, `seds_fec_max_repairs`, `SEDS_FEC_*`, `SEDS_LINK_CAPABILITY_FEC` **added** | `fec_is_repair`, `fec_adapt_repairs`, `fec_max_repairs`, `FEC_*`, `LINK_CAPABILITY_FEC` **added** |
+| Wire vectors | `fec <k> <r> <max frame> <sources> <repairs>` rows in `tests/fixtures/cross_binding_vectors.txt`: each binding regenerates the repairs (whole `0x68` and split `0x69`, XOR and Reed-Solomon) byte for byte and rebuilds every single loss (and every pair when r >= 2) | same | same |
 
 ### Not in every binding, on purpose
 

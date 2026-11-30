@@ -2,7 +2,82 @@
 
 ## Unreleased
 
-Wire format unchanged. Rust API, C ABI and Python additions only; nothing is removed.
+Planned as **9.0.0** (breaking): packet FEC becomes part of the SEDSnet wire
+standard. The embedded size work below changes neither the wire format nor
+the APIs.
+
+### Breaking changes (9.0.0)
+
+- New side-transport frame kinds `0x68` (FEC repair) and `0x69` (repair
+  piece), and discovery link capability bit `LINK_CAPABILITY_FEC`
+  (`0x0000_0080`). Protected frames are unchanged. A build without the `fec`
+  feature drops repair frames as unknown kinds; the whole stack updates
+  together, so 8.x nodes do not need to interoperate.
+- `SideOptions` (`RouterSideOptions`, `RelaySideOptions`) has a new public
+  field `fec: FecParams` when the `fec` feature is built (it is in `default`
+  and `python`). Exhaustive struct literals must add it.
+- C: `SEDS_LINK_CAPABILITY_PAYLOAD_COMPRESSION` and `SEDS_LINK_CAPABILITY_FEC`
+  join `SedsLinkCapabilityFlags`.
+
+Migration:
+
+- Rust: add `#[cfg(feature = "fec")] fec: sedsnet::fec::FecParams::OFF,` to
+  `SideOptions { .. }` literals (or end them with `..Default::default()`).
+  `SideOptions::with_fec` exists in every build and is ignored without the
+  feature, so it needs no `cfg`.
+- Embedded boards: nothing to do on the flight computer and CAN-only boards
+  (FEC stays compiled out: same instructions, 8 B less flash). The RF board
+  opts in with `fec-xor` (CMake `SEDSNET_FEC_XOR=ON`) and sets
+  `FecParams::RADIO` on its radio side; its bundle writer calls
+  `seds_router_fec_protect_frame` after each bundle and
+  `seds_router_fec_flush_side` at the end of its turn. The ground station
+  (host build, full `fec`) does the same on its radio side.
+- C code that uses the FEC API guards it with `SEDS_ENABLE_FEC`, which the
+  CMake interface defines when the library has the feature.
+
+### Added
+
+- Packet FEC (`sedsnet::fec`, features `fec` and `fec-xor`): a side sends `r`
+  repair frames after every block of `k` frames, and a receiver rebuilds up to
+  `r` lost frames per block without a retransmission. Systematic Cauchy
+  Reed-Solomon code over GF(2^8) (plain XOR for one repair), tags from each
+  frame's own CRC32, rebuilt frames CRC-checked. Hop by hop, outside
+  compression, templates, chunking, bundles and E2E sealing; relays rebuild on
+  ingress and re-protect on egress with their own parameters and never forward
+  repairs. Abort keeps its sticky repetition and is never delayed. See
+  `docs/wiki/Packet-FEC.md`.
+  - Per-side parameters `FecParams { k, r, flush_ms, window, adaptive }`;
+    every side defaults to no repairs (CAN, wired UART and TCP stay that way);
+    `FecParams::RADIO` is `k = 2, r = 1, flush_ms = 400`, adaptive.
+  - Adaptive repairs (`fec::adapt_repairs`): none below 2 % measured loss
+    (probes only), one more above 15 % (full `fec`), none again at 35 % and
+    above, from the receiver's own loss estimate or an application hint.
+  - Split repairs (`0x69`) for sides whose `max_frame_bytes` cannot hold a
+    whole repair.
+  - `LINK_CAPABILITY_FEC` in discovery arms the receiver before the first
+    block.
+  - Hop-reliable retransmissions are not protected (the simulation shows
+    protecting them costs latency and airtime; see the docs).
+  - Rust: `Router`/`Relay` `set_side_fec`, `side_fec`, `fec_side_stats`,
+    `set_side_fec_loss_hint`, `fec_protect_frame`, `fec_flush_side`; standalone
+    `FecEncoder`/`FecDecoder`.
+  - C: `SedsFecParams`, `SedsFecStats`, `seds_{router,relay}_set_side_fec`,
+    `_side_fec`, `_fec_side_stats`, `_set_side_fec_loss_hint`,
+    `_fec_protect_frame`, `_fec_flush_side`, `seds_fec_encoder_*`,
+    `seds_fec_decoder_*`, `seds_fec_is_repair`, `seds_fec_adapt_repairs`,
+    `seds_fec_max_repairs`, `SEDS_FEC_*`; CMake `SEDSNET_FEC`,
+    `SEDSNET_FEC_XOR`.
+  - Python: the same `Router`/`Relay` methods, `FecEncoder`, `FecDecoder`,
+    `fec_is_repair`, `fec_adapt_repairs`, `fec_max_repairs`, `FEC_*`,
+    `LINK_CAPABILITY_FEC`.
+  - FEC rows in the cross-binding wire vectors (XOR and Reed-Solomon, whole
+    and split), regenerated and decoded by Rust, C and Python.
+  - `examples/fec_sim.rs` loss simulation of the radio link (numbers in the
+    docs).
+  - perf-smoke: `--mcu-features fec-xor` and `--mcu-features fec` profiles
+    with their own baseline sections (`mcu[fec-xor]`, `mcu[fec]`) and `fec.*`
+    scenarios; `--update` with `--mcu-features` rewrites only that section.
+    The default embedded image gate is unchanged.
 
 ### Changed
 

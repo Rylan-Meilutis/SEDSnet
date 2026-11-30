@@ -238,6 +238,20 @@ Useful controls:
 
 Use `None` for `src_side_id` when controlling locally-originated traffic.
 
+## Packet FEC
+
+Python builds include FEC. A side sends repairs with `set_side_fec(side, k, r, flush_ms=0,
+window=0, adaptive=False)`; receiving needs no setting:
+
+```python
+router.set_side_fec(radio, 2, 1, flush_ms=400, adaptive=True)   # the radio default
+print(router.fec_side_stats(radio))
+```
+
+Bundle writers call `router.fec_protect_frame(side, bundle)` and `router.fec_flush_side(side)`
+and send the returned repairs. `sedsnet.FecEncoder` / `sedsnet.FecDecoder` are the standalone
+codec. See [Packet-FEC](Packet-FEC).
+
 ## Discovery and reliability
 
 Discovery is always built in:

@@ -69,6 +69,15 @@ announcements and relayed traffic produced by any binding are byte-identical and
 others. The full name-by-name matrix is in [docs/binding-parity.md](docs/binding-parity.md); see
 `python-example/e2e_keys_example.py` for a Python key walk-through.
 
+Packet FEC (SEDSnet 9.0, features `fec` / `fec-xor`): a side can follow every block of `k`
+frames it sends with `r` repair frames, so a receiver rebuilds up to `r` lost frames per block
+without a retransmission. It is a systematic Cauchy Reed-Solomon erasure code across frames (XOR
+for one repair), hop by hop, outside compression, chunking, bundles and sealing; protected frames
+are unchanged and never delayed. Clean links (CAN, wired UART, TCP) default to no repairs; the
+radio default `FecParams::RADIO` is `k = 2, r = 1`, flushed within 400 ms and adapted to the
+measured loss. See [docs/wiki/Packet-FEC.md](docs/wiki/Packet-FEC.md) for usage, defaults, the
+wire format and the loss simulation.
+
 Routers and relays always exchange built-in discovery packets, learn which
 endpoints are reachable through which sides, adapt the announce rate as the topology changes, and export a live topology
 snapshot for inspection. When `timesync` is also enabled, discovery can advertise concrete time source sender IDs so
@@ -989,7 +998,14 @@ python3 tools/perf-smoke/perf_smoke.py --sizes          # firmware flash/RAM onl
 python3 tools/perf-smoke/perf_smoke.py --profile leaf.log_immediate      # per-function instructions
 python3 tools/perf-smoke/perf_smoke.py --trace-allocs leaf.log_immediate # allocation call stacks
 python3 tools/perf-smoke/perf_smoke.py --update         # accept an intended change
+python3 tools/perf-smoke/perf_smoke.py --mcu-features fec-xor   # RF-board profile (XOR FEC)
+python3 tools/perf-smoke/perf_smoke.py --mcu-features fec       # GS-class profile (Reed-Solomon FEC)
 ```
+
+The default firmware image is the plain `embedded` build (no FEC, as on the flight computer and
+CAN-only boards). `--mcu-features fec-xor` and `--mcu-features fec` build profiles with packet FEC
+and the `fec.*` scenarios and gate them against their own baseline sections (`mcu[fec-xor]`,
+`mcu[fec]`); `--update` together with `--mcu-features` rewrites only that profile's section.
 
 `./build.py test` now starts with the same strict clippy checks as `./build.py check`, then runs:
 

@@ -337,6 +337,26 @@ router.set_typed_route(None, DataType::named("GPS_DATA"), side_c, true)?;
 router.set_side_egress_enabled(side_c, false)?; // ingress only
 ```
 
+### Packet FEC on lossy sides
+
+With the `fec` feature (default on hosts; `fec` or `fec-xor` opt-in on embedded) a side can send
+repair frames so its peer rebuilds lost frames without a retransmission:
+
+```rust
+use sedsnet::fec::FecParams;
+
+let radio = router.add_side_packed_with_options(
+    "RADIO",
+    tx_radio,
+    RouterSideOptions::default().with_fec(FecParams::RADIO), // k = 2, r = 1, 400 ms, adaptive
+);
+let stats = router.fec_side_stats(radio)?;
+```
+
+Receiving needs no setting. Leave CAN, wired UART and TCP sides at the default (no repairs).
+Compact-bundle writers protect their bundles with `fec_protect_frame` / `fec_flush_side`. See
+[Packet-FEC](Packet-FEC) for defaults, the adaptive policy, the wire format and costs.
+
 ## Discovery and multi-path routing
 
 Routers and relays learn which endpoints are reachable through which sides.

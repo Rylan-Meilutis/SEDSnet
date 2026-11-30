@@ -670,6 +670,25 @@ Stream callbacks receive `SedsP2pStreamEventView`, whose `kind` is one of
 `SEDS_P2P_STREAM_ACCEPTED`, `SEDS_P2P_STREAM_CONNECTED`, `SEDS_P2P_STREAM_DATA`,
 `SEDS_P2P_STREAM_CLOSED`, or `SEDS_P2P_STREAM_RESET`.
 
+## Packet FEC
+
+With the `fec` feature (host builds; `SEDSNET_FEC=ON` or `SEDSNET_FEC_XOR=ON` in embedded CMake
+builds, which defines `SEDS_ENABLE_FEC`) a side can send repair frames so its peer rebuilds lost
+frames without a retransmission:
+
+```c
+#if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC
+SedsFecParams radio = {.k = 2, .r = 1, .window = 0, .adaptive = true, .flush_ms = 400};
+seds_router_set_side_fec(router, radio_side, &radio);
+#endif
+```
+
+A compact-bundle writer (one bundle per radio turn) protects each bundle it writes with
+`seds_router_fec_protect_frame(...)` and closes the block at the end of its turn with
+`seds_router_fec_flush_side(...)`; both hand the repairs to a `SedsTransmitFn` to send right away.
+A standalone codec (`seds_fec_encoder_*`, `seds_fec_decoder_*`) is available for other writers.
+See [Packet-FEC](Packet-FEC).
+
 ## Side reliability
 
 Side-level reliability in the C API is controlled by the `reliable_enabled` argument passed to:

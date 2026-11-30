@@ -203,12 +203,19 @@ side-transport kind. There is no `SDT` magic (SEDSnet 6 spent three bytes on it)
 | `0x60` | FULL | template id and generation, base delta, canonical data, CRC32 |
 | `0x61` | CHUNK | transfer id `u16` LE, ULEB128 position, chunk bytes, CRC32 |
 | `0x62`, `0x63`, `0x66`, `0x67` | BUNDLE | see [Compact bundles](#compact-bundles) |
+| `0x68` | REPAIR | FEC repair: block, k, (r << 4) \| j, 2-byte tags, parity, CRC32; see [Packet-FEC](Packet-FEC#wire-format-sedsnet-90-standard) |
+| `0x69` | PIECE | slice of a REPAIR split to the side's `max_frame_bytes`: block, k, (r << 4) \| j, ULEB128 offset, [body length], slice, CRC32 |
 | `0x70`..`0x73` | COMPACT | template id and generation, timestamp delta, [size], [nonce], payload, CRC32 |
 
 Other values are reserved and rejected. First bytes `0xE0`..`0xFF` are never used by any SEDSnet
 frame: link layers may use them for their own markers (the RR mesh envelope does).
 
 Every SEDSnet frame, of every kind, ends in the CRC32 (little endian) of all its own prior bytes.
+
+FEC repair frames (`0x68`, `0x69`, SEDSnet 9.0) are consumed before side decoding: a receiver
+rebuilds lost frames of the block from them and feeds the rebuilt frames back in. Protected frames
+are unchanged; a build without the `fec` feature drops repairs as unknown kinds. See
+[Packet-FEC](Packet-FEC).
 
 ### Header templates (FULL and COMPACT)
 
@@ -312,6 +319,7 @@ state needed):
 | COMPACT | the whole compact frame | template id + generation must match |
 | CHUNK | the chunk | the reassembled frame is checked again |
 | BUNDLE | the whole bundle | optional per-record CRC32 |
+| REPAIR / PIECE | the repair or piece | every rebuilt frame is checked by its own CRC32 |
 
 A link layer therefore needs no CRC of its own for integrity: it can check SEDSnet's trailer
 instead (the RR mesh envelope's one-byte self-checked form relies on it). SEDSnet frames carry **no length and no sequence number**: the link layer must deliver
