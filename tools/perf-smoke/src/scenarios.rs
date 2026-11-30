@@ -668,9 +668,13 @@ fn leaf_log() {
     m.finish();
 }
 
+// Never inlined into `run_all`: its locals would deepen every scenario's stack.
 #[cfg(feature = "fec")]
+#[inline(never)]
 /// Packet FEC: the codec alone on 48-byte frames, and a board logging over
-/// a link that sends repairs (k = 8, r = 2), compared with `leaf.log_immediate`.
+/// a link that sends repairs (k = 8, r = 2 split to 64-byte frames, and the
+/// radio default k = 2, r = 1), compared with `leaf.log_immediate`. Only in
+/// the `fec` / `fec-xor` profiles (`perf_smoke.py --mcu-features fec`).
 fn fec_paths() {
     use sedsnet::fec::{FecDecoder, FecEncoder, FecParams};
     let frames: Vec<Vec<u8>> = (0..N)
@@ -729,7 +733,7 @@ fn fec_paths() {
             }
         });
     }
-    assert!(dec.recovered >= N / 8 - 1, "fec did not recover");
+    assert!(dec.recovered() >= N / 8 - 1, "fec did not recover");
     m.finish();
 
     let mut net = Net::new();
@@ -749,6 +753,30 @@ fn fec_paths() {
         net.pump();
     }
     let mut m = Meter::new("fec.leaf_log_k8r2");
+    for i in 0..N {
+        advance_ms(1);
+        m.region(1, || net.routers[leaf].log(ty, &imu(i)).unwrap());
+        net.pump();
+    }
+    m.finish();
+
+    // The radio default (k = 2, r = 1) on a serial link: one repair per two frames.
+    let mut net = Net::new();
+    let leaf = net.add(leaf_router("NODE_LEAF"));
+    let hub = net.add(hub_router("NODE_HUB"));
+    net.link(
+        leaf,
+        hub,
+        serial_options().with_fec(FecParams::new(2, 1, 0)),
+        "serial",
+    );
+    net.converge();
+    for i in 0..16 {
+        advance_ms(1);
+        net.routers[leaf].log(ty, &imu(i)).unwrap();
+        net.pump();
+    }
+    let mut m = Meter::new("fec.leaf_log_k2r1");
     for i in 0..N {
         advance_ms(1);
         m.region(1, || net.routers[leaf].log(ty, &imu(i)).unwrap());
@@ -1275,7 +1303,7 @@ fn footprint() {
 }
 
 pub fn run_all() {
-    let groups: &[(&str, fn())] = &[
+    let groups: [(&str, fn()); 13] = [
         ("footprint", footprint),
         ("wire", wire_codec),
         ("leaf.log", leaf_log),
@@ -1288,14 +1316,18 @@ pub fn run_all() {
         ("timesync", timesync_reads),
         ("queue", saturated_admission),
         ("crypto", crypto_paths),
-        #[cfg(feature = "fec")]
-        ("fec", fec_paths),
         ("idle", idle),
     ];
-    for &(key, scenario) in groups {
+    for (key, scenario) in groups {
         if selected(key) {
             scenario();
         }
+    }
+    // Only in the fec / fec-xor profiles; last, so the default scenarios run
+    // exactly as in the default image.
+    #[cfg(feature = "fec")]
+    if selected("fec") {
+        fec_paths();
     }
     platform::emit("PERF done");
 }

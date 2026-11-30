@@ -34,6 +34,17 @@ Usage:
       # call stacks of one host scenario's allocations
   python3 tools/perf-smoke/perf_smoke.py --sizes
       # build the mcu image only and compare its flash/RAM with the baseline
+  python3 tools/perf-smoke/perf_smoke.py --mcu-features fec-xor
+  python3 tools/perf-smoke/perf_smoke.py --mcu-features fec
+      # mcu profiles with packet FEC (RF board / GS-class builds): their own
+      # baseline sections ("mcu[fec-xor]", "mcu[fec]") gate the image and the
+      # fec.* scenarios; --update with --mcu-features rewrites only that section
+
+Profiles: the default mcu image is the `embedded` build every board starts
+from (FEC compiled out, as on the flight computer and CAN-only boards). A
+profile adds SEDSnet features to the mcu build and is gated against its own
+baseline section when one exists; without one its scenarios are compared with
+the default section and the image is only reported.
 
 Needs: rustup with the baseline's toolchain and its thumbv7em-none-eabihf
 target, qemu-system-arm.
@@ -401,6 +412,11 @@ def trace_allocs(toolchain: str | None, offline: bool, scenario: str, top: int) 
         log(f"{n} x {stack}\n")
 
 
+def mcu_section() -> str:
+    """Baseline section of the mcu build: "mcu", or "mcu[<features>]" for a profile."""
+    return "mcu" if not MCU_EXTRA_FEATURES else "mcu[" + ",".join(MCU_EXTRA_FEATURES) + "]"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--platform", choices=("all", "mcu", "host"), default="all")
@@ -424,13 +440,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--top", type=int, default=40)
     args = parser.parse_args(argv)
 
-    MCU_EXTRA_FEATURES[:] = [f for f in re.split(r"[,\s]+", args.mcu_features) if f]
-    if MCU_EXTRA_FEATURES and args.update:
-        raise SystemExit("error: --update describes the default embedded build; drop --mcu-features")
+    MCU_EXTRA_FEATURES[:] = sorted({f for f in re.split(r"[,\s]+", args.mcu_features) if f})
     baseline = json.loads(BASELINE.read_text()) if BASELINE.exists() else {}
     tolerance = args.tolerance if args.tolerance is not None else baseline.get("tolerance", 0.10)
     toolchain = args.toolchain or baseline.get("toolchain")
     platforms = ("mcu", "host") if args.platform == "all" else (args.platform,)
+    if MCU_EXTRA_FEATURES:
+        # A profile changes only the mcu build; the host run is the default one.
+        platforms = ("mcu",)
+    section = {"mcu": mcu_section(), "host": "host"}
+    if MCU_EXTRA_FEATURES and section["mcu"] not in baseline and not args.update:
+        log(f"note: no {section['mcu']} baseline section; comparing with the default mcu "
+            "section (the image is reported only)")
 
     if args.trace_allocs:
         trace_allocs(toolchain, args.offline, args.trace_allocs, args.top)
@@ -443,7 +464,8 @@ def main(argv: list[str] | None = None) -> int:
     image_tolerance = baseline.get("image_tolerance", IMAGE_TOLERANCE)
     if args.sizes:
         image = elf_image(build("mcu", toolchain, args.offline))
-        failures, notes = compare_image(image, baseline.get("mcu", {}).get("image"), image_tolerance)
+        failures, notes = compare_image(image, baseline.get(section["mcu"], {}).get("image"),
+                                        image_tolerance)
         for n in notes:
             log(f"note: {n}")
         for f in failures:
@@ -468,7 +490,8 @@ def main(argv: list[str] | None = None) -> int:
     failures: list[str] = []
     notes: list[str] = []
     for platform in platforms:
-        base = baseline.get(platform, {}).get("scenarios", {})
+        profile_base = baseline.get(section[platform])
+        base = (profile_base or baseline.get(platform, {})).get("scenarios", {})
         table(platform, results[platform], base)
         for line in infos[platform]:
             log("  " + line)
@@ -478,8 +501,8 @@ def main(argv: list[str] | None = None) -> int:
         failures += f
         notes += n
         if platform in images:
-            f, n = compare_image(images[platform], baseline.get(platform, {}).get("image"),
-                                 image_tolerance)
+            image_base = (profile_base or {}).get("image")
+            f, n = compare_image(images[platform], image_base, image_tolerance)
             failures += f
             notes += n
 
@@ -496,9 +519,10 @@ def main(argv: list[str] | None = None) -> int:
         updated["rustc"] = version
         updated.setdefault("limits", {})
         for platform in platforms:
-            updated[platform] = {"counter": metas[platform].get("counter"), "scenarios": results[platform]}
+            key = section[platform]
+            updated[key] = {"counter": metas[platform].get("counter"), "scenarios": results[platform]}
             if platform in images:
-                updated[platform]["image"] = images[platform]
+                updated[key]["image"] = images[platform]
         BASELINE.write_text(json.dumps(updated, indent=2, sort_keys=False) + "\n")
         log(f"\nwrote {BASELINE.relative_to(REPO)}")
         hard = [f for f in failures if "hard limit" in f]

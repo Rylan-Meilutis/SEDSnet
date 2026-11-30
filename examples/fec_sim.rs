@@ -9,10 +9,18 @@
 //! bit error rate over the frame's air bytes. ACKs travel the reverse link
 //! (same loss process, independent draw) after `ACK_DELAY_MS`.
 //!
-//! Run: `cargo run --release --example fec_sim`
+//! FEC protects first transmissions only, as SEDSnet does (hop-reliable
+//! retransmissions are not protected); the "retx protected" rows show why.
+//! The "adaptive" rows run `fec::adapt_repairs` on the receiver's own loss
+//! estimate, as a radio side with `FecParams::RADIO` does on a symmetric link.
+//!
+//! Run: `cargo run --release --example fec_sim` (variable frames) or
+//! `SIM_UNIFORM=160 cargo run --release --example fec_sim` (one 160-byte radio
+//! bundle per turn). `SIM_MODES=ARQ,adaptive` keeps the schemes whose names
+//! contain one of the comma-separated words.
 
 use sedsnet::crc32::crc32;
-use sedsnet::fec::{FecDecoder, FecEncoder, FecParams, is_repair};
+use sedsnet::fec::{FecDecoder, FecEncoder, FecParams, adapt_repairs, is_repair};
 use std::collections::{BTreeMap, VecDeque};
 
 const FRAMES: usize = 20_000;
@@ -82,6 +90,10 @@ enum Mode {
     /// k, r, flush deadline (ms).
     Fec(u8, u8, u32),
     FecArq(u8, u8, u32),
+    /// FEC + ARQ, retransmissions protected as well.
+    FecArqRetx(u8, u8, u32),
+    /// FEC + ARQ with the adaptive repair policy (`FecParams::RADIO`).
+    FecArqAdaptive(u8, u8, u32),
 }
 
 #[derive(Default, Debug)]
@@ -123,10 +135,18 @@ fn run(mode: Mode, loss: Loss, seed: u64) -> Stats {
     let mut fwd = Channel::new(loss, seed ^ 0xA5A5);
     let mut rev = Channel::new(loss, seed ^ 0x5A5A);
     let (k, r, flush) = match mode {
-        Mode::Fec(k, r, f) | Mode::FecArq(k, r, f) => (k, r, f),
+        Mode::Fec(k, r, f)
+        | Mode::FecArq(k, r, f)
+        | Mode::FecArqRetx(k, r, f)
+        | Mode::FecArqAdaptive(k, r, f) => (k, r, f),
         _ => (0, 0, 0),
     };
-    let arq = matches!(mode, Mode::Arq | Mode::FecArq(..));
+    let arq = matches!(
+        mode,
+        Mode::Arq | Mode::FecArq(..) | Mode::FecArqRetx(..) | Mode::FecArqAdaptive(..)
+    );
+    let adaptive = matches!(mode, Mode::FecArqAdaptive(..));
+    let protect_retx = matches!(mode, Mode::FecArqRetx(..));
     let mut enc = FecEncoder::new(FecParams::new(k, r, flush));
     let mut dec = FecDecoder::new(k.saturating_add(4).max(1));
     let mut st = Stats::default();
@@ -227,8 +247,12 @@ fn run(mode: Mode, loss: Loss, seed: u64) -> Stats {
             if arq {
                 timers.insert((key(end + RTO_MS), id_of(&bytes)), attempt);
             }
-            // FEC protects first transmissions only (a retransmission is ARQ's).
-            if k > 0 && attempt == 0 && enc.protect(&bytes, start as u64) {
+            // Retransmissions are protected only in the FecArqRetx mode.
+            if adaptive && enc.pending() == 0 {
+                let r_next = adapt_repairs(r, enc.active_repairs(), dec.loss_permille());
+                enc.set_active_repairs(r_next);
+            }
+            if k > 0 && (attempt == 0 || protect_retx) && enc.protect(&bytes, start as u64) {
                 let _ = enc.emit_repairs(|b| {
                     queue.push_front((end, b.to_vec(), 0));
                     Ok::<(), ()>(())
@@ -256,7 +280,7 @@ fn pct(v: &mut [f64], q: f64) -> f64 {
 }
 
 fn main() {
-    let modes: [(&str, Mode); 12] = [
+    let modes: [(&str, Mode); 15] = [
         ("none", Mode::None),
         ("ARQ", Mode::Arq),
         ("dup (k1 r1)", Mode::Fec(1, 1, 0)),
@@ -269,6 +293,18 @@ fn main() {
         ("FEC k8 r2 + ARQ", Mode::FecArq(8, 2, 1600)),
         ("FEC k2 r1 /0.4 s + ARQ", Mode::FecArq(2, 1, 400)),
         ("FEC k2 r2 /0.4 s + ARQ", Mode::FecArq(2, 2, 400)),
+        (
+            "FEC k2 r1 /0.4 s + ARQ, retx protected",
+            Mode::FecArqRetx(2, 1, 400),
+        ),
+        (
+            "FEC k2 r2 /0.4 s + ARQ, retx protected",
+            Mode::FecArqRetx(2, 2, 400),
+        ),
+        (
+            "FEC k2 r1 /0.4 s adaptive + ARQ",
+            Mode::FecArqAdaptive(2, 1, 400),
+        ),
     ];
     let losses: Vec<(String, Loss)> = vec![
         ("iid 0%".into(), Loss::Iid(0.0)),
@@ -289,6 +325,9 @@ fn main() {
     println!("|---|---|---|---|---|---|---|---|---|");
     for (lname, loss) in &losses {
         for (mname, mode) in &modes {
+            if std::env::var("SIM_MODES").is_ok_and(|f| !f.split(',').any(|m| mname.contains(m))) {
+                continue;
+            }
             let mut st = run(*mode, *loss, 0x9E37_79B9_7F4A_7C15);
             let d = st.delivered.max(1) as f64;
             let (p50, p95, p99) = (
