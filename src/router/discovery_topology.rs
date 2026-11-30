@@ -46,7 +46,7 @@ impl Router {
                     Self::timesync_has_usable_time_locked(&st, self.monotonic_now_ns()),
                 )
             {
-                return vec![self.sender_arc().to_string()];
+                return vec![String::from(&*self.sender_arc())];
             }
         }
         Vec::new()
@@ -218,7 +218,7 @@ impl Router {
         connections.dedup();
         let sender = self.sender_arc();
         TopologyBoardNode {
-            sender_id: sender.to_string(),
+            sender_id: String::from(&*sender),
             reachable_endpoints,
             reachable_timesync_sources: self.local_discovery_timesync_sources(now_ms),
             connections,
@@ -250,7 +250,7 @@ impl Router {
                         sender_id: announcer.clone(),
                         reachable_endpoints: sender_state.reachable.clone(),
                         reachable_timesync_sources: sender_state.reachable_timesync_sources.clone(),
-                        connections: vec![sender.to_string()],
+                        connections: vec![String::from(&*sender)],
                     };
                     discovery::merge_topology_boards(&mut boards, core::slice::from_ref(&fallback));
                 } else {
@@ -263,7 +263,7 @@ impl Router {
                     {
                         let sender = self.sender_arc();
                         if !board.connections.iter().any(|peer| peer == sender.as_ref()) {
-                            board.connections.push(sender.to_string());
+                            board.connections.push(String::from(&*sender));
                         }
                     }
                 }

@@ -39,11 +39,11 @@ impl Router {
         };
         let mut address_book = OrdMap::new();
         if local_services_enabled {
-            address_book.insert(hostname.to_string(), Box::new(local_address.clone()));
+            address_book.insert(String::from(&*hostname), Box::new(local_address.clone()));
         }
         let mut address_by_value = OrdMap::new();
         if local_services_enabled {
-            address_by_value.insert(address, hostname.to_string());
+            address_by_value.insert(address, String::from(&*hostname));
         }
         let managed_filter = Arc::new(AtomicU32::new(0));
         let local_sender_hash = Self::sender_hash(hostname.as_ref());
