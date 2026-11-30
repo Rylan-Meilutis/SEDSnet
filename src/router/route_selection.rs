@@ -414,8 +414,7 @@ impl Router {
         ended_ms: u64,
     ) {
         let sample_ms = ended_ms.saturating_sub(started_ms).max(1);
-        let sample_bps = ((bytes as u128).saturating_mul(1000) / u128::from(sample_ms))
-            .min(u128::from(u64::MAX)) as u64;
+        let sample_bps = side_stats::bytes_per_second(bytes as u64, sample_ms);
         st.adaptive_route_stats
             .entry(side)
             .or_default()

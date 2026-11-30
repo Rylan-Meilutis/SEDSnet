@@ -14,6 +14,18 @@ pub(super) struct AdaptiveRouteStats {
     peak_usage_bps: u64,
 }
 
+/// `bytes * 1000 / ms` (saturating at u64::MAX), the rate of `bytes` sent
+/// over `ms` milliseconds. It runs for every frame sent: 64-bit division
+/// unless the scaled count overflows u64 (over 18 PB), since 128-bit
+/// division is a long software routine on 32-bit MCUs.
+#[inline]
+pub(super) fn bytes_per_second(bytes: u64, ms: u64) -> u64 {
+    match bytes.checked_mul(1000) {
+        Some(scaled) => scaled / ms,
+        None => (u128::from(bytes) * 1000 / u128::from(ms)).min(u128::from(u64::MAX)) as u64,
+    }
+}
+
 impl AdaptiveRouteStats {
     #[inline]
     pub(super) fn observe(&mut self, bytes: usize, sample_bps: u64, now_ms: u64) {
@@ -50,8 +62,7 @@ impl AdaptiveRouteStats {
             return 0;
         }
         let elapsed_ms = now_ms.saturating_sub(self.window_started_ms).max(1);
-        (u128::from(self.window_bytes).saturating_mul(1000) / u128::from(elapsed_ms))
-            .min(u128::from(u64::MAX)) as u64
+        bytes_per_second(self.window_bytes, elapsed_ms)
     }
 
     #[inline]
@@ -226,5 +237,27 @@ impl SideRuntimeStatsInner {
     pub(super) fn note_side_transport_template_eviction(&mut self) {
         self.side_transport_template_evictions =
             self.side_transport_template_evictions.saturating_add(1);
+    }
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::bytes_per_second;
+
+    #[test]
+    fn bytes_per_second_matches_the_128_bit_formula() {
+        let reference = |bytes: u64, ms: u64| {
+            (u128::from(bytes) * 1000 / u128::from(ms)).min(u128::from(u64::MAX)) as u64
+        };
+        let limit = u64::MAX / 1000;
+        for bytes in [0, 1, 999, 1_000_000, limit - 1, limit, limit + 1, u64::MAX] {
+            for ms in [1, 2, 3, 999, 1000, 1001, u64::MAX] {
+                assert_eq!(
+                    bytes_per_second(bytes, ms),
+                    reference(bytes, ms),
+                    "{bytes} {ms}"
+                );
+            }
+        }
     }
 }
