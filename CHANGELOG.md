@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+Wire format and Rust, C and Python APIs unchanged.
+
+### Changed
+
+- Smaller embedded builds with no slower path: about 4.7 KB less flash on a
+  Cortex-M33 board image (4.1 KB on a Cortex-M4 G4 board).
+  - The network clock builds its reading in one shared function instead of
+    one copy per source filter, choosing each partial field's best source in
+    a single pass.
+  - Byte rates beyond 18 PB and calendar times beyond year 2554 use one
+    out-of-line wide division instead of inline 128-bit divisions.
+  - Host names are copied without the core formatting machinery, which no
+    longer links into embedded images.
+  - The perf-smoke baseline takes the lower flash and instruction counts.
+
 ## 8.1.0
 
 Wire format unchanged. Rust API, C ABI and Python additions only; nothing

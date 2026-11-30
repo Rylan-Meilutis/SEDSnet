@@ -105,7 +105,7 @@
       },
       "leaf.log_immediate": {
         "ops": 200,
-        "insns_per_op": 25801.85,
+        "insns_per_op": 25788.85,
         "allocs_per_op": 4.0,
         "bytes_per_op": 173.76,
         "peak": 188,
@@ -115,7 +115,7 @@
       },
       "leaf.log_queue_drain": {
         "ops": 200,
-        "insns_per_op": 28516.83,
+        "insns_per_op": 28503.83,
         "allocs_per_op": 4.0,
         "bytes_per_op": 173.84,
         "peak": 188,
@@ -125,7 +125,7 @@
       },
       "leaf.queue_burst32": {
         "ops": 256,
-        "insns_per_op": 30657.0,
+        "insns_per_op": 30644.0,
         "allocs_per_op": 4.01,
         "bytes_per_op": 215.97,
         "peak": 12696,
@@ -135,7 +135,7 @@
       },
       "leaf.log_text512": {
         "ops": 50,
-        "insns_per_op": 82832.4,
+        "insns_per_op": 82819.4,
         "allocs_per_op": 10.04,
         "bytes_per_op": 30943.8,
         "peak": 32868,
@@ -145,7 +145,7 @@
       },
       "leaf.rx_deliver": {
         "ops": 200,
-        "insns_per_op": 27542.52,
+        "insns_per_op": 27540.52,
         "allocs_per_op": 5.11,
         "bytes_per_op": 179.08,
         "peak": 196,
@@ -155,7 +155,7 @@
       },
       "relay.forward_small": {
         "ops": 200,
-        "insns_per_op": 25646.12,
+        "insns_per_op": 25642.12,
         "allocs_per_op": 2.11,
         "bytes_per_op": 120.28,
         "peak": 196,
@@ -165,7 +165,7 @@
       },
       "relay.forward_reliable": {
         "ops": 200,
-        "insns_per_op": 145404.4,
+        "insns_per_op": 145396.4,
         "allocs_per_op": 22.05,
         "bytes_per_op": 757.18,
         "peak": 12064,
@@ -175,7 +175,7 @@
       },
       "relay.backlog_drain": {
         "ops": 480,
-        "insns_per_op": 17008.74,
+        "insns_per_op": 17004.74,
         "allocs_per_op": 1.0,
         "bytes_per_op": 53.8,
         "peak": 27124,
@@ -185,7 +185,7 @@
       },
       "reliable.send_and_ack": {
         "ops": 200,
-        "insns_per_op": 81306.16,
+        "insns_per_op": 81291.16,
         "allocs_per_op": 19.0,
         "bytes_per_op": 826.62,
         "peak": 2640,
@@ -195,7 +195,7 @@
       },
       "discovery.announce_tx": {
         "ops": 32,
-        "insns_per_op": 264419.47,
+        "insns_per_op": 264131.47,
         "allocs_per_op": 88.0,
         "bytes_per_op": 7629.0,
         "peak": 5537,
@@ -205,7 +205,7 @@
       },
       "discovery.announce_rx": {
         "ops": 32,
-        "insns_per_op": 252213.16,
+        "insns_per_op": 252209.16,
         "allocs_per_op": 51.0,
         "bytes_per_op": 8053.0,
         "peak": 5537,
@@ -215,7 +215,7 @@
       },
       "timesync.network_time_ms": {
         "ops": 200,
-        "insns_per_op": 2435.0,
+        "insns_per_op": 2424.0,
         "allocs_per_op": 0.0,
         "bytes_per_op": 0.0,
         "peak": 0,
@@ -225,7 +225,7 @@
       },
       "queue.saturated_admission": {
         "ops": 200,
-        "insns_per_op": 9908.62,
+        "insns_per_op": 9904.62,
         "allocs_per_op": 2.0,
         "bytes_per_op": 48.0,
         "peak": 48,
@@ -235,7 +235,7 @@
       },
       "crypto.seal_tx": {
         "ops": 100,
-        "insns_per_op": 73797.39,
+        "insns_per_op": 73793.39,
         "allocs_per_op": 6.0,
         "bytes_per_op": 390.0,
         "peak": 276,
@@ -245,7 +245,7 @@
       },
       "crypto.open_rx": {
         "ops": 100,
-        "insns_per_op": 128673.75,
+        "insns_per_op": 128671.75,
         "allocs_per_op": 12.0,
         "bytes_per_op": 634.0,
         "peak": 276,
@@ -255,7 +255,7 @@
       },
       "idle.leaf_tick": {
         "ops": 30000,
-        "insns_per_op": 6443.28,
+        "insns_per_op": 6432.24,
         "allocs_per_op": 0.01,
         "bytes_per_op": 0.41,
         "peak": 902,
@@ -266,7 +266,7 @@
       },
       "idle.relay_tick": {
         "ops": 30000,
-        "insns_per_op": 8042.97,
+        "insns_per_op": 8031.89,
         "allocs_per_op": 0.04,
         "bytes_per_op": 1.48,
         "peak": 1722,
@@ -277,7 +277,7 @@
       },
       "idle.periodic_tick": {
         "ops": 30000,
-        "insns_per_op": 6444.15,
+        "insns_per_op": 6433.12,
         "allocs_per_op": 0.01,
         "bytes_per_op": 0.41,
         "peak": 902,
@@ -297,10 +297,10 @@
       }
     },
     "image": {
-      "flash": 386376,
+      "flash": 382512,
       "ram": 708,
-      "text": 349236,
-      "rodata": 36008,
+      "text": 345420,
+      "rodata": 35960,
       "data": 108,
       "bss": 600
     }
