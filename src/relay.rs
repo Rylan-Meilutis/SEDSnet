@@ -372,6 +372,63 @@ impl Relay {
     }
 }
 
+/// Packet FEC on relay sides (see [`crate::fec`] and [`Router::set_side_fec`]).
+///
+/// A relay repairs on ingress and re-protects on egress: a frame rebuilt from
+/// an ingress side's repairs is forwarded like any received frame, and each
+/// egress side protects what it sends with its own parameters. Repairs are
+/// never forwarded.
+#[cfg(feature = "fec")]
+impl Relay {
+    /// See [`Router::set_side_fec`].
+    pub fn set_side_fec(
+        &self,
+        side: RelaySideId,
+        params: crate::fec::FecParams,
+    ) -> TelemetryResult<()> {
+        self.core.set_side_fec(side, params)
+    }
+
+    /// See [`Router::side_fec`].
+    pub fn side_fec(&self, side: RelaySideId) -> TelemetryResult<crate::fec::FecParams> {
+        self.core.side_fec(side)
+    }
+
+    /// See [`Router::fec_side_stats`].
+    pub fn fec_side_stats(&self, side: RelaySideId) -> TelemetryResult<crate::fec::FecStats> {
+        self.core.fec_side_stats(side)
+    }
+
+    /// See [`Router::set_side_fec_loss_hint`].
+    pub fn set_side_fec_loss_hint(
+        &self,
+        side: RelaySideId,
+        loss_permille: Option<u16>,
+    ) -> TelemetryResult<()> {
+        self.core.set_side_fec_loss_hint(side, loss_permille)
+    }
+
+    /// See [`Router::fec_protect_frame`].
+    pub fn fec_protect_frame(
+        &self,
+        side: RelaySideId,
+        frame: &[u8],
+        emit: impl FnMut(&[u8]) -> TelemetryResult<()>,
+    ) -> TelemetryResult<()> {
+        self.core.fec_protect_frame(side, frame, emit)
+    }
+
+    /// See [`Router::fec_flush_side`].
+    pub fn fec_flush_side(
+        &self,
+        side: RelaySideId,
+        force: bool,
+        emit: impl FnMut(&[u8]) -> TelemetryResult<()>,
+    ) -> TelemetryResult<()> {
+        self.core.fec_flush_side(side, force, emit)
+    }
+}
+
 // Internal legacy tests can inspect the actual shared engine. This is not a
 // public delegation escape hatch: production Relay exposes only its facade.
 #[cfg(test)]

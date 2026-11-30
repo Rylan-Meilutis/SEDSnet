@@ -23,6 +23,7 @@ fn legacy_side_configuration_names_are_interchangeable_without_translation() {
         side_transport_profile: SideTransportProfile::Ipv6Like,
         compact_bundle: false,
         point_to_point: true,
+        #[cfg(feature = "fec")]
         fec: sedsnet::fec::FecParams::OFF,
     };
     let mut router: RouterSideOptions = relay;

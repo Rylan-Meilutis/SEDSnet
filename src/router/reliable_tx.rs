@@ -256,6 +256,8 @@ impl Router {
         admitted: &mut bool,
     ) -> TelemetryResult<()> {
         let side = admission.side;
+        // Hop-reliable replays are not FEC-protected (see fec_side.rs).
+        let _fec_replay = self.fec_replay_guard(side);
         let handler = {
             let st = self.state.lock();
             let side_ref = Self::side_ref(&st, side)?;

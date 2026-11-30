@@ -180,9 +180,7 @@ impl Router {
             #[cfg(feature = "timesync")]
             timesync_heard: Default::default(),
             #[cfg(feature = "fec")]
-            fec_tx_sides: core::sync::atomic::AtomicU32::new(0),
-            #[cfg(feature = "fec")]
-            fec_rx_sides: core::sync::atomic::AtomicU32::new(0),
+            fec_flags: Default::default(),
         }
     }
 }

@@ -73,9 +73,7 @@ impl Router {
         };
         st.side_runtime_stats
             .insert(id, Box::<SideRuntimeStatsInner>::default());
-        if let Some(Some(side)) = st.sides.get(id) {
-            self.fec_configure_side(id, &side.opts);
-        }
+        self.fec_side_added(&mut st, id);
         st.side_transport
             .insert(id, Box::<SideTransportState>::default());
         Self::note_discovery_topology_change_locked(&mut st, self.clock.now_ms());
@@ -116,9 +114,7 @@ impl Router {
         };
         st.side_runtime_stats
             .insert(id, Box::<SideRuntimeStatsInner>::default());
-        if let Some(Some(side)) = st.sides.get(id) {
-            self.fec_configure_side(id, &side.opts);
-        }
+        self.fec_side_added(&mut st, id);
         st.side_transport
             .insert(id, Box::<SideTransportState>::default());
         Self::note_discovery_topology_change_locked(&mut st, self.clock.now_ms());
@@ -168,9 +164,7 @@ impl Router {
         };
         st.side_runtime_stats
             .insert(id, Box::<SideRuntimeStatsInner>::default());
-        if let Some(Some(side)) = st.sides.get(id) {
-            self.fec_configure_side(id, &side.opts);
-        }
+        self.fec_side_added(&mut st, id);
         st.side_transport
             .insert(id, Box::<SideTransportState>::default());
         Self::note_discovery_topology_change_locked(&mut st, self.clock.now_ms());
@@ -243,6 +237,7 @@ impl Router {
             st.timesync_side_throttle.remove(&side);
             st.side_runtime_stats.remove(&side);
             st.side_transport.remove(&side);
+            self.fec_side_removed(&mut st, side);
             st.reliable_return_routes.retain(|_, route| {
                 if route.side != side {
                     return true;

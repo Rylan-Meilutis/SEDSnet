@@ -262,12 +262,9 @@ pub struct Router {
     /// stamps while this node has no network time of its own.
     #[cfg(feature = "timesync")]
     timesync_heard: timesync_v2::HeardStamp,
-    /// Sides (bit per id below 32) sending FEC repairs.
+    /// Sides sending FEC repairs and sides receiving them.
     #[cfg(feature = "fec")]
-    fec_tx_sides: core::sync::atomic::AtomicU32,
-    /// Sides (bit per id below 32) whose peer sent FEC repairs.
-    #[cfg(feature = "fec")]
-    fec_rx_sides: core::sync::atomic::AtomicU32,
+    fec_flags: fec_side::FecSideFlags,
 }
 
 enum RemoteSidePlan {

@@ -86,6 +86,11 @@ pub struct SideOptions {
     /// Packet-level FEC this side sends (see [`crate::fec`]): `k` frames per
     /// block, `r` repair frames after each block. Off by default; receiving
     /// repairs needs no setting.
+    ///
+    /// Present only with the `fec` feature (SEDSnet 9.0), so builds without
+    /// FEC keep the smaller options struct; [`Self::with_fec`] exists in every
+    /// build and is ignored without the feature.
+    #[cfg(feature = "fec")]
     pub fec: crate::fec::FecParams,
 }
 
@@ -105,6 +110,7 @@ impl Default for SideOptions {
             egress_enabled: true,
             compact_bundle: false,
             point_to_point: false,
+            #[cfg(feature = "fec")]
             fec: crate::fec::FecParams::OFF,
         }
     }
@@ -148,10 +154,17 @@ impl SideOptions {
         self
     }
 
-    /// Send FEC repairs on this side (see [`crate::fec`]).
+    /// Send FEC repairs on this side (see [`crate::fec`]). Ignored in builds
+    /// without the `fec` feature, which send no repairs and drop received ones.
     #[inline]
+    #[cfg_attr(not(feature = "fec"), allow(unused_mut))]
     pub fn with_fec(mut self, params: crate::fec::FecParams) -> Self {
-        self.fec = params;
+        #[cfg(feature = "fec")]
+        {
+            self.fec = params;
+        }
+        #[cfg(not(feature = "fec"))]
+        let _ = params;
         self
     }
 
@@ -216,6 +229,10 @@ impl SideOptions {
         }
         {
             flags |= discovery::LINK_CAPABILITY_PAYLOAD_COMPRESSION;
+        }
+        #[cfg(feature = "fec")]
+        if self.fec.sends_repairs() {
+            flags |= discovery::LINK_CAPABILITY_FEC;
         }
         discovery::LinkCapabilities {
             version: 1,
