@@ -1,8 +1,8 @@
 //! Pointer-sized peer index values keep ordered-table moves cheap and shared
 //! across metadata types. Stage new allocations before changing authoritative peer state.
+use crate::OrdMap;
 use crate::{TelemetryError, TelemetryResult};
 use alloc::boxed::Box;
-use crate::OrdMap;
 use alloc::string::String;
 
 // Pointer storage plus conservative allocator slack is charged separately from

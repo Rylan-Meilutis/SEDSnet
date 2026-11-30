@@ -75,19 +75,24 @@ fn pair() -> Pair {
     let release_rx = Mutex::new(release_rx);
     let refuse = Arc::new(AtomicBool::new(false));
     let (sink, armed, refusing) = (to_server.clone(), hold.clone(), refuse.clone());
-    client.add_side_packet("client-to-server", move |pkt: &Packet| -> TelemetryResult<()> {
-        if refusing.swap(false, Ordering::SeqCst) {
-            return Err(crate::TelemetryError::Io("side tx busy"));
-        }
-        if armed.swap(false, Ordering::SeqCst) {
-            held_tx.send(()).unwrap();
-            release_rx.lock().unwrap().recv().unwrap();
-        }
-        sink.lock().unwrap().push(pkt.clone());
-        Ok(())
-    });
+    client.add_side_packet(
+        "client-to-server",
+        move |pkt: &Packet| -> TelemetryResult<()> {
+            if refusing.swap(false, Ordering::SeqCst) {
+                return Err(crate::TelemetryError::Io("side tx busy"));
+            }
+            if armed.swap(false, Ordering::SeqCst) {
+                held_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            }
+            sink.lock().unwrap().push(pkt.clone());
+            Ok(())
+        },
+    );
     let client_rx = client.clone();
-    server.add_side_packet("server-to-client", move |pkt: &Packet| client_rx.rx_from_side(pkt, 0));
+    server.add_side_packet("server-to-client", move |pkt: &Packet| {
+        client_rx.rx_from_side(pkt, 0)
+    });
 
     let server_data = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
     let data = server_data.clone();
@@ -100,9 +105,21 @@ fn pair() -> Pair {
         })
         .unwrap();
     server.bind_p2p_port(OTHER_PORT, |_| Ok(())).unwrap();
-    client.bind_p2p_stream_port(CLIENT_PORT, |_| Ok(())).unwrap();
+    client
+        .bind_p2p_stream_port(CLIENT_PORT, |_| Ok(()))
+        .unwrap();
 
-    let p = Pair { client, server, now, to_server, hold, refuse, held_rx, release_tx, server_data };
+    let p = Pair {
+        client,
+        server,
+        now,
+        to_server,
+        hold,
+        refuse,
+        held_rx,
+        release_tx,
+        server_data,
+    };
     for _ in 0..3 {
         p.client.announce_discovery().unwrap();
         p.server.announce_discovery().unwrap();
@@ -160,7 +177,10 @@ fn run_scenario(refuse_retry: bool) {
         p.refuse.store(true, Ordering::SeqCst);
     }
     p.pump();
-    assert!(!p.refuse.load(Ordering::SeqCst), "the side was offered a retry");
+    assert!(
+        !p.refuse.load(Ordering::SeqCst),
+        "the side was offered a retry"
+    );
     let seen = p.server_data.lock().unwrap().clone();
     assert_eq!(
         seen,

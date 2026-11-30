@@ -65,7 +65,11 @@ fn harness() -> Harness {
         );
         assert_eq!(id, index);
     }
-    Harness { router, now, frames }
+    Harness {
+        router,
+        now,
+        frames,
+    }
 }
 
 fn queue(h: &Harness, ty: DataType, endpoint: &str, count: usize, base: f32) {
@@ -188,7 +192,10 @@ fn parked_unroutable_packets_go_out_as_soon_as_a_route_appears() {
     assert!(frames_of(&h, ty).is_empty());
     h.now.fetch_add(3, Ordering::Relaxed); // Mid-interval, not on a re-check.
     let delivered = announce_owner(&h, SIDE_B, "RADIO");
-    assert!(has_route(&h), "the owner's announcement must create a route");
+    assert!(
+        has_route(&h),
+        "the owner's announcement must create a route"
+    );
     test_dispatch_counter::take();
     // Same millisecond: no time passes before the route is used.
     h.router.drain_queues_with_timeout(1).unwrap();
@@ -196,12 +203,21 @@ fn parked_unroutable_packets_go_out_as_soon_as_a_route_appears() {
     assert_eq!(sent.len(), PARKED, "every parked packet leaves at once");
     assert!(sent.iter().all(|(side, _)| *side == SIDE_B));
     assert_eq!(queued_of(&h, ty), 0);
-    assert_eq!(delivered.load(Ordering::Relaxed), 0, "frames were captured, not delivered");
+    assert_eq!(
+        delivered.load(Ordering::Relaxed),
+        0,
+        "frames were captured, not delivered"
+    );
 }
 
 #[test]
 fn parked_unroutable_packets_still_expire_on_time() {
-    let ty = test_type("UNROUTABLE_PARK_EXPIRY", "RADIO", ReliableMode::Unordered, 10);
+    let ty = test_type(
+        "UNROUTABLE_PARK_EXPIRY",
+        "RADIO",
+        ReliableMode::Unordered,
+        10,
+    );
     let h = harness();
     queue(&h, ty, "RADIO", PARKED, 0.0);
     let lifetime = runtime_reliable_retransmit_ms()
@@ -213,7 +229,10 @@ fn parked_unroutable_packets_still_expire_on_time() {
     // Each expiry is reported as an error from the queue call that finds it,
     // which ends that call, so one packet expires per call, as before parking.
     idle_for(&h, 2);
-    assert!(queued_of(&h, ty) < PARKED, "expiry starts at the lifetime, not a re-check later");
+    assert!(
+        queued_of(&h, ty) < PARKED,
+        "expiry starts at the lifetime, not a re-check later"
+    );
     idle_for(&h, PARKED as u64);
     assert_eq!(queued_of(&h, ty), 0);
     assert!(frames_of(&h, ty).is_empty());
@@ -221,7 +240,12 @@ fn parked_unroutable_packets_still_expire_on_time() {
 
 #[test]
 fn routable_traffic_flows_past_parked_unroutable_packets() {
-    let parked = test_type("UNROUTABLE_PARK_MIXED", "SD_CARD", ReliableMode::Unordered, 10);
+    let parked = test_type(
+        "UNROUTABLE_PARK_MIXED",
+        "SD_CARD",
+        ReliableMode::Unordered,
+        10,
+    );
     let routable = test_type("UNROUTABLE_PARK_ROUTABLE", "RADIO", ReliableMode::None, 10);
     let h = harness();
     announce_owner(&h, SIDE_B, "RADIO");
@@ -253,7 +277,12 @@ fn routable_traffic_flows_past_parked_unroutable_packets() {
 #[test]
 fn parked_packets_keep_priority_order_once_routable() {
     let low = test_type("UNROUTABLE_PARK_LOW", "RADIO", ReliableMode::Unordered, 10);
-    let high = test_type("UNROUTABLE_PARK_HIGH", "RADIO", ReliableMode::Unordered, 120);
+    let high = test_type(
+        "UNROUTABLE_PARK_HIGH",
+        "RADIO",
+        ReliableMode::Unordered,
+        120,
+    );
     let h = harness();
     queue(&h, low, "RADIO", 4, 0.0);
     queue(&h, high, "RADIO", 4, 100.0);
@@ -274,8 +303,16 @@ fn parked_packets_keep_priority_order_once_routable() {
     // most that one turn precedes the higher band.
     let first_high = order.iter().position(|ty| *ty == high).unwrap();
     assert!(first_high <= 1, "{order:?}");
-    assert!(order[first_high..first_high + 4].iter().all(|ty| *ty == high), "{order:?}");
-    assert!(order[first_high + 4..].iter().all(|ty| *ty == low), "{order:?}");
+    assert!(
+        order[first_high..first_high + 4]
+            .iter()
+            .all(|ty| *ty == high),
+        "{order:?}"
+    );
+    assert!(
+        order[first_high + 4..].iter().all(|ty| *ty == low),
+        "{order:?}"
+    );
 }
 
 /// The cached memory charge of discovered routes must always equal a fresh
@@ -288,7 +325,9 @@ fn cached_discovery_route_charge_tracks_every_change() {
         let fresh = st
             .discovery_routes
             .iter()
-            .map(|(side, route)| crate::router::RouterInner::discovery_route_byte_cost(*side, route))
+            .map(|(side, route)| {
+                crate::router::RouterInner::discovery_route_byte_cost(*side, route)
+            })
             .fold(0usize, usize::saturating_add);
         assert_eq!(st.discovery_routes.byte_cost(), fresh);
         st.discovery_routes.len()
@@ -302,7 +341,10 @@ fn cached_discovery_route_charge_tracks_every_change() {
     idle_for(&h, 10);
     assert_eq!(check(&h), 2);
     // Expiry prunes both routes.
-    h.now.fetch_add(crate::discovery::DISCOVERY_ROUTE_TTL_MS + 1, Ordering::Relaxed);
+    h.now.fetch_add(
+        crate::discovery::DISCOVERY_ROUTE_TTL_MS + 1,
+        Ordering::Relaxed,
+    );
     let _ = h.router.periodic(0);
     assert_eq!(check(&h), 0);
 }

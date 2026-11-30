@@ -32,12 +32,12 @@ RF's GroundStation route. The bus is live, but Power's advertisement does not
 substitute for RF's reachability. Extending all route leases would only delay
 detecting that condition.
 
-Regression coverage in `src/tests/discovery_liveness.rs` withholds a topology
+Regression coverage in `src/tests/discovery_liveness/` withholds a topology
 ACK for 60 seconds, checks bounded keepalives, keeps another CAN peer alive,
 and verifies that every sensor submission invokes the outbound callback—not
 merely that the logging API returns success. It also checks that RF's route
 expires after genuine silence. The relay equivalent is covered in
-`src/tests/relay_restart_transport.rs`.
+`src/tests/relay_restart_transport/`.
 
 These deterministic tests cover the ACK-gated discovery failure mode. They do
 not replace hardware measurement of radio/CAN delivery or a full-system soak.

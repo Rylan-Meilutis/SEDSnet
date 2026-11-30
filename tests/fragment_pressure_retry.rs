@@ -78,7 +78,10 @@ fn check_fragments(frames: &[Vec<u8>], packet: &Packet) {
             "accepted fragments were retransmitted or skipped"
         );
         assert_eq!(usize::from(total), frames.len());
-        assert_eq!(transfer, first.0, "transfer identity changed while deferred");
+        assert_eq!(
+            transfer, first.0,
+            "transfer identity changed while deferred"
+        );
         assert_eq!(
             crc32fast::hash(&frame[..frame.len() - 4]),
             u32::from_le_bytes(frame[frame.len() - 4..].try_into().unwrap())

@@ -145,7 +145,7 @@ impl<const INLINE: usize> SmallPayload<INLINE> {
         match self {
             Self::Inline { len, .. } => *len as usize,
             Self::Heap(a) => a.len().saturating_add(size_of::<Arc<[u8]>>()),
-            #[cfg(feature="compact-packet-store")]
+            #[cfg(feature = "compact-packet-store")]
             Self::Managed(a) => a.len(),
         }
     }
@@ -180,7 +180,6 @@ impl<const INLINE: usize> SmallPayload<INLINE> {
     /// - For inline payloads this allocates a new `Arc<[u8]>`.
     /// - For heap-backed payloads this simply clones the existing `Arc`.
     #[inline]
-    #[allow(dead_code)]
     pub fn to_arc(&self) -> Arc<[u8]> {
         match self {
             SmallPayload::Inline { len, buf } => {
@@ -260,7 +259,6 @@ impl<const INLINE: usize> SmallPayload<INLINE> {
 
     /// Returns `true` if the payload is stored inline on the stack.
     #[inline]
-    #[allow(dead_code)]
     pub fn is_inline(&self) -> bool {
         matches!(self, SmallPayload::Inline { .. })
     }
@@ -440,14 +438,23 @@ mod accounting_cost_equivalence {
     use super::*;
     #[test]
     fn canonical_small_payload_cost_preserves_inline_and_heap_boundaries() {
-        fn check<const N:usize>() {
-            for len in [0,1,N,N+1,257] {
-                let bytes=alloc::vec![0x7c;len];let payload=SmallPayload::<N>::new(&bytes);
-                let expected=if payload.is_inline() {len} else {len+size_of::<Arc<[u8]>>()};
-                assert_eq!(payload.byte_cost_saturated(),expected);assert_eq!(ByteCost::byte_cost(&payload),expected);
-                assert_eq!(payload.as_slice(),bytes.as_slice());
+        fn check<const N: usize>() {
+            for len in [0, 1, N, N + 1, 257] {
+                let bytes = alloc::vec![0x7c;len];
+                let payload = SmallPayload::<N>::new(&bytes);
+                let expected = if payload.is_inline() {
+                    len
+                } else {
+                    len + size_of::<Arc<[u8]>>()
+                };
+                assert_eq!(payload.byte_cost_saturated(), expected);
+                assert_eq!(ByteCost::byte_cost(&payload), expected);
+                assert_eq!(payload.as_slice(), bytes.as_slice());
             }
         }
-        check::<0>();check::<1>();check::<8>();check::<128>();
+        check::<0>();
+        check::<1>();
+        check::<8>();
+        check::<128>();
     }
 }

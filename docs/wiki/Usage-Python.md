@@ -164,6 +164,52 @@ E2E policy values are `0=PreferOff`, `1=PreferOn`, and `2=RequireOn`. Router E2E
 `0=Disabled`, `1=RequiredOnly`, `2=Preferred`, and `3=ForceAll`. The constructor default
 `e2e_mode=255` means "build default", which is `Preferred`.
 
+### Registering encryption keys
+
+Python registers keys through the same process-wide keyring as Rust
+(`sedsnet::crypto::register_software_key`) and C (`seds_crypto_register_software_key`),
+with the same rules: keys are `bytes` or `bytearray` (a `str` raises `TypeError`), at least
+`CRYPTO_SOFTWARE_KEY_MIN_LEN` (16) bytes, 32-byte keys are used as is and other lengths are
+SHA-256 hashed, and at most `CRYPTO_SOFTWARE_KEY_SLOTS` (8) key ids are held. Registering an
+existing id rotates its key in place. Removed and cleared keys are wiped. Key material never
+appears in exceptions or logs.
+
+```python
+import sedsnet as seds
+
+seds.crypto_register_software_key(7, key_bytes)        # register or rotate
+assert seds.crypto_software_key_registered(7)
+router = seds.Router(e2e_mode=seds.ROUTER_E2E_REQUIRED_ONLY, e2e_key_id=7)
+
+seds.crypto_remove_software_key(7)                     # True when it was registered
+seds.crypto_clear_software_keys()                      # remove every key
+```
+
+Errors match Rust and C: a short key raises `RuntimeError("Telemetry error: BadArg")`, a ninth
+key id `SizeMismatchError`, an unknown key id at seal/open time `BadArg`, and a failed
+authentication `HandlerError("crypto open")`.
+
+OS or hardware crypto can be plugged in as Python callables; it takes precedence over software
+keys (a registered C provider still comes first):
+
+```python
+def seal(key_id: int, nonce: bytes, aad: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
+    ...  # return (ciphertext, tag); tag at most CRYPTO_TAG_CAP (32) bytes
+
+def open_(key_id: int, nonce: bytes, aad: bytes, ciphertext: bytes, tag: bytes) -> bytes:
+    ...  # return plaintext; raise to reject
+
+seds.crypto_register_provider(seal, open_)
+seds.crypto_clear_provider()
+```
+
+`crypto_seal` / `crypto_open` run the active source directly, and
+`crypto_issue_managed_credential` / `crypto_verify_managed_credential` handle the compact
+master-signed credentials. A complete example is `python-example/e2e_keys_example.py`; the
+cross-binding wire vectors (`tests/fixtures/cross_binding_vectors.txt`) show the same frames
+decoding in Rust, C and Python. See [binding parity](../binding-parity.md) for every
+Python name next to its Rust and C counterpart.
+
 Key exchange is board/application owned. Run your quantum-resistant asynchronous exchange when
 discovery learns a peer, derive symmetric traffic keys, and have the cryptography provider select those keys by
 `e2e_key_id`. For three boards advertising the same endpoint, use an endpoint/group traffic key so

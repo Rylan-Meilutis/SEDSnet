@@ -430,8 +430,9 @@ pub struct ParkedPayload {
 impl ParkedPayload {
     #[cfg(feature = "compact-packet-store")]
     pub(crate) fn same_owner(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.handle.store,&other.handle.store)
-            && self.handle.slot.is_some() && self.handle.slot == other.handle.slot
+        Arc::ptr_eq(&self.handle.store, &other.handle.store)
+            && self.handle.slot.is_some()
+            && self.handle.slot == other.handle.slot
             && self.handle.len == other.handle.len
     }
     pub(crate) fn new(handle: StoredBytes) -> Self {

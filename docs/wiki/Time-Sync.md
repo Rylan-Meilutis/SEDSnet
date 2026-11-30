@@ -275,7 +275,7 @@ holding for its source reports Acquiring. A station should show and alarm on: st
 
 ### Scenarios covered by tests
 
-`src/tests/timesync_step_epoch.rs` and `tests/timesync_station_step.rs` simulate a mixed network
+`src/tests/timesync_step_epoch.rs` (with its topic modules in `src/tests/timesync_step_epoch/`) and `tests/timesync_station_step.rs` simulate a mixed network
 (a leading station; nodes on low-latency links; a relay over a lossy radio with nodes behind it)
 and check: jumps of seconds to
 hours both ways from an operator set, a host/NTP source and a GPS-led relay; a station restart (clock

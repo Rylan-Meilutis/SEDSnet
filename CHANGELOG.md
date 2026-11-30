@@ -1,5 +1,77 @@
 # Changelog
 
+## 8.1.0
+
+Wire format unchanged. Rust API, C ABI and Python additions only; nothing
+is removed. Python local network-time setters now raise on failure (see
+Fixed).
+
+### Added
+
+- Python can register, rotate and remove end-to-end encryption keys:
+  `crypto_register_software_key`, `crypto_remove_software_key`,
+  `crypto_software_key_registered`, `crypto_clear_software_keys`,
+  `crypto_software_available`, `crypto_available`, a Python provider
+  (`crypto_register_provider(seal, open)`, `crypto_clear_provider`,
+  `crypto_provider_registered`), `crypto_seal`/`crypto_open`, managed
+  credentials and the `CRYPTO_*`, `MANAGED_CREDENTIAL_LEN`, `E2E_*` and
+  `ROUTER_E2E_*` constants. Keys are `bytes`/`bytearray` only and follow the
+  Rust/C limits and errors.
+- Rust `crypto::remove_software_key` and `crypto::software_key_registered`;
+  `SOFTWARE_KEY_MIN_LEN`, `SOFTWARE_KEY_SLOTS` and `SOFTWARE_TAG_LEN` are public.
+  C `seds_crypto_remove_software_key`, `seds_crypto_software_key_registered`,
+  `seds_crypto_software_available`, `seds_crypto_provider_registered`,
+  `seds_crypto_available` and the `SEDS_CRYPTO_*`/`SEDS_MANAGED_CREDENTIAL_LEN`
+  constants.
+- C functions the Rust and Python APIs already had: `seds_router_sender_id`,
+  `seds_relay_sender_id`, `seds_router_preferred_discovery_master`,
+  `seds_router_forget_peer`, `seds_router_request_topology`,
+  `seds_router_request_schema`, `seds_router_resolve_address_hostname`,
+  `seds_relay_clear_rx_queue`, `seds_relay_clear_tx_queue`,
+  `seds_router_configure_timesync_ex`, `seds_router_update_network_time_source`,
+  `seds_router_clear_network_time_source`, `seds_router_clear_local_network_time`,
+  `seds_router_rx_packed_packet_to_queue[_from_side]_isr` and
+  `seds_compact_bundle_unpack`.
+- Python methods and functions the Rust and C APIs already had: extra side
+  kinds and flags, queue/memory counters, reliable diagnostics, peer and
+  discovery management, transport time stamps and side time-sync parameters,
+  named network-time sources, `log_string`, schema policy setters, frame
+  validation and compact bundles. See `docs/binding-parity.md`.
+- Cross-binding wire vectors (`tests/fixtures/cross_binding_vectors.txt`)
+  checked by Rust, C and Python tests, and a C/Python API coverage test.
+
+### Fixed
+
+- Relays, and routers with no handler for a frame's endpoints, forward
+  E2E-sealed frames unchanged without holding the key; before, a RequireOn
+  type failed with `BadArg` at every transit node without crypto.
+- Removed and cleared software keys are wiped from memory.
+- The Python `RouteSelectionMode` enum was empty (the Rust range had its min
+  and max swapped).
+- Python local network-time setters raise on failure like the C calls instead
+  of ignoring errors; `get_network_variable`'s `stale_after_ms` defaults to
+  `None`.
+- `sedsnet.pyi` now lists every exported class, method, function and constant.
+
+### Changed
+
+- Embedded builds compile zstd with `ZSTD_DECODER_INTERNAL_BUFFER=1024`
+  (in `build.py`'s embedded C flags): the decoder context, allocated for
+  each decompression, shrinks from about 94 KiB to 31 KiB. Every valid
+  frame still decodes. Opt out with `SEDSNET_EMBEDDED_CFLAGS_AUTO=0`.
+- Fewer allocations and instructions per frame: frame headers are built on
+  the stack, packed frames are joined with one copy per part, end-to-end
+  payloads are sealed in place, owned envelopes allocate once per field,
+  route scoring keeps filtered endpoints inline, and link usage rates use
+  64-bit division (Cortex-M4: about 7% fewer instructions per logged
+  packet and one or two fewer allocations per frame).
+
+### Tooling
+
+- `tools/perf-smoke` builds zstd with the embedded C flags, reports and
+  gates the firmware image's flash and static RAM, and `--sizes` checks the
+  image without running QEMU.
+
 ## 8.0.0
 
 Breaking build change: the `discovery`, `compression` and `cryptography` Cargo

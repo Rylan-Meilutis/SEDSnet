@@ -44,18 +44,34 @@ impl Net {
     /// GS --Wi-Fi-- GATEWAY --CAN-- ACTUATOR; GS --radio (25% loss)-- RF --CAN-- FC.
     fn field() -> Self {
         let now = Arc::new(AtomicU64::new(60_000));
-        let source = TimeSyncConfig { role: TimeSyncRole::Source, priority: 50, ..Default::default() };
-        let nodes = [("GS", source), ("GATEWAY", Default::default()), ("ACTUATOR", Default::default()), ("RF", Default::default()), ("FC", Default::default())]
-            .into_iter()
-            .map(|(name, cfg)| {
-                let read = now.clone();
-                Router::new_with_clock(
-                    RouterConfig::default().with_sender(name).with_timesync(cfg),
-                    Box::new(move || read.load(Ordering::SeqCst)),
-                )
-            })
-            .collect();
-        let mut net = Self { now, nodes, links: Vec::new(), flight: Vec::new(), rng: 0x5eed };
+        let source = TimeSyncConfig {
+            role: TimeSyncRole::Source,
+            priority: 50,
+            ..Default::default()
+        };
+        let nodes = [
+            ("GS", source),
+            ("GATEWAY", Default::default()),
+            ("ACTUATOR", Default::default()),
+            ("RF", Default::default()),
+            ("FC", Default::default()),
+        ]
+        .into_iter()
+        .map(|(name, cfg)| {
+            let read = now.clone();
+            Router::new_with_clock(
+                RouterConfig::default().with_sender(name).with_timesync(cfg),
+                Box::new(move || read.load(Ordering::SeqCst)),
+            )
+        })
+        .collect();
+        let mut net = Self {
+            now,
+            nodes,
+            links: Vec::new(),
+            flight: Vec::new(),
+            rng: 0x5eed,
+        };
         net.link(0, 1, 3, 0);
         net.link(1, 2, 1, 0);
         net.link(0, 3, 25, 250);
@@ -66,17 +82,30 @@ impl Net {
     fn link(&mut self, a: usize, b: usize, delay_ms: u64, loss_permille: u64) {
         let side = |net: &Self, node: usize, out: &Wire| {
             let tx = out.clone();
-            let side = net.nodes[node].add_side_packed(format!("to{}", if node == a { b } else { a }), move |bytes: &[u8]| {
-                tx.lock().unwrap().push(bytes.to_vec());
-                Ok(())
-            });
-            net.nodes[node].set_side_timesync_min_delay(side, (delay_ms.saturating_sub(1) * 1_000_000) as u32);
+            let side = net.nodes[node].add_side_packed(
+                format!("to{}", if node == a { b } else { a }),
+                move |bytes: &[u8]| {
+                    tx.lock().unwrap().push(bytes.to_vec());
+                    Ok(())
+                },
+            );
+            net.nodes[node]
+                .set_side_timesync_min_delay(side, (delay_ms.saturating_sub(1) * 1_000_000) as u32);
             side
         };
         let (a_out, b_out): (Wire, Wire) = (Arc::default(), Arc::default());
         let side_a = side(self, a, &a_out);
         let side_b = side(self, b, &b_out);
-        self.links.push(Link { a, b, side_a, side_b, a_out, b_out, delay_ms, loss_permille });
+        self.links.push(Link {
+            a,
+            b,
+            side_a,
+            side_b,
+            a_out,
+            b_out,
+            delay_ms,
+            loss_permille,
+        });
     }
 
     fn mono(&self) -> u64 {
@@ -115,7 +144,11 @@ impl Net {
             });
             for (_, i, toward_b, bytes) in due {
                 let l = &self.links[i];
-                let (to, side) = if toward_b { (l.b, l.side_b) } else { (l.a, l.side_a) };
+                let (to, side) = if toward_b {
+                    (l.b, l.side_b)
+                } else {
+                    (l.a, l.side_a)
+                };
                 let _ = self.nodes[to].rx_packed_from_side(&bytes, side);
             }
             for node in &self.nodes {
@@ -149,7 +182,10 @@ impl Net {
             }
             self.tick();
         }
-        panic!("boards still {} ms from the station after {limit_ms} ms", self.worst_offset_ms());
+        panic!(
+            "boards still {} ms from the station after {limit_ms} ms",
+            self.worst_offset_ms()
+        );
     }
 
     /// A correction reaches every board: within the radio's one-way delay at
@@ -157,11 +193,16 @@ impl Net {
     fn follows_station(&mut self, label: &str) {
         let coarse = self.converge(50, 2_000);
         let fine = self.converge(2, 15_000);
-        println!("{label}: every board within 50 ms after {coarse} ms, within 2 ms after {} ms", coarse + fine);
+        println!(
+            "{label}: every board within 50 ms after {coarse} ms, within 2 ms after {} ms",
+            coarse + fine
+        );
     }
 
     fn station_sets(&self, unix_ms: u64) {
-        self.nodes[0].try_set_local_network_time(PartialNetworkTime::from_unix_ms(unix_ms)).unwrap();
+        self.nodes[0]
+            .try_set_local_network_time(PartialNetworkTime::from_unix_ms(unix_ms))
+            .unwrap();
     }
 
     /// The station application's explicit step (GroundStation26 steps
@@ -221,13 +262,23 @@ fn flight_state_written_after_a_step_back_supersedes_and_pre_step_copies_never_r
     const LAUNCH: u8 = 3;
     let (ty, ep) = flight_state();
     let mut net = stale_station_net();
-    net.nodes[0].enable_network_variable(ty, NetworkVariablePermissions::READ_WRITE).unwrap();
+    net.nodes[0]
+        .enable_network_variable(ty, NetworkVariablePermissions::READ_WRITE)
+        .unwrap();
     for node in &net.nodes[1..] {
-        node.enable_network_variable(ty, NetworkVariablePermissions::READ_ONLY).unwrap();
+        node.enable_network_variable(ty, NetworkVariablePermissions::READ_ONLY)
+            .unwrap();
     }
     net.run(5_000);
     let write = |net: &Net, value: u8| {
-        let pkt = Packet::new(ty, &[ep], "GS", net.station_time(), Arc::<[u8]>::from([value])).unwrap();
+        let pkt = Packet::new(
+            ty,
+            &[ep],
+            "GS",
+            net.station_time(),
+            Arc::<[u8]>::from([value]),
+        )
+        .unwrap();
         net.nodes[0].set_network_variable(pkt).unwrap();
     };
     write(&net, LAUNCH);
@@ -240,9 +291,17 @@ fn flight_state_written_after_a_step_back_supersedes_and_pre_step_copies_never_r
     net.converge(50, 10_000);
     write(&net, IDLE);
     net.run(1_000);
-    assert_eq!(cached(&net.nodes[0], ty), Some(IDLE), "the station refused its own write");
+    assert_eq!(
+        cached(&net.nodes[0], ty),
+        Some(IDLE),
+        "the station refused its own write"
+    );
     for (i, node) in net.nodes.iter().enumerate().skip(1) {
-        assert_eq!(cached(node, ty), Some(IDLE), "board {i} refused the post-step write");
+        assert_eq!(
+            cached(node, ty),
+            Some(IDLE),
+            "board {i} refused the post-step write"
+        );
     }
 
     // A late copy of the pre-step Launch (new nonce: receipt dedupe is not
@@ -253,6 +312,9 @@ fn flight_state_written_after_a_step_back_supersedes_and_pre_step_copies_never_r
     let side = net.links[3].side_b;
     net.nodes[4].rx_packed_from_side(&bytes, side).unwrap();
     net.nodes[4].drain_queues_with_timeout(0).unwrap();
-    assert_eq!(cached(&net.nodes[4], ty), Some(IDLE), "a pre-step Launch re-applied");
+    assert_eq!(
+        cached(&net.nodes[4], ty),
+        Some(IDLE),
+        "a pre-step Launch re-applied"
+    );
 }
-

@@ -87,7 +87,10 @@ impl Sim {
                 }
                 _ => RouterConfig::new([]),
             };
-            nodes.push(Router::new_with_clock(cfg.with_sender(*name), Box::new(SimClock(now.clone()))));
+            nodes.push(Router::new_with_clock(
+                cfg.with_sender(*name),
+                Box::new(SimClock(now.clone())),
+            ));
         }
         let mut sim = Self {
             now,
@@ -112,16 +115,26 @@ impl Sim {
     fn add_side(&mut self, node: usize, radio: bool) {
         let out: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
         let tx = out.clone();
-        let side = self.nodes[node].add_side_packed(if radio { "radio" } else { "can" }, move |b: &[u8]| {
-            tx.lock().unwrap().push(b.to_vec());
-            Ok(())
-        });
+        let side = self.nodes[node].add_side_packed(
+            if radio { "radio" } else { "can" },
+            move |b: &[u8]| {
+                tx.lock().unwrap().push(b.to_vec());
+                Ok(())
+            },
+        );
         self.sides.push((node, side, radio, out));
     }
 
     pub(crate) fn publish(&self, node: usize, seq: u64) {
         let sender = ["GS", "RRLS", "RF", "FC"][node];
-        let pkt = Packet::new(self.ty, &[self.ep], sender, seq, Arc::<[u8]>::from(seq.to_le_bytes())).unwrap();
+        let pkt = Packet::new(
+            self.ty,
+            &[self.ep],
+            sender,
+            seq,
+            Arc::<[u8]>::from(seq.to_le_bytes()),
+        )
+        .unwrap();
         let _ = self.nodes[node].tx_queue(pkt);
     }
 
@@ -134,7 +147,11 @@ impl Sim {
             let _ = node.periodic(0);
         }
         for from in 0..self.sides.len() {
-            let (node, radio, out) = (self.sides[from].0, self.sides[from].2, self.sides[from].3.clone());
+            let (node, radio, out) = (
+                self.sides[from].0,
+                self.sides[from].2,
+                self.sides[from].3.clone(),
+            );
             for b in std::mem::take(&mut *out.lock().unwrap()) {
                 if node == RR && self.rr_silent {
                     continue;
@@ -144,7 +161,12 @@ impl Sim {
                         && let Ok(p) = wire_format::unpack_packet(&b)
                         && p.data_type() == self.ty
                     {
-                        self.rf_air.push((t, p.sender().to_string(), p.packet_id(), p.wire_target_senders().to_vec()));
+                        self.rf_air.push((
+                            t,
+                            p.sender().to_string(),
+                            p.packet_id(),
+                            p.wire_target_senders().to_vec(),
+                        ));
                     }
                     for to in 0..3 {
                         if to != from {
@@ -184,7 +206,11 @@ impl Sim {
 /// Runs: both stations up for `up_s`, then the RRLS silent for `silent_s`; RF
 /// and FC publish one station frame per second each. Returns, for frames
 /// published after the cut, the GS delivery delay of each (None: never).
-pub(crate) fn run(mode: crate::ReliableMode, up_s: u64, silent_s: u64) -> (Sim, Vec<(String, u64, Option<u64>)>) {
+pub(crate) fn run(
+    mode: crate::ReliableMode,
+    up_s: u64,
+    silent_s: u64,
+) -> (Sim, Vec<(String, u64, Option<u64>)>) {
     let mut sim = Sim::new(mode);
     let mut published: Vec<(String, u64, u64)> = Vec::new(); // (sender, seq, at)
     let mut seq = 0u64;
@@ -256,8 +282,19 @@ fn a_silent_station_does_not_stall_frames_to_the_other() {
         let mode = crate::ReliableMode::Unordered;
         let (sim, frames) = run(mode, 40, 50);
         let (lost, worst) = summary(&format!("{mode:?}"), &sim, &frames);
-        println!("GS got {} total, RRLS got {}, RF air {}", sim.gs_got.lock().unwrap().len(), sim.rr_got.load(Ordering::SeqCst), sim.rf_air.len());
-        let late: Vec<_> = frames.iter().filter(|f| f.2.is_none_or(|d| d > 2_000)).collect();
-        assert!(lost == 0 && worst <= 2_000, "{mode:?}: late or lost after the cut: {late:?}");
+        println!(
+            "GS got {} total, RRLS got {}, RF air {}",
+            sim.gs_got.lock().unwrap().len(),
+            sim.rr_got.load(Ordering::SeqCst),
+            sim.rf_air.len()
+        );
+        let late: Vec<_> = frames
+            .iter()
+            .filter(|f| f.2.is_none_or(|d| d > 2_000))
+            .collect();
+        assert!(
+            lost == 0 && worst <= 2_000,
+            "{mode:?}: late or lost after the cut: {late:?}"
+        );
     }
 }

@@ -29,7 +29,10 @@ static HOOK: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 /// default. Install it before routers run; frames already in flight keep the
 /// CRC they were built with, and any compliant implementation verifies them.
 pub fn set_crc32_fn(f: Option<Crc32Fn>) {
-    HOOK.store(f.map_or(core::ptr::null_mut(), |f| f as *mut ()), Ordering::Release);
+    HOOK.store(
+        f.map_or(core::ptr::null_mut(), |f| f as *mut ()),
+        Ordering::Release,
+    );
 }
 
 /// The installed implementation, if any.
@@ -214,7 +217,10 @@ mod tests {
                 assert_eq!(crc.finalize(), *expected, "split {split} of {}", buf.len());
             }
         }
-        assert!(HOOK_CALLS.with(core::cell::Cell::get) > before, "hook was not used");
+        assert!(
+            HOOK_CALLS.with(core::cell::Cell::get) > before,
+            "hook was not used"
+        );
         set_crc32_fn(None);
         for (buf, expected) in buffers.iter().zip(&software) {
             assert_eq!(crc32(buf), *expected);

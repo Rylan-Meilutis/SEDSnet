@@ -36,3 +36,4 @@ Start here:
 - [Queues and memory](wiki/Technical-Queues-and-Memory.md)
 - [Packet details](wiki/Technical-Packet-Details.md)
 - [Bindings and FFI](wiki/Technical-Bindings-and-FFI.md)
+- [Rust/C/Python binding parity](binding-parity.md)

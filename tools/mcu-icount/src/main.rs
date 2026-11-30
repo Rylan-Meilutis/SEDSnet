@@ -12,7 +12,9 @@ extern crate alloc;
 use core::hint::black_box;
 use cortex_m_rt::entry;
 use sedsnet::router::{Router, RouterConfig};
-use sedsnet::timesync::{NetworkTime, PartialNetworkTime, SlewedNetworkClock, TimeSyncConfig, TimeSyncRole};
+use sedsnet::timesync::{
+    NetworkTime, PartialNetworkTime, SlewedNetworkClock, TimeSyncConfig, TimeSyncRole,
+};
 
 static mut NOW_NS: u64 = 1_000_000_000;
 struct SimClock;
@@ -94,16 +96,20 @@ fn main() -> ! {
     }
     marker(3);
     for i in 0..N {
-        black_box(NetworkTime::from_unix_ns(black_box(1_767_225_600_123_456_789i128 + i128::from(i) * 1_000_000)));
+        black_box(NetworkTime::from_unix_ns(black_box(
+            1_767_225_600_123_456_789i128 + i128::from(i) * 1_000_000,
+        )));
     }
     marker(4);
     // The router read every packet timestamp takes (RF leading on GPS time).
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF").with_timesync(TimeSyncConfig {
-            role: TimeSyncRole::Source,
-            priority: 70,
-            ..Default::default()
-        }),
+        RouterConfig::new([])
+            .with_sender("RF")
+            .with_timesync(TimeSyncConfig {
+                role: TimeSyncRole::Source,
+                priority: 70,
+                ..Default::default()
+            }),
         alloc::boxed::Box::new(SimClock),
     );
     router.set_local_network_time(PartialNetworkTime::from_unix_ms(1_767_225_600_000));

@@ -14,6 +14,12 @@ look the way they do. It assumes no prior knowledge of the codebase.
 
 ## Module map (what lives where)
 
+Larger modules are a root file plus a same-named directory of focused submodules, for example
+`src/router.rs` with `src/router/` or `src/wire_format.rs` with `src/wire_format/`. The root file
+holds the module documentation, declares the submodules and re-exports their public items, so the
+public paths (`sedsnet::router::Router`, `sedsnet::wire_format::pack_packet`, ...) do not depend on
+which file an item lives in.
+
 - [src/config.rs](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/config.rs): packaged
   configuration defaults, runtime tuning state, and the runtime schema registry for `DataType` and
   `DataEndpoint` metadata.
@@ -25,15 +31,19 @@ look the way they do. It assumes no prior knowledge of the codebase.
   inline-optimized payload storage (`SmallPayload`).
 - [src/wire_format.rs](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/wire_format.rs): compact
   wire format, ULEB128 helpers, envelope peek, and packet IDs from wire.
-- [src/router.rs](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/router.rs): router core,
-  queues, endpoint handlers, side-based routing, discovery, and compact side transport.
+- [src/router.rs](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/router.rs) and
+  [src/router/](https://github.com/Rylan-Meilutis/sedsnet/tree/main/src/router): router core,
+  queues, endpoint handlers, side-based routing, discovery, and compact side transport. `router.rs`
+  groups the submodule declarations by concern (state and memory accounting, public API,
+  discovery, reliable delivery, side framing, queue processing and dispatch, P2P and time sync,
+  opt-in egress paths).
 - [src/relay.rs](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/relay.rs): schema-agnostic
   fanout relay between sides.
 - [src/queue.rs](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/queue.rs): bounded deque used
   by router and relay.
-- [src/c_api.rs](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/c_api.rs) and
-  [src/python_api.rs](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/python_api.rs): FFI
-  bindings (C ABI and pyo3).
+- [src/c_api.rs](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/c_api.rs) (with
+  `src/c_api/`) and [src/python_api.rs](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/python_api.rs)
+  (with `src/python_api/`): FFI bindings (C ABI and pyo3), split by API area.
 
 ## Runtime schema and metadata pipeline
 

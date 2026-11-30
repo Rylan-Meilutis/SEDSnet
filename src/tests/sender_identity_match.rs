@@ -124,13 +124,26 @@ fn sender_match_retained_bridge_connections_without_address_advertisement() {
 /// while the general name match stays fail-closed.
 #[test]
 fn station_match_identifies_a_station_a_board_never_learned() {
-    let fc = Router::new_with_clock(RouterConfig::new([]).with_hostname("FC"), Box::new(|| 1_000));
+    let fc = Router::new_with_clock(
+        RouterConfig::new([]).with_hostname("FC"),
+        Box::new(|| 1_000),
+    );
     let rrls = format!("@addr:{}", sender_address_u32("RRLS"));
-    assert!(fc.address_book().iter().all(|entry| entry.hostname.as_ref() != "RRLS"));
+    assert!(
+        fc.address_book()
+            .iter()
+            .all(|entry| entry.hostname.as_ref() != "RRLS")
+    );
     assert!(fc.sender_matches_station(&rrls, "RRLS"));
-    assert!(!fc.sender_matches_hostname(&rrls, "RRLS"), "the general rule is unchanged");
+    assert!(
+        !fc.sender_matches_hostname(&rrls, "RRLS"),
+        "the general rule is unchanged"
+    );
     assert!(!fc.sender_matches_station(&rrls, "GS"));
-    assert!(fc.sender_matches_station("RRLS", "RRLS"), "a full-name sender, as before");
+    assert!(
+        fc.sender_matches_station("RRLS", "RRLS"),
+        "a full-name sender, as before"
+    );
     for bad in ["", "@addr:", "@addr:abc", "@addr:4294967296", "RRLS\0"] {
         assert!(!fc.sender_matches_station(bad, "RRLS"), "{bad:?}");
     }
@@ -153,10 +166,26 @@ fn station_match_refuses_a_compact_identity_another_known_name_shares() {
     let other = "identity-collision-117548";
     let compact = format!("@addr:{}", sender_address_u32(station));
     assert_eq!(sender_address_u32(station), sender_address_u32(other));
-    assert!(receiver.sender_matches_station(&compact, station), "nothing known: the station's own identity");
+    assert!(
+        receiver.sender_matches_station(&compact, station),
+        "nothing known: the station's own identity"
+    );
     learn(&receiver, other, 102);
-    assert!(!receiver.sender_matches_station(&compact, station), "another known name shares it: refused");
-    assert!(receiver.sender_matches_station(&compact, other), "the known name itself, no other known name shares it");
-    learn(&receiver, "identity-explicit-address-owner", sender_address_u32(station));
-    assert!(!receiver.sender_matches_station(&compact, station), "an assigned address decides alone");
+    assert!(
+        !receiver.sender_matches_station(&compact, station),
+        "another known name shares it: refused"
+    );
+    assert!(
+        receiver.sender_matches_station(&compact, other),
+        "the known name itself, no other known name shares it"
+    );
+    learn(
+        &receiver,
+        "identity-explicit-address-owner",
+        sender_address_u32(station),
+    );
+    assert!(
+        !receiver.sender_matches_station(&compact, station),
+        "an assigned address decides alone"
+    );
 }

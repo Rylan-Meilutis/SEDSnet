@@ -149,7 +149,7 @@ regressions:
 - end-to-end reliable verification and directed ACK return-path routing
 - time-sync election, failover, and multi-node convergence
 
-`src/tests/router_tests/discovery_tests.rs` also includes a combined multi-node memory exhaustion regression. It constructs
+`src/tests/router_tests/discovery_tests/reliable_tracking.rs` also includes a combined multi-node memory exhaustion regression. It constructs
 multiple routers with small `RuntimeMemoryConfig` pools, injects large discovery topology updates,
 queues telemetry RX/TX work, and asserts each router's exported memory layout remains within its
 configured shared queue budget throughout the pressure run.

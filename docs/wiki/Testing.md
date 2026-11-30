@@ -32,7 +32,11 @@ The unit-test entry point is `src/tests/mod.rs`. It keeps shared helpers and dec
 the per-suite modules in `src/tests/`: reliability, relays, dedupe, concurrency,
 timeouts, packet conversion, compression memory, and P2P addressing. Router suites
 are further separated under `src/tests/router_tests/` into discovery, schema sync,
-and timesync. Existing Rust module paths and test filters are preserved.
+and timesync. Large suites are a root file (shared fixtures) plus a same-named directory
+of topic modules, for example `src/tests/router_tests/discovery_tests.rs` with
+`src/tests/router_tests/discovery_tests/`; test names keep their function names and gain
+the topic module in their path. Module-private unit tests sit next to their code, for
+example `src/router/latest/tests/` and `src/c_api/tests/`.
 
 The mixed-link reliability regressions in
 `tests/rust-system-test/reliable_drop_test.rs` cover ACK-gated ordered transitions,

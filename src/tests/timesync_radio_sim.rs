@@ -113,7 +113,11 @@ struct Net {
 
 fn cfg(source: bool, request_ms: u64, announce_ms: u64) -> TimeSyncConfig {
     TimeSyncConfig {
-        role: if source { TimeSyncRole::Source } else { TimeSyncRole::Consumer },
+        role: if source {
+            TimeSyncRole::Source
+        } else {
+            TimeSyncRole::Consumer
+        },
         priority: if source { 50 } else { 100 },
         source_timeout_ms: 5_000,
         announce_interval_ms: announce_ms,
@@ -133,14 +137,29 @@ impl Net {
             .enumerate()
             .map(|(i, (name, skew))| {
                 // The GS defaults (1 s); the boards' firmware intervals (2 s).
-                let ts = if i == GS { cfg(true, 1_000, 1_000) } else { cfg(false, 2_000, 2_000) };
+                let ts = if i == GS {
+                    cfg(true, 1_000, 1_000)
+                } else {
+                    cfg(false, 2_000, 2_000)
+                };
                 Router::new_with_clock(
                     RouterConfig::default().with_sender(*name).with_timesync(ts),
-                    Box::new(Osc { now_ns: now.clone(), skew_ppm: *skew }),
+                    Box::new(Osc {
+                        now_ns: now.clone(),
+                        skew_ppm: *skew,
+                    }),
                 )
             })
             .collect();
-        let mut net = Self { _schema: schema, now, nodes, sides: Vec::new(), flight: Vec::new(), rng: Rng(seed | 1), link };
+        let mut net = Self {
+            _schema: schema,
+            now,
+            nodes,
+            sides: Vec::new(),
+            flight: Vec::new(),
+            rng: Rng(seed | 1),
+            link,
+        };
         net.add_side(GS, true); // 0: GS radio
         net.add_side(RF, true); // 1: RF radio
         net.add_side(RF, false); // 2: RF CAN
@@ -157,7 +176,10 @@ impl Net {
         net.nodes[RF].set_side_timesync_min_delay(net.sides[1].1, min_ns);
         let fc_can_stamp_ms = FC_CAN_STAMP_EARLY_MS.with(|e| e.get()).2;
         if fc_can_stamp_ms > 0.0 {
-            net.nodes[FC].set_side_timesync_stamp_uncertainty(net.sides[3].1, (fc_can_stamp_ms * 1e6) as u32);
+            net.nodes[FC].set_side_timesync_stamp_uncertainty(
+                net.sides[3].1,
+                (fc_can_stamp_ms * 1e6) as u32,
+            );
         }
         net
     }
@@ -165,10 +187,13 @@ impl Net {
     fn add_side(&mut self, node: usize, radio: bool) {
         let out: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
         let tx = out.clone();
-        let side = self.nodes[node].add_side_packed(if radio { "radio" } else { "can" }, move |b: &[u8]| {
-            tx.lock().unwrap().push(b.to_vec());
-            Ok(())
-        });
+        let side = self.nodes[node].add_side_packed(
+            if radio { "radio" } else { "can" },
+            move |b: &[u8]| {
+                tx.lock().unwrap().push(b.to_vec());
+                Ok(())
+            },
+        );
         self.sides.push((node, side, radio, out));
     }
 
@@ -191,10 +216,19 @@ impl Net {
             let _ = node.periodic(0);
         }
         for from in 0..self.sides.len() {
-            let (node, side, radio, out) = (self.sides[from].0, self.sides[from].1, self.sides[from].2, self.sides[from].3.clone());
+            let (node, side, radio, out) = (
+                self.sides[from].0,
+                self.sides[from].1,
+                self.sides[from].2,
+                self.sides[from].3.clone(),
+            );
             for b in std::mem::take(&mut *out.lock().unwrap()) {
                 // Transmit complete at the UART (radio) or the CAN controller.
-                self.nodes[node].note_frame_sent(side, &b, rf_stamp(node, radio, false, self.local_ns(node, t)));
+                self.nodes[node].note_frame_sent(
+                    side,
+                    &b,
+                    rf_stamp(node, radio, false, self.local_ns(node, t)),
+                );
                 if radio {
                     let to = if from == 0 { 1 } else { 0 };
                     if self.rng.unit() < self.link.loss {
@@ -202,9 +236,13 @@ impl Net {
                     }
                     // Air time plus the receiving UART per byte (store and
                     // forward), 20 B of air framing.
-                    let mut ms = self.link.base_ms + (b.len() as f64 + 20.0) / 8.0 + b.len() as f64 * BYTE_UART_MS;
-                    if (!self.link.station_only || from == 0) && self.rng.unit() < self.link.hold_p {
-                        ms += self.link.hold_min_ms + self.rng.unit() * (self.link.hold_ms - self.link.hold_min_ms);
+                    let mut ms = self.link.base_ms
+                        + (b.len() as f64 + 20.0) / 8.0
+                        + b.len() as f64 * BYTE_UART_MS;
+                    if (!self.link.station_only || from == 0) && self.rng.unit() < self.link.hold_p
+                    {
+                        ms += self.link.hold_min_ms
+                            + self.rng.unit() * (self.link.hold_ms - self.link.hold_min_ms);
                     }
                     self.flight.push((t + (ms * MS as f64) as u64, to, b));
                 } else {
@@ -276,7 +314,9 @@ pub(crate) fn run(link: RadioLink, warm_s: u64, measure_s: u64, seed: u64) -> Ve
         }
         samples += 1;
         for node in 1..NODES.len() {
-            let Some(err) = net.error_ns(node) else { continue };
+            let Some(err) = net.error_ns(node) else {
+                continue;
+            };
             errs[node].push(err.unsigned_abs() as f64 / 1e6);
             if let Some(st) = net.nodes[node].timesync_status() {
                 if st.state.is_synced() {
@@ -316,18 +356,45 @@ fn report(label: &str, stats: &[Stats]) {
     for s in stats {
         println!(
             "{label} {:>2}: |err| p50 {:7.3} p95 {:7.3} max {:8.3} ms; synced {:5.1}%; reported bound p50 {:7.3} ms; bound < err {}",
-            s.name, s.p50_ms, s.p95_ms, s.max_ms, s.synced_fraction * 100.0, s.bound_p50_ms, s.bound_violations
+            s.name,
+            s.p50_ms,
+            s.p95_ms,
+            s.max_ms,
+            s.synced_fraction * 100.0,
+            s.bound_p50_ms,
+            s.bound_violations
         );
     }
 }
 
-const CLEAN: RadioLink = RadioLink { loss: 0.0, hold_p: 0.5, hold_ms: 200.0, base_ms: 20.0, hold_min_ms: 0.0, station_only: false };
-const LOSSY: RadioLink = RadioLink { loss: 0.3, hold_p: 0.5, hold_ms: 200.0, base_ms: 20.0, hold_min_ms: 0.0, station_only: false };
+const CLEAN: RadioLink = RadioLink {
+    loss: 0.0,
+    hold_p: 0.5,
+    hold_ms: 200.0,
+    base_ms: 20.0,
+    hold_min_ms: 0.0,
+    station_only: false,
+};
+const LOSSY: RadioLink = RadioLink {
+    loss: 0.3,
+    hold_p: 0.5,
+    hold_ms: 200.0,
+    base_ms: 20.0,
+    hold_min_ms: 0.0,
+    station_only: false,
+};
 /// Every frame waits 20..200 ms after its stamps: no exchange ever crosses
 /// directly. `STATION_WAITS` makes it one-sided: only the station's frames
 /// wait (consistent asymmetry the samples cannot reveal by disagreeing).
-const EVERY_WAITS: RadioLink = RadioLink { hold_p: 1.0, hold_min_ms: 20.0, ..CLEAN };
-const STATION_WAITS: RadioLink = RadioLink { station_only: true, ..EVERY_WAITS };
+const EVERY_WAITS: RadioLink = RadioLink {
+    hold_p: 1.0,
+    hold_min_ms: 20.0,
+    ..CLEAN
+};
+const STATION_WAITS: RadioLink = RadioLink {
+    station_only: true,
+    ..EVERY_WAITS
+};
 
 /// 0% loss with turn-taking holds: RF, FC and PB within 3 ms p95, and the
 /// reported bound never below the real error.
@@ -363,9 +430,21 @@ fn radio_sim_lossy_link() {
 fn radio_sim_every_frame_waits() {
     for (label, link) in [
         ("0% every waits", EVERY_WAITS),
-        ("30% every waits", RadioLink { loss: 0.3, ..EVERY_WAITS }),
+        (
+            "30% every waits",
+            RadioLink {
+                loss: 0.3,
+                ..EVERY_WAITS
+            },
+        ),
         ("0% station waits", STATION_WAITS),
-        ("30% station waits", RadioLink { loss: 0.3, ..STATION_WAITS }),
+        (
+            "30% station waits",
+            RadioLink {
+                loss: 0.3,
+                ..STATION_WAITS
+            },
+        ),
     ] {
         for seed in [0x5eed, 0x9e37_79b9] {
             let stats = run(link, 120, 180, seed);
@@ -380,23 +459,35 @@ fn radio_sim_every_frame_waits() {
 /// Every 100 ms from boot, per board: samples reported synced (locked or
 /// holdover) with a bound below the real error. The honest report the boards
 /// owe: a bound that covers the error, or not synced.
-fn synced_with_short_bound(link: RadioLink, seconds: u64, seed: u64) -> (Vec<(&'static str, usize, usize)>, u64) {
+fn synced_with_short_bound(
+    link: RadioLink,
+    seconds: u64,
+    seed: u64,
+) -> (Vec<(&'static str, usize, usize)>, u64) {
     let mut net = Net::new(link, seed);
-    let mut out: Vec<(&'static str, usize, usize)> = (1..NODES.len()).map(|n| (NODES[n].0, 0, 0)).collect();
+    let mut out: Vec<(&'static str, usize, usize)> =
+        (1..NODES.len()).map(|n| (NODES[n].0, 0, 0)).collect();
     for i in 0..seconds * 1_000 {
         net.step();
         if i % 100 != 0 {
             continue;
         }
         for node in 1..NODES.len() {
-            let (Some(err), Some(st)) = (net.error_ns(node), net.nodes[node].timesync_status()) else { continue };
+            let (Some(err), Some(st)) = (net.error_ns(node), net.nodes[node].timesync_status())
+            else {
+                continue;
+            };
             if st.state.is_synced() {
                 out[node - 1].2 += 1;
                 if (st.error_bound_ns as u128) < err.unsigned_abs() {
                     if out[node - 1].1 == 0 {
                         println!(
                             "first short bound: {} at {:.1} s err {:.3} ms bound {:.3} ms {:?}",
-                            NODES[node].0, i as f64 / 1e3, err as f64 / 1e6, st.error_bound_ns as f64 / 1e6, st.state
+                            NODES[node].0,
+                            i as f64 / 1e3,
+                            err as f64 / 1e6,
+                            st.error_bound_ns as f64 / 1e6,
+                            st.state
                         );
                     }
                     out[node - 1].1 += 1;
@@ -404,7 +495,12 @@ fn synced_with_short_bound(link: RadioLink, seconds: u64, seed: u64) -> (Vec<(&'
             }
         }
     }
-    (out, net.nodes[RF].export_runtime_stats().timesync_sub_minimum_rejects)
+    (
+        out,
+        net.nodes[RF]
+            .export_runtime_stats()
+            .timesync_sub_minimum_rejects,
+    )
 }
 
 /// Returns RF's sub-minimum rejections over all runs.
@@ -416,14 +512,19 @@ fn assert_honest_with_rf_stamps_early(t1_ms: f64, t4_ms: f64) -> u64 {
         for seed in [0x5eed, 0x9e37_79b9, 7] {
             let (res, rf_rejects) = synced_with_short_bound(link, 300, seed);
             rejects += rf_rejects;
-            println!("t1 early {t1_ms} ms, t4 early {t4_ms} ms, {label} seed {seed}: (board, synced with bound < error, synced samples) {res:?}, RF sub-minimum rejects {rf_rejects}");
+            println!(
+                "t1 early {t1_ms} ms, t4 early {t4_ms} ms, {label} seed {seed}: (board, synced with bound < error, synced samples) {res:?}, RF sub-minimum rejects {rf_rejects}"
+            );
             if res.iter().any(|r| r.1 != 0) {
                 failures.push((label, seed, res));
             }
         }
     }
     RF_STAMP_EARLY_MS.with(|e| e.set((0.0, 0.0)));
-    assert!(failures.is_empty(), "synced with a bound below the real error: {failures:?}");
+    assert!(
+        failures.is_empty(),
+        "synced with a bound below the real error: {failures:?}"
+    );
     rejects
 }
 
@@ -444,7 +545,9 @@ fn radio_sim_downstream_inherits_honest_bound_from_biased_rf() {
         for (label, link) in [("0%", CLEAN), ("30%", LOSSY)] {
             for seed in [0x5eed, 0x9e37_79b9, 7] {
                 let (res, rejects) = synced_with_short_bound(link, 300, seed);
-                println!("RF t4 early {t4_ms} ms, {label} seed {seed}: {res:?}, RF sub-minimum rejects {rejects}");
+                println!(
+                    "RF t4 early {t4_ms} ms, {label} seed {seed}: {res:?}, RF sub-minimum rejects {rejects}"
+                );
                 downstream_synced += res[1].2 + res[2].2;
                 if res.iter().any(|r| r.1 != 0) {
                     failures.push((t4_ms, label, seed, res));
@@ -452,9 +555,15 @@ fn radio_sim_downstream_inherits_honest_bound_from_biased_rf() {
             }
         }
         RF_STAMP_EARLY_MS.with(|e| e.set((0.0, 0.0)));
-        assert!(failures.is_empty(), "synced with a bound below the real error: {failures:?}");
+        assert!(
+            failures.is_empty(),
+            "synced with a bound below the real error: {failures:?}"
+        );
     }
-    assert!(downstream_synced > 0, "FC/PB never locked: the propagation was not exercised");
+    assert!(
+        downstream_synced > 0,
+        "FC/PB never locked: the propagation was not exercised"
+    );
 }
 
 /// FC's own CAN stamps off: early by 0.5 ms within the stamping uncertainty
@@ -469,14 +578,19 @@ fn radio_sim_can_leg_stamp_error_stays_honest() {
         for (label, link) in [("0%", CLEAN), ("30%", LOSSY)] {
             for seed in [0x5eed, 0x9e37_79b9, 7] {
                 let (res, _) = synced_with_short_bound(link, 300, seed);
-                println!("FC CAN t4 early {t4_ms} ms (described {described_ms} ms), {label} seed {seed}: {res:?}");
+                println!(
+                    "FC CAN t4 early {t4_ms} ms (described {described_ms} ms), {label} seed {seed}: {res:?}"
+                );
                 if res.iter().any(|r| r.1 != 0) {
                     failures.push((t4_ms, label, seed, res));
                 }
             }
         }
         FC_CAN_STAMP_EARLY_MS.with(|e| e.set((0.0, 0.0, 0.0)));
-        assert!(failures.is_empty(), "synced with a bound below the real error: {failures:?}");
+        assert!(
+            failures.is_empty(),
+            "synced with a bound below the real error: {failures:?}"
+        );
     }
 }
 
@@ -486,8 +600,15 @@ fn radio_sim_can_leg_stamp_error_stays_honest() {
 /// round trip looks shorter, like an early t4) must stay honest too.
 #[test]
 fn radio_sim_rf_t1_stamped_38ms_early_stays_honest() {
-    assert_eq!(assert_honest_with_rf_stamps_early(38.0, 0.0), 0, "a longer round trip proves nothing");
-    assert!(assert_honest_with_rf_stamps_early(-38.0, 0.0) > 0, "sub-minimum round trips are counted");
+    assert_eq!(
+        assert_honest_with_rf_stamps_early(38.0, 0.0),
+        0,
+        "a longer round trip proves nothing"
+    );
+    assert!(
+        assert_honest_with_rf_stamps_early(-38.0, 0.0) > 0,
+        "sub-minimum round trips are counted"
+    );
 }
 
 /// RF's receive stamp (t4) 38 ms early: the round trip looks 38 ms shorter,
@@ -495,18 +616,41 @@ fn radio_sim_rf_t1_stamped_38ms_early_stays_honest() {
 /// it must never make a sample look like a direct crossing.
 #[test]
 fn radio_sim_rf_t4_stamped_38ms_early_stays_honest() {
-    assert_eq!(assert_honest_with_rf_stamps_early(0.0, 0.0), 0, "true stamps never measure below the minimum");
-    assert!(assert_honest_with_rf_stamps_early(0.0, 38.0) > 0, "sub-minimum round trips are counted");
+    assert_eq!(
+        assert_honest_with_rf_stamps_early(0.0, 0.0),
+        0,
+        "true stamps never measure below the minimum"
+    );
+    assert!(
+        assert_honest_with_rf_stamps_early(0.0, 38.0) > 0,
+        "sub-minimum round trips are counted"
+    );
 }
 
 /// Prints RF's error, bound, rate and sample age over time (diagnosis).
 #[test]
 #[ignore = "host sim trace"]
 fn radio_sim_trace() {
-    let loss: f64 = std::env::var("SIM_LOSS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.3);
-    let hold_p: f64 = std::env::var("SIM_HOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5);
-    let seed: u64 = std::env::var("SIM_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(0x5eed);
-    let mut net = Net::new(RadioLink { loss, hold_p, ..LOSSY }, seed);
+    let loss: f64 = std::env::var("SIM_LOSS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.3);
+    let hold_p: f64 = std::env::var("SIM_HOLD")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.5);
+    let seed: u64 = std::env::var("SIM_SEED")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0x5eed);
+    let mut net = Net::new(
+        RadioLink {
+            loss,
+            hold_p,
+            ..LOSSY
+        },
+        seed,
+    );
     for i in 0..300_000u64 {
         net.step();
         if i % 2_000 == 0 {
@@ -541,8 +685,24 @@ fn radio_sim_sweep() {
         ("50% hold .5", RadioLink { loss: 0.5, ..LOSSY }, true, true),
         ("0% undescribed", CLEAN, false, true),
         ("30% undescribed", LOSSY, false, true),
-        ("0% hold 1", RadioLink { hold_p: 1.0, ..CLEAN }, true, true),
-        ("30% hold 1", RadioLink { hold_p: 1.0, ..LOSSY }, true, true),
+        (
+            "0% hold 1",
+            RadioLink {
+                hold_p: 1.0,
+                ..CLEAN
+            },
+            true,
+            true,
+        ),
+        (
+            "30% hold 1",
+            RadioLink {
+                hold_p: 1.0,
+                ..LOSSY
+            },
+            true,
+            true,
+        ),
     ] {
         PATH_DESCRIBED.with(|d| d.set(described));
         let mut p95 = 0f64;
@@ -563,7 +723,10 @@ fn radio_sim_sweep() {
                 }
             }
         }
-        println!("{label:>16}: worst p95 {p95:6.3} ms, max {max:7.3} ms, bound p50 up to {bound:6.3} ms, synced >= {:5.1}%", synced * 100.0);
+        println!(
+            "{label:>16}: worst p95 {p95:6.3} ms, max {max:7.3} ms, bound p50 up to {bound:6.3} ms, synced >= {:5.1}%",
+            synced * 100.0
+        );
     }
     PATH_DESCRIBED.with(|d| d.set(true));
     assert_eq!(worst_violations, 0);
@@ -590,12 +753,22 @@ fn heavy_loss_scenario() {
 fn reading_timesync_status_does_not_change_the_trajectory() {
     let run = |read: bool| {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "tests::timesync_radio_sim::timesync_trajectory_probe", "--nocapture", "--test-threads=1"])
+            .args([
+                "--ignored",
+                "--exact",
+                "tests::timesync_radio_sim::timesync_trajectory_probe",
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .env("TRAJECTORY_READ_STATUS", if read { "1" } else { "0" })
             .output()
             .expect("run trajectory probe");
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        let lines: Vec<String> = text.lines().filter(|l| l.starts_with("TRAJ ")).map(String::from).collect();
+        let lines: Vec<String> = text
+            .lines()
+            .filter(|l| l.starts_with("TRAJ "))
+            .map(String::from)
+            .collect();
         assert!(lines.len() > 20, "probe produced no trajectory: {text}");
         lines
     };
@@ -614,7 +787,10 @@ fn reading_timesync_status_does_not_change_the_trajectory() {
 #[ignore = "run by reading_timesync_status_does_not_change_the_trajectory"]
 fn timesync_trajectory_probe() {
     let read = std::env::var("TRAJECTORY_READ_STATUS").is_ok_and(|v| v == "1");
-    for (link, seed) in [(RadioLink { loss: 0.5, ..LOSSY }, 6 * 0x9e37_79b9), (LOSSY, 0x5eed)] {
+    for (link, seed) in [
+        (RadioLink { loss: 0.5, ..LOSSY }, 6 * 0x9e37_79b9),
+        (LOSSY, 0x5eed),
+    ] {
         let mut net = Net::new(link, seed);
         for i in 0..240_000u64 {
             net.step();
@@ -682,19 +858,33 @@ fn radio_sim_scenarios_hold_under_20_nonce_sequences() {
         for i in 0..20u32 {
             let seed = 0xA5C3_1F27u32.wrapping_add(i.wrapping_mul(0x0101_7F4B));
             let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--ignored", "--exact", "tests::timesync_radio_sim::radio_sim_seeded_probe", "--test-threads=1"])
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "tests::timesync_radio_sim::radio_sim_seeded_probe",
+                    "--test-threads=1",
+                ])
                 .env("SEDS_TEST_NONCE_SEED", seed.to_string())
                 .env("SEDS_TEST_SCENARIO", scenario)
                 .output()
                 .expect("run seeded probe");
             if !out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout).into_owned();
-                let why = text.lines().find(|l| l.contains("panicked") || l.contains("assert")).unwrap_or("").to_string();
+                let why = text
+                    .lines()
+                    .find(|l| l.contains("panicked") || l.contains("assert"))
+                    .unwrap_or("")
+                    .to_string();
                 failures.push(format!("{scenario} seed {seed:#x}: {why}"));
             }
         }
     }
-    assert!(failures.is_empty(), "{} of 40 runs failed:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} of 40 runs failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 fn station_steps_scenario() {
@@ -711,7 +901,9 @@ fn station_steps_scenario() {
             let rel = |net: &Net, n: usize| -> Option<i128> {
                 Some(net.nodes[n].network_time_ns()? - net.nodes[GS].network_time_ns()?)
             };
-            let within = |net: &Net, ns: u128| (1..NODES.len()).all(|n| rel(net, n).is_some_and(|e| e.unsigned_abs() <= ns));
+            let within = |net: &Net, ns: u128| {
+                (1..NODES.len()).all(|n| rel(net, n).is_some_and(|e| e.unsigned_abs() <= ns))
+            };
             let (mut coarse, mut fine, mut violations) = (None, None, 0usize);
             for i in 0..40_000u64 {
                 net.step();
@@ -723,7 +915,10 @@ fn station_steps_scenario() {
                 }
                 if i % 100 == 0 {
                     for n in 1..NODES.len() {
-                        let (Some(err), Some(st)) = (rel(&net, n), net.nodes[n].timesync_status()) else { continue };
+                        let (Some(err), Some(st)) = (rel(&net, n), net.nodes[n].timesync_status())
+                        else {
+                            continue;
+                        };
                         // Every bound a board reports in the GS's epoch covers
                         // its real error to the GS. (A board still in the old
                         // epoch, until it hears of the step, bounds its error to
@@ -737,9 +932,17 @@ fn station_steps_scenario() {
                     }
                 }
             }
-            println!("{label} {step}: every board within 50 ms after {coarse:?} ms, within 5 ms after {fine:?} ms; bound < error {violations}");
-            assert!(coarse.is_some_and(|t| t <= 3_000), "{label} {step}: coarse {coarse:?}");
-            assert!(fine.is_some_and(|t| t <= 30_000), "{label} {step}: fine {fine:?}");
+            println!(
+                "{label} {step}: every board within 50 ms after {coarse:?} ms, within 5 ms after {fine:?} ms; bound < error {violations}"
+            );
+            assert!(
+                coarse.is_some_and(|t| t <= 3_000),
+                "{label} {step}: coarse {coarse:?}"
+            );
+            assert!(
+                fine.is_some_and(|t| t <= 30_000),
+                "{label} {step}: fine {fine:?}"
+            );
             assert_eq!(violations, 0, "{label} {step}");
             let gs_epoch = net.nodes[GS].network_time_epoch();
             for (node, (name, _)) in net.nodes.iter().zip(NODES.iter()).skip(1) {
@@ -751,4 +954,3 @@ fn station_steps_scenario() {
         GS_HOST_OFFSET_NS.with(|o| o.set(0));
     }
 }
-

@@ -794,6 +794,11 @@ def apply_embedded_cflags_defaults(target: str, env: dict[str, str]) -> None:
         # decode every valid frame, using the smaller single-symbol/short paths.
         "-DHUF_FORCE_DECOMPRESS_X1=1",
         "-DZSTD_FORCE_DECOMPRESS_SEQUENCES_SHORT=1",
+        # The decoder context carries a 64 KiB literal scratch buffer by
+        # default. SEDSnet decompresses into a buffer of the exact payload
+        # size, so literals beyond 1 KiB take zstd's split-literal path (still
+        # every valid frame); the context shrinks by 63 KiB.
+        "-DZSTD_DECODER_INTERNAL_BUFFER=1024",
         "-DZSTD_NO_INLINE=1",
         "-DZSTD_STRIP_ERROR_STRINGS=1",
         "-DDYNAMIC_BMI2=0",

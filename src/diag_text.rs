@@ -4,8 +4,8 @@
 //! The output matches the `Debug`/`Display` forms these sites used before;
 //! the `matches_core_fmt` tests compare them on hosted builds.
 
-use crate::config::DataEndpoint;
 use crate::TelemetryError;
+use crate::config::DataEndpoint;
 use alloc::string::String;
 
 /// Appends `value` in decimal (`Display` for unsigned integers).
@@ -39,7 +39,11 @@ pub(crate) fn push_hex(out: &mut String, value: u64, width: usize) {
     }
     for index in (0..digits).rev() {
         let nibble = ((value >> (4 * index)) & 0xf) as u8;
-        out.push(char::from(if nibble < 10 { b'0' + nibble } else { b'a' + nibble - 10 }));
+        out.push(char::from(if nibble < 10 {
+            b'0' + nibble
+        } else {
+            b'a' + nibble - 10
+        }));
     }
 }
 
@@ -179,9 +183,14 @@ mod matches_core_fmt {
         use TelemetryError as E;
         alloc::vec![
             E::GenericError(None),
-            E::GenericError(Some(Arc::from("quote \" back \\ tab\t nl\n cr\r nul\0 esc\u{1b} del\u{7f} é ✓"))),
+            E::GenericError(Some(Arc::from(
+                "quote \" back \\ tab\t nl\n cr\r nul\0 esc\u{1b} del\u{7f} é ✓"
+            ))),
             E::InvalidType,
-            E::SizeMismatch { expected: 0, got: usize::MAX },
+            E::SizeMismatch {
+                expected: 0,
+                got: usize::MAX
+            },
             E::SizeMismatchError,
             E::EmptyEndpoints,
             E::TimestampInvalid,
@@ -193,7 +202,10 @@ mod matches_core_fmt {
             E::Unpack("decompression failed"),
             E::Io("memory pressure"),
             E::InvalidUtf8,
-            E::TypeMismatch { expected: 12345, got: 7 },
+            E::TypeMismatch {
+                expected: 12345,
+                got: 7
+            },
             E::InvalidLinkId("link"),
             E::PacketTooLarge(""),
         ]
@@ -233,18 +245,27 @@ mod matches_core_fmt {
                 for endpoint in endpoints {
                     assert_eq!(
                         handler_failed(Some(endpoint), false, device, &error),
-                        format!("Handler for endpoint {:?} failed on device {:?}: {:?}", endpoint, device, error)
+                        format!(
+                            "Handler for endpoint {:?} failed on device {:?}: {:?}",
+                            endpoint, device, error
+                        )
                     );
                     let option = Some(endpoint);
                     assert_eq!(
                         handler_failed(option, true, device, &error),
-                        format!("Handler for endpoint {:?} failed on device {:?}: {:?}", option, device, error)
+                        format!(
+                            "Handler for endpoint {:?} failed on device {:?}: {:?}",
+                            option, device, error
+                        )
                     );
                 }
                 let none: Option<DataEndpoint> = None;
                 assert_eq!(
                     handler_failed(none, true, device, &error),
-                    format!("Handler for endpoint {:?} failed on device {:?}: {:?}", none, device, error)
+                    format!(
+                        "Handler for endpoint {:?} failed on device {:?}: {:?}",
+                        none, device, error
+                    )
                 );
             }
         }

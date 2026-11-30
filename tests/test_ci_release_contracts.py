@@ -46,6 +46,17 @@ class CiReleaseContracts(unittest.TestCase):
                     self.assertIn(preflight, before_full_gate)
 
 
+    def test_ci_checks_rust_formatting_before_the_release_gate(self) -> None:
+        for path in (".github/workflows/ci.yaml", ".github/workflows/release.yml", ".gitlab-ci.yml"):
+            with self.subTest(workflow=path):
+                workflow = (REPO_ROOT / path).read_text(encoding="utf-8")
+                before_full_gate = workflow.split("python3 publish_crates.py", 1)[0]
+                self.assertIn("cargo fmt --all --check", before_full_gate)
+                self.assertIn(
+                    "cargo fmt --check --manifest-path tools/mcu-icount/Cargo.toml",
+                    before_full_gate,
+                )
+
     def test_release_gate_checks_experimental_storage(self) -> None:
         for quick in (False, True):
             with self.subTest(quick=quick), mock.patch.object(sys, 'argv',

@@ -1,7 +1,8 @@
 # Router Details (Technical)
 
 This page dives into the Router internals in
-src/router.rs ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/router.rs))
+src/router.rs ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/src/router.rs)) and its
+submodules in src/router/ ([source](https://github.com/Rylan-Meilutis/sedsnet/tree/main/src/router))
 and how routing decisions are made.
 
 ## Router configuration

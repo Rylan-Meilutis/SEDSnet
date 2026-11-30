@@ -6,12 +6,19 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
+def module_source(name: str) -> str:
+    """Return a module root file plus every file of its submodule tree."""
+    root = ROOT / "src" / f"{name}.rs"
+    children = sorted((ROOT / "src" / name).rglob("*.rs"))
+    return "\n".join(path.read_text(encoding="utf-8") for path in [root, *children])
+
+
 class RouterApiParity(unittest.TestCase):
     """Keep the language bindings on the unified Rust Router architecture."""
 
     def test_removed_router_modes_are_not_public(self) -> None:
         header = (ROOT / "C-Headers" / "sedsnet.h").read_text(encoding="utf-8")
-        python_api = (ROOT / "src" / "python_api.rs").read_text(encoding="utf-8")
+        python_api = module_source("python_api")
         wrapper = (ROOT / "c-wrapper" / "sedsnet_c_wrapper.h").read_text(encoding="utf-8")
         for source in (header, python_api, wrapper):
             self.assertNotIn("SedsRouterMode", source)
@@ -25,10 +32,10 @@ class RouterApiParity(unittest.TestCase):
         self.assertNotIn("mode", constructor.group(1).lower())
 
     def test_core_router_features_exist_in_rust_c_and_python(self) -> None:
-        rust = (ROOT / "src" / "router.rs").read_text(encoding="utf-8")
-        c_api = (ROOT / "src" / "c_api.rs").read_text(encoding="utf-8")
+        rust = module_source("router")
+        c_api = module_source("c_api")
         header = (ROOT / "C-Headers" / "sedsnet.h").read_text(encoding="utf-8")
-        python_api = (ROOT / "src" / "python_api.rs").read_text(encoding="utf-8")
+        python_api = module_source("python_api")
 
         features = [
             ("set_preferred_discovery_master", "set_preferred_discovery_master", "seds_router_set_preferred_discovery_master"),

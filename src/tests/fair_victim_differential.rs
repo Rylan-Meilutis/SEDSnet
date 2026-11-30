@@ -100,20 +100,30 @@ fn random_op(rng: &mut Rng, types: &[(DataType, u8)], senders: u64, step: usize)
         let data = if rng.below(4) == 0 {
             RouterItem::Packet(packet)
         } else {
-            RouterItem::Packed(crate::shared_bytes::convert(crate::wire_format::pack_packet(&packet)))
+            RouterItem::Packed(crate::shared_bytes::convert(
+                crate::wire_format::pack_packet(&packet),
+            ))
         };
         (data, priority)
     };
     match rng.below(20) {
         0..=8 => {
             let (data, priority) = item(rng);
-            Op::Rx(RouterRxItem { src: Some(0), data, priority })
+            Op::Rx(RouterRxItem {
+                src: Some(0),
+                data,
+                priority,
+            })
         }
         9..=12 => {
             let (data, priority) = item(rng);
             Op::Tx(TxQueued {
                 disposable: TX_FRESH,
-                item: RouterTxItem::ToSide { src: Some(0), dst: 1, data },
+                item: RouterTxItem::ToSide {
+                    src: Some(0),
+                    dst: 1,
+                    data,
+                },
                 ignore_local: true,
                 priority,
                 delivery_state: QueuedDelivery::Untracked,
@@ -134,9 +144,15 @@ fn apply(st: &mut RouterInner, op: &Op) -> String {
         Op::Rx(item) => format!("{:?}", st.push_received(item.clone())),
         Op::Tx(item) => format!("{:?}", st.push_transmit(item.clone())),
         Op::PopRx => format!("{:?}", st.pop_received_fair().map(|item| item.priority)),
-        Op::RemoveTx(index) => format!("{:?}", st.transmit_queue.remove_pos(*index).map(|item| item.priority)),
+        Op::RemoveTx(index) => format!(
+            "{:?}",
+            st.transmit_queue
+                .remove_pos(*index)
+                .map(|item| item.priority)
+        ),
         Op::FlagTx(index) => {
-            st.transmit_queue.update_metadata(*index, |item| item.disposable ^= TX_E2E_CHILD);
+            st.transmit_queue
+                .update_metadata(*index, |item| item.disposable ^= TX_E2E_CHILD);
             String::new()
         }
         Op::Schema => String::new(),
@@ -144,7 +160,10 @@ fn apply(st: &mut RouterInner, op: &Op) -> String {
 }
 
 fn queues(st: &RouterInner) -> (Vec<RouterRxItem>, Vec<TxQueued>) {
-    (st.received_queue.iter().cloned().collect(), st.transmit_queue.iter().cloned().collect())
+    (
+        st.received_queue.iter().cloned().collect(),
+        st.transmit_queue.iter().cloned().collect(),
+    )
 }
 
 #[test]
@@ -156,7 +175,10 @@ fn tagged_victim_selection_matches_on_the_spot_classification() {
         (data_type("FAIR_DIFF_BULK", ReliableMode::None, 20), 20),
         (data_type("FAIR_DIFF_BULK_HIGH", ReliableMode::None, 60), 60),
         (data_type("FAIR_DIFF_OTHER", ReliableMode::None, 20), 20),
-        (data_type("FAIR_DIFF_RELIABLE", ReliableMode::Unordered, 20), 20),
+        (
+            data_type("FAIR_DIFF_RELIABLE", ReliableMode::Unordered, 20),
+            20,
+        ),
     ];
     let mut compared = 0usize;
     for seed in 1..=6u64 {
@@ -183,7 +205,10 @@ fn tagged_victim_selection_matches_on_the_spot_classification() {
             fair_tag_test_switch::set_disabled(true);
             let general_result = apply(&mut general.state.lock(), &op);
             fair_tag_test_switch::set_disabled(false);
-            assert_eq!(tagged_result, general_result, "seed {seed} step {step}: admission differs");
+            assert_eq!(
+                tagged_result, general_result,
+                "seed {seed} step {step}: admission differs"
+            );
             assert!(
                 queues(&tagged.state.lock()) == queues(&general.state.lock()),
                 "seed {seed} step {step}: queues differ"
@@ -200,17 +225,25 @@ fn tagged_victim_selection_matches_on_the_spot_classification() {
                 20
             };
             for priority in [threshold] {
-                let incoming = [None, Some(crate::wire_format::source_address_for_sender("FAIR_A"))]
-                    [rng.below(2) as usize];
+                let incoming = [
+                    None,
+                    Some(crate::wire_format::source_address_for_sender("FAIR_A")),
+                ][rng.below(2) as usize];
                 let tagged_loads = st.bulk_loads(priority);
                 let general_loads = st.bulk_loads_untagged(priority);
-                assert!(tagged_loads == general_loads, "seed {seed} step {step}: loads differ");
+                assert!(
+                    tagged_loads == general_loads,
+                    "seed {seed} step {step}: loads differ"
+                );
                 assert_eq!(
                     tagged_loads.queue_victim(incoming),
                     general_loads.queue_victim(incoming)
                 );
                 let (scan_loads, summaries) = st.bulk_loads_scan(priority);
-                assert!(scan_loads == general_loads, "seed {seed} step {step}: scan loads differ");
+                assert!(
+                    scan_loads == general_loads,
+                    "seed {seed} step {step}: scan loads differ"
+                );
                 if let Some(owner) = general_loads.queue_victim(incoming) {
                     for stream in [None, Some(types[0].0.as_u32()), Some(types[2].0.as_u32())] {
                         let expected = st.bulk_victim_untagged(owner, priority, stream);

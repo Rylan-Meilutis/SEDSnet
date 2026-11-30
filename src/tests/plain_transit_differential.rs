@@ -57,14 +57,23 @@ impl Relay {
         let delivered = Arc::new(AtomicUsize::new(0));
         let hits = delivered.clone();
         let router = Router::new_with_clock(
-            RouterConfig::new([EndpointHandler::new_packet_handler(endpoint(LOCAL), move |_| {
-                hits.fetch_add(1, Ordering::Relaxed);
-                Ok(())
-            })])
+            RouterConfig::new([EndpointHandler::new_packet_handler(
+                endpoint(LOCAL),
+                move |_| {
+                    hits.fetch_add(1, Ordering::Relaxed);
+                    Ok(())
+                },
+            )])
             .with_sender("PLAIN_DIFF_RELAY"),
             Box::new(move || clock.load(Ordering::Relaxed)),
         );
-        let mut relay = Self { router, wire: Wire::default(), delivered, sides: Vec::new(), plain };
+        let mut relay = Self {
+            router,
+            wire: Wire::default(),
+            delivered,
+            sides: Vec::new(),
+            plain,
+        };
         relay.add_side("in", 128);
         relay.add_side("out", 1024);
         relay
@@ -178,17 +187,19 @@ fn plain_transit_matches_the_general_path_over_random_traffic_and_policy() {
                         )
                         .unwrap();
                         source.tx(packet).unwrap();
-                        let frames: Vec<Vec<u8>> = core::mem::take(&mut *source_wire.lock().unwrap())
-                            .into_iter()
-                            .map(|(_, bytes)| bytes)
-                            .collect();
+                        let frames: Vec<Vec<u8>> =
+                            core::mem::take(&mut *source_wire.lock().unwrap())
+                                .into_iter()
+                                .map(|(_, bytes)| bytes)
+                                .collect();
                         last_frames = frames.clone();
                         frames
                     };
                     for relay in &relays {
                         for frame in &frames {
-                            let result =
-                                relay.with(|router| router.rx_packed_queue_from_side(frame, relay.sides[0]));
+                            let result = relay.with(|router| {
+                                router.rx_packed_queue_from_side(frame, relay.sides[0])
+                            });
                             let _ = result;
                         }
                     }
@@ -201,13 +212,17 @@ fn plain_transit_matches_the_general_path_over_random_traffic_and_policy() {
                     let side = rng.below(relays[0].sides.len() as u64) as usize;
                     let enabled = rng.below(4) != 0;
                     for relay in &relays {
-                        let _ = relay.with(|router| router.set_side_egress_enabled(relay.sides[side], enabled));
+                        let _ = relay.with(|router| {
+                            router.set_side_egress_enabled(relay.sides[side], enabled)
+                        });
                     }
                 }
                 13 => {
                     let enabled = rng.below(4) != 0;
                     for relay in &relays {
-                        let _ = relay.with(|router| router.set_side_ingress_enabled(relay.sides[0], enabled));
+                        let _ = relay.with(|router| {
+                            router.set_side_ingress_enabled(relay.sides[0], enabled)
+                        });
                     }
                 }
                 14 => {
@@ -254,7 +269,9 @@ fn plain_transit_matches_the_general_path_over_random_traffic_and_policy() {
             );
         }
         for relay in &relays {
-            relay.with(|router| router.drain_queues_with_timeout(0)).unwrap();
+            relay
+                .with(|router| router.drain_queues_with_timeout(0))
+                .unwrap();
         }
         let [plain, general] = &relays;
         assert_eq!(*plain.wire.lock().unwrap(), *general.wire.lock().unwrap());

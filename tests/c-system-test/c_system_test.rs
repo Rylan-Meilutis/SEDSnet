@@ -129,6 +129,7 @@ mod c_system_test {
         run_exe(&root, &build_dir, "c_system_board_topology_timesync_test");
         run_exe(&root, &build_dir, "c_system_multi_endpoint_topology_test");
         run_exe(&root, &build_dir, "c_system_runtime_schema_test");
+        run_exe(&root, &build_dir, "c_system_cross_binding_test");
         fs::remove_dir_all(&build_dir).expect("Failed to remove C system-test build");
     }
 }

@@ -59,6 +59,16 @@ codebases.
 
 SEDSnet provides Python bindings for Python 3.9 and newer through PyO3. Install maturin to build the package. Wheels use the Python 3.9 stable ABI (`cp39-abi3`), retaining Python 3.9 and 3.10 compatibility while dropping Python 3.8.
 
+The Rust API, the C ABI (`C-Headers/sedsnet.h`) and the Python module expose the same features,
+including end-to-end encryption keys: Python registers, rotates and removes keys with
+`crypto_register_software_key(key_id, key_bytes)`, `crypto_remove_software_key(key_id)` and
+`crypto_clear_software_keys()` (or plugs in its own `crypto_register_provider(seal, open)`), with
+the same limits and errors as `sedsnet::crypto` and `seds_crypto_*`. Shared wire vectors in
+`tests/fixtures/cross_binding_vectors.txt` prove that sealed and plain frames, discovery
+announcements and relayed traffic produced by any binding are byte-identical and decode in the
+others. The full name-by-name matrix is in [docs/binding-parity.md](docs/binding-parity.md); see
+`python-example/e2e_keys_example.py` for a Python key walk-through.
+
 Routers and relays always exchange built-in discovery packets, learn which
 endpoints are reachable through which sides, adapt the announce rate as the topology changes, and export a live topology
 snapshot for inspection. When `timesync` is also enabled, discovery can advertise concrete time source sender IDs so
@@ -200,6 +210,20 @@ frame rather than a fatal link error, so loss of the initial template frame heal
 ---
 
 ## Recent changelog milestones
+
+### Version 8.1.0 highlights
+
+- Wire format unchanged; Rust, C and Python API additions only.
+- Python can register, rotate and remove end-to-end encryption keys, install
+  a seal/open provider and seal or open payloads directly; removed and cleared
+  software keys are wiped from memory.
+- The C and Python bindings gain the functions the other bindings already
+  had (see `docs/binding-parity.md`); `sedsnet.pyi` lists every export, and
+  cross-binding wire vectors are checked by the Rust, C and Python tests.
+- Relays, and routers with no handler for a frame's endpoints, forward
+  E2E-sealed frames unchanged without holding the key.
+- Lower RAM and CPU per frame: embedded zstd decoder context shrinks from
+  about 94 KiB to 31 KiB, and frames take fewer allocations and instructions.
 
 ### Version 8.0.0 highlights
 
@@ -944,6 +968,23 @@ If you want profiler-friendly output while iterating locally:
 
 ```bash
 cargo bench --bench packet_paths -- --profile-time=5
+```
+
+### Performance smoke (instructions, allocations, flash and RAM)
+
+`tools/perf-smoke` runs fixed scenarios on a Cortex-M4 firmware build under QEMU (exact instruction
+counts) and on the host, and compares them with `tools/perf-smoke/baseline.json`. It gates
+instructions, allocations, heap peak and lock calls per scenario, and the firmware image's flash
+(loaded sections) and static RAM (`.data`, `.bss`, `.uninit`). zstd is compiled with the same
+embedded C flags `build.py` uses for boards. Needs `qemu-system-arm` and the baseline's toolchain with
+the `thumbv7em-none-eabihf` target.
+
+```bash
+python3 tools/perf-smoke/perf_smoke.py                  # build, run, compare
+python3 tools/perf-smoke/perf_smoke.py --sizes          # firmware flash/RAM only (no QEMU)
+python3 tools/perf-smoke/perf_smoke.py --profile leaf.log_immediate      # per-function instructions
+python3 tools/perf-smoke/perf_smoke.py --trace-allocs leaf.log_immediate # allocation call stacks
+python3 tools/perf-smoke/perf_smoke.py --update         # accept an intended change
 ```
 
 `./build.py test` now starts with the same strict clippy checks as `./build.py check`, then runs:

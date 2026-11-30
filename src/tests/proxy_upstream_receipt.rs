@@ -142,7 +142,12 @@ impl Sim {
                 tx.lock().unwrap().push(b.to_vec());
                 Ok(())
             });
-            sim.sides.push(Side { node, id, out, peers: Vec::new() });
+            sim.sides.push(Side {
+                node,
+                id,
+                out,
+                peers: Vec::new(),
+            });
         }
         sim.sides[UMB_GS].peers = vec![UMB_FC];
         sim.sides[UMB_FC].peers = vec![UMB_GS];
@@ -163,7 +168,12 @@ impl Sim {
             tx.lock().unwrap().push(b.to_vec());
             Ok(())
         });
-        self.sides.push(Side { node: GS, id, out, peers: vec![RADIO_RF, RADIO_RR] });
+        self.sides.push(Side {
+            node: GS,
+            id,
+            out,
+            peers: vec![RADIO_RF, RADIO_RR],
+        });
         let gs_radio = self.sides.len() - 1;
         self.sides[RADIO_RF].peers.push(gs_radio);
         self.sides[RADIO_RR].peers.push(gs_radio);
@@ -184,7 +194,8 @@ impl Sim {
                 if from == UMB_GS && self.gs_acks_lost && Self::is_ack(&b) {
                     continue;
                 }
-                if from == CAN_FC && self.fc_no_can_relay
+                if from == CAN_FC
+                    && self.fc_no_can_relay
                     && wire_format::peek_routing_envelope(&b).is_ok_and(|e| e.ty == self.ty)
                 {
                     continue;
@@ -224,7 +235,14 @@ impl Sim {
     }
 
     fn packet(&self, node: usize, timestamp: u64, value: u8) -> Packet {
-        Packet::new(self.ty, &[self.ep], NAMES[node], timestamp, Arc::<[u8]>::from([value])).unwrap()
+        Packet::new(
+            self.ty,
+            &[self.ep],
+            NAMES[node],
+            timestamp,
+            Arc::<[u8]>::from([value]),
+        )
+        .unwrap()
     }
 
     fn pending(&self, node: usize) -> Vec<(u64, Vec<&'static str>)> {
@@ -262,7 +280,9 @@ impl Sim {
     }
 
     fn value(&self, node: usize) -> Option<u8> {
-        self.nodes[node].cached_managed_variable(self.ty).map(|p| p.payload()[0])
+        self.nodes[node]
+            .cached_managed_variable(self.ty)
+            .map(|p| p.payload()[0])
     }
 
     /// Receipts for `packet_id` sent out of side `from`.
@@ -281,9 +301,8 @@ impl Sim {
     /// The first data frame of the managed type sent out of side `from`.
     fn first_data_from(&self, from: usize) -> Option<Vec<u8>> {
         self.log.iter().find_map(|(f, _, b)| {
-            (*f == from
-                && wire_format::peek_routing_envelope(b).is_ok_and(|e| e.ty == self.ty))
-            .then(|| b.clone())
+            (*f == from && wire_format::peek_routing_envelope(b).is_ok_and(|e| e.ty == self.ty))
+                .then(|| b.clone())
         })
     }
 }
@@ -297,25 +316,54 @@ fn silent_downstream_owner_is_the_proxys_exhaustion_not_the_publishers() {
     sim.bootstrap();
     sim.rrls_mute = true;
     let before = [sim.gave_up(GS), sim.gave_up(FC), sim.gave_up(RF)];
-    sim.nodes[GS].set_network_variable(sim.packet(GS, 5_000, 15)).unwrap();
+    sim.nodes[GS]
+        .set_network_variable(sim.packet(GS, 5_000, 15))
+        .unwrap();
     // Well within the GS's own retry budget (8 x 200 ms).
     sim.run(600);
     for node in [FC, RF, PB, RR] {
-        assert_eq!(sim.value(node), Some(15), "{} applied the write", NAMES[node]);
+        assert_eq!(
+            sim.value(node),
+            Some(15),
+            "{} applied the write",
+            NAMES[node]
+        );
     }
-    assert!(sim.pending(GS).is_empty(), "GS write completes: {:?}", sim.pending(GS));
-    assert!(sim.pending(FC).is_empty(), "FC segment completes: {:?}", sim.pending(FC));
     assert!(
-        sim.pending(RF).iter().any(|(_, owners)| owners.contains(&"RRLS")),
+        sim.pending(GS).is_empty(),
+        "GS write completes: {:?}",
+        sim.pending(GS)
+    );
+    assert!(
+        sim.pending(FC).is_empty(),
+        "FC segment completes: {:?}",
+        sim.pending(FC)
+    );
+    assert!(
+        sim.pending(RF)
+            .iter()
+            .any(|(_, owners)| owners.contains(&"RRLS")),
         "RF owns the silent RRLS delivery: {:?}",
         sim.pending(RF)
     );
     sim.run(6_000);
-    assert!(sim.pending(RF).is_empty(), "RF gave the RRLS up: {:?}", sim.pending(RF));
+    assert!(
+        sim.pending(RF).is_empty(),
+        "RF gave the RRLS up: {:?}",
+        sim.pending(RF)
+    );
     assert_eq!(sim.gave_up(GS), before[0], "no exhaustion at the publisher");
     assert_eq!(sim.gave_up(FC), before[1], "no exhaustion at FC");
-    assert!(sim.gave_up(RF) > before[2], "RF counts the dead downstream owner: {:?}", sim.exhausted(RF));
-    assert_eq!(sim.applied[GS].load(Ordering::SeqCst), 0, "a writer is not re-applied");
+    assert!(
+        sim.gave_up(RF) > before[2],
+        "RF counts the dead downstream owner: {:?}",
+        sim.exhausted(RF)
+    );
+    assert_eq!(
+        sim.applied[GS].load(Ordering::SeqCst),
+        0,
+        "a writer is not re-applied"
+    );
 }
 
 /// Case B: the GS's receipts are lost on the umbilical. The RRLS's write
@@ -329,20 +377,43 @@ fn lost_upstream_receipts_are_the_segment_proxys_failure_not_the_publishers() {
     sim.nodes[RR].tx(sim.packet(RR, 6_000, 15)).unwrap();
     sim.run(600);
     for node in [GS, FC, RF, PB] {
-        assert_eq!(sim.value(node), Some(15), "{} applied the write", NAMES[node]);
+        assert_eq!(
+            sim.value(node),
+            Some(15),
+            "{} applied the write",
+            NAMES[node]
+        );
     }
-    assert!(sim.pending(RR).is_empty(), "RRLS write completes: {:?}", sim.pending(RR));
-    assert!(sim.pending(RF).is_empty(), "RF segment completes: {:?}", sim.pending(RF));
     assert!(
-        sim.pending(FC).iter().any(|(_, owners)| owners.contains(&"GS")),
+        sim.pending(RR).is_empty(),
+        "RRLS write completes: {:?}",
+        sim.pending(RR)
+    );
+    assert!(
+        sim.pending(RF).is_empty(),
+        "RF segment completes: {:?}",
+        sim.pending(RF)
+    );
+    assert!(
+        sim.pending(FC)
+            .iter()
+            .any(|(_, owners)| owners.contains(&"GS")),
         "FC owns the GS delivery: {:?}",
         sim.pending(FC)
     );
     sim.run(6_000);
-    assert!(sim.pending(FC).is_empty(), "FC gave the GS up: {:?}", sim.pending(FC));
+    assert!(
+        sim.pending(FC).is_empty(),
+        "FC gave the GS up: {:?}",
+        sim.pending(FC)
+    );
     assert_eq!(sim.gave_up(RR), before[0], "no exhaustion at the publisher");
     assert_eq!(sim.gave_up(RF), before[1], "no exhaustion at RF");
-    assert!(sim.gave_up(FC) > before[2], "FC counts the lost GS receipts: {:?}", sim.exhausted(FC));
+    assert!(
+        sim.gave_up(FC) > before[2],
+        "FC counts the lost GS receipts: {:?}",
+        sim.exhausted(FC)
+    );
 }
 
 /// A duplicate of an upstream packet the proxy already acknowledged, arriving
@@ -353,19 +424,31 @@ fn duplicate_on_the_original_side_is_acknowledged_again() {
     let mut sim = Sim::new(true);
     sim.bootstrap();
     sim.rrls_mute = true;
-    sim.nodes[GS].set_network_variable(sim.packet(GS, 5_000, 15)).unwrap();
+    sim.nodes[GS]
+        .set_network_variable(sim.packet(GS, 5_000, 15))
+        .unwrap();
     sim.run(600);
 
     // RF: its RRLS delivery is still pending.
-    let frame = sim.first_data_from(CAN_FC).expect("FC forwarded the write on CAN");
+    let frame = sim
+        .first_data_from(CAN_FC)
+        .expect("FC forwarded the write on CAN");
     let id = wire_format::packet_id_from_wire(&frame).unwrap();
-    assert!(!sim.pending(RF).is_empty(), "RF still owns the RRLS delivery");
+    assert!(
+        !sim.pending(RF).is_empty(),
+        "RF still owns the RRLS delivery"
+    );
     let acks = sim.acks_from(CAN_RF, id);
     assert!(acks >= 1, "RF acknowledged FC");
-    sim.nodes[RF].rx_packed_from_side(&frame, sim.sides[CAN_RF].id).unwrap();
+    sim.nodes[RF]
+        .rx_packed_from_side(&frame, sim.sides[CAN_RF].id)
+        .unwrap();
     let _ = sim.nodes[RF].process_all_queues();
     sim.deliver();
-    assert!(sim.acks_from(CAN_RF, id) > acks, "RF re-acknowledges a pending duplicate");
+    assert!(
+        sim.acks_from(CAN_RF, id) > acks,
+        "RF re-acknowledges a pending duplicate"
+    );
 
     // FC: its CAN segment completed.
     let frame = sim.first_data_from(UMB_GS).expect("GS sent the write");
@@ -374,10 +457,15 @@ fn duplicate_on_the_original_side_is_acknowledged_again() {
     sim.run(400);
     let acks = sim.acks_from(UMB_FC, id);
     assert!(acks >= 1, "FC acknowledged GS");
-    sim.nodes[FC].rx_packed_from_side(&frame, sim.sides[UMB_FC].id).unwrap();
+    sim.nodes[FC]
+        .rx_packed_from_side(&frame, sim.sides[UMB_FC].id)
+        .unwrap();
     let _ = sim.nodes[FC].process_all_queues();
     sim.deliver();
-    assert!(sim.acks_from(UMB_FC, id) > acks, "FC re-acknowledges a completed duplicate");
+    assert!(
+        sim.acks_from(UMB_FC, id) > acks,
+        "FC re-acknowledges a completed duplicate"
+    );
     // The duplicate recreated no downstream child contract.
     assert!(sim.pending(FC).is_empty(), "{:?}", sim.pending(FC));
 }
@@ -392,26 +480,53 @@ fn a_duplicate_on_another_side_is_receipted_back_on_that_side() {
     sim.fc_no_can_relay = true;
     sim.bootstrap();
     let before = sim.gave_up(RF);
-    sim.nodes[GS].set_network_variable(sim.packet(GS, 5_000, 15)).unwrap();
+    sim.nodes[GS]
+        .set_network_variable(sim.packet(GS, 5_000, 15))
+        .unwrap();
     // RF forwards the GS's radio copy to FC over CAN; FC already has it over
     // the umbilical. FC receipts that copy back over CAN at once: RF's
     // downstream contract completes before RF has to retry it.
     let mut forwarded = false;
     for _ in 0..(crate::config::runtime_reliable_retransmit_ms() / 50).max(2) {
         sim.run(50);
-        forwarded |= sim.pending(RF).iter().any(|(_, owners)| owners.contains(&"FC"));
+        forwarded |= sim
+            .pending(RF)
+            .iter()
+            .any(|(_, owners)| owners.contains(&"FC"));
         if forwarded && sim.pending(RF).is_empty() {
             break;
         }
     }
     assert!(forwarded, "RF forwarded the write to FC");
     let retry_ms = crate::config::runtime_reliable_retransmit_ms();
-    assert!(sim.pending(RF).is_empty(), "RF's contract completes on FC's receipt of its first copy (within {retry_ms} ms): {:?}", sim.pending(RF));
+    assert!(
+        sim.pending(RF).is_empty(),
+        "RF's contract completes on FC's receipt of its first copy (within {retry_ms} ms): {:?}",
+        sim.pending(RF)
+    );
     for node in [FC, RF, PB, RR] {
-        assert_eq!(sim.value(node), Some(15), "{} applied the write", NAMES[node]);
+        assert_eq!(
+            sim.value(node),
+            Some(15),
+            "{} applied the write",
+            NAMES[node]
+        );
     }
     sim.run(6_000);
-    assert!(sim.pending(GS).is_empty(), "GS write completes: {:?}", sim.pending(GS));
-    assert!(sim.pending(RF).is_empty(), "RF's downstream contract completes: {:?}", sim.pending(RF));
-    assert_eq!(sim.gave_up(RF), before, "no exhaustion at RF: {:?}", sim.exhausted(RF));
+    assert!(
+        sim.pending(GS).is_empty(),
+        "GS write completes: {:?}",
+        sim.pending(GS)
+    );
+    assert!(
+        sim.pending(RF).is_empty(),
+        "RF's downstream contract completes: {:?}",
+        sim.pending(RF)
+    );
+    assert_eq!(
+        sim.gave_up(RF),
+        before,
+        "no exhaustion at RF: {:?}",
+        sim.exhausted(RF)
+    );
 }

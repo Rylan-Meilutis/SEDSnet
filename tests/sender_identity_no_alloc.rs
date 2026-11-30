@@ -163,7 +163,10 @@ fn sender_match_rust_and_c_predicates_allocate_nothing() {
 /// The station predicate, Rust and C, allocates nothing either, and both agree.
 #[test]
 fn station_match_rust_and_c_predicates_allocate_nothing() {
-    let receiver = Router::new_with_clock(RouterConfig::new([]).with_hostname("station-allocation-receiver"), Box::new(|| 1));
+    let receiver = Router::new_with_clock(
+        RouterConfig::new([]).with_hostname("station-allocation-receiver"),
+        Box::new(|| 1),
+    );
     let c = seds_router_new(None, ptr::null_mut(), ptr::null(), 0);
     assert!(!c.is_null());
     let station = "RRLS";
@@ -174,8 +177,20 @@ fn station_match_rust_and_c_predicates_allocate_nothing() {
         assert!(receiver.sender_matches_station(&compact, station));
         assert!(!receiver.sender_matches_station(&compact, other));
         assert!(receiver.sender_matches_station(station, station));
-        assert!(seds_router_sender_matches_station(c, compact.as_ptr() as *const c_char, compact.len(), station.as_ptr() as *const c_char, station.len()));
-        assert!(!seds_router_sender_matches_station(c, compact.as_ptr() as *const c_char, compact.len(), other.as_ptr() as *const c_char, other.len()));
+        assert!(seds_router_sender_matches_station(
+            c,
+            compact.as_ptr() as *const c_char,
+            compact.len(),
+            station.as_ptr() as *const c_char,
+            station.len()
+        ));
+        assert!(!seds_router_sender_matches_station(
+            c,
+            compact.as_ptr() as *const c_char,
+            compact.len(),
+            other.as_ptr() as *const c_char,
+            other.len()
+        ));
     }
     assert_eq!(COUNT.with(|n| n.replace(None)), Some(0));
     seds_router_free(c);

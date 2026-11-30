@@ -486,7 +486,11 @@ fn required_multicatalog_service_idle_credit_then_synchronous_five_hz() {
         "idle-earned credits must preserve BOTH exact receiver owners"
     );
     let transfers = drained_transfers(&result);
-    assert_eq!(transfers.len(), 2, "both catalogs travel as chunked transfers");
+    assert_eq!(
+        transfers.len(),
+        2,
+        "both catalogs travel as chunked transfers"
+    );
     for transfer in transfers.into_keys() {
         let frames: Vec<_> = result["physical_events"]
             .as_array()
@@ -545,7 +549,11 @@ fn required_multicatalog_idle_bulk_finishes_exactly_without_assembly_expiry() {
             .unwrap()
     );
     let transfers = drained_transfers(&result);
-    assert_eq!(transfers.len(), 2, "both catalogs travel as chunked transfers");
+    assert_eq!(
+        transfers.len(),
+        2,
+        "both catalogs travel as chunked transfers"
+    );
     for (indexes, count) in transfers.into_values() {
         assert_eq!(
             indexes,

@@ -6,9 +6,12 @@
 
 use crate::{TelemetryError, TelemetryResult};
 
-const SOFTWARE_KEY_SLOTS: usize = 8;
-const SOFTWARE_KEY_MIN_LEN: usize = 16;
-const SOFTWARE_TAG_LEN: usize = 16;
+/// Number of software fallback keys held at once.
+pub const SOFTWARE_KEY_SLOTS: usize = 8;
+/// Shortest software key or managed-credential root key accepted, in bytes.
+pub const SOFTWARE_KEY_MIN_LEN: usize = 16;
+/// Tag length the software fallback writes, in bytes.
+pub const SOFTWARE_TAG_LEN: usize = 16;
 pub const MANAGED_CREDENTIAL_LEN: usize = 80;
 const MANAGED_CREDENTIAL_BODY_LEN: usize = 48;
 const MANAGED_CREDENTIAL_MAGIC: &[u8; 8] = b"SEDSCR1\0";
@@ -162,6 +165,39 @@ impl SoftwareKeyring {
         }
         Err(TelemetryError::SizeMismatchError)
     }
+
+    fn remove(&mut self, key_id: u32) -> bool {
+        let Some(slot) = self
+            .keys
+            .iter_mut()
+            .find(|slot| slot.map(|key| key.key_id) == Some(key_id))
+        else {
+            return false;
+        };
+        if let Some(key) = slot.as_mut() {
+            wipe_bytes(&mut key.key);
+        }
+        *slot = None;
+        true
+    }
+
+    fn wipe(&mut self) {
+        for slot in self.keys.iter_mut() {
+            if let Some(key) = slot.as_mut() {
+                wipe_bytes(&mut key.key);
+            }
+            *slot = None;
+        }
+    }
+}
+
+/// Overwrite key material so a removed key does not linger in memory. Volatile
+/// writes keep the compiler from dropping the stores as dead.
+fn wipe_bytes(bytes: &mut [u8]) {
+    for byte in bytes.iter_mut() {
+        unsafe { core::ptr::write_volatile(byte, 0) };
+    }
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
 }
 
 static mut SOFTWARE_KEYS: SoftwareKeyring = SoftwareKeyring::new();
@@ -213,19 +249,39 @@ pub fn rust_cryptography_provider_registered() -> bool {
 /// The fallback uses HMAC-SHA256 to derive a stream and authenticate the
 /// ciphertext. Prefer OS/hardware providers when they are available; this path keeps
 /// encrypted traffic functional when no accelerator or OS provider is present.
+///
+/// Keys shorter than 16 bytes are rejected with `BadArg`. A 32-byte key is used
+/// as is; any other length is hashed to 32 bytes with SHA-256. Registering an
+/// existing `key_id` replaces (rotates) its key in place. At most 8 keys are held;
+/// a ninth distinct `key_id` fails with `SizeMismatchError`.
 pub fn register_software_key(key_id: u32, key: &[u8]) -> TelemetryResult<()> {
     let mut keyring = unsafe { core::ptr::addr_of!(SOFTWARE_KEYS).read() };
-    keyring.register(key_id, key)?;
-    unsafe {
-        core::ptr::addr_of_mut!(SOFTWARE_KEYS).write(keyring);
+    let result = keyring.register(key_id, key);
+    if result.is_ok() {
+        unsafe {
+            core::ptr::addr_of_mut!(SOFTWARE_KEYS).write(keyring);
+        }
     }
-    Ok(())
+    keyring.wipe();
+    result
 }
 
+/// Remove and wipe the software fallback key for `key_id`. Returns whether a key
+/// was registered under that id.
+pub fn remove_software_key(key_id: u32) -> bool {
+    unsafe { (*core::ptr::addr_of_mut!(SOFTWARE_KEYS)).remove(key_id) }
+}
+
+/// Whether a software fallback key is registered for `key_id`.
+pub fn software_key_registered(key_id: u32) -> bool {
+    unsafe { (*core::ptr::addr_of!(SOFTWARE_KEYS)).keys.iter() }
+        .flatten()
+        .any(|key| key.key_id == key_id)
+}
+
+/// Remove and wipe every software fallback key.
 pub fn clear_software_keys() {
-    unsafe {
-        core::ptr::addr_of_mut!(SOFTWARE_KEYS).write(SoftwareKeyring::new());
-    }
+    unsafe { (*core::ptr::addr_of_mut!(SOFTWARE_KEYS)).wipe() }
 }
 
 pub fn software_crypto_available() -> bool {
@@ -814,6 +870,49 @@ mod tests {
         .unwrap();
         assert_eq!(opened_len, plaintext.len());
         assert_eq!(&opened[..opened_len], plaintext);
+    }
+
+    #[test]
+    fn software_keys_rotate_remove_and_reject_short_keys() {
+        clear_software_keys();
+        let key_id = 0x5EED_0001;
+        assert_eq!(
+            register_software_key(key_id, &[7u8; SOFTWARE_KEY_MIN_LEN - 1]),
+            Err(TelemetryError::BadArg)
+        );
+        assert!(!software_key_registered(key_id));
+
+        register_software_key(key_id, &[1u8; 32]).unwrap();
+        assert!(software_key_registered(key_id));
+        let nonce = [3u8; 12];
+        let mut ciphertext = [0u8; 4];
+        let mut tag = [0u8; SOFTWARE_TAG_LEN];
+        seal_with_software_key(key_id, &nonce, b"a", b"data", &mut ciphertext, &mut tag).unwrap();
+
+        // Rotation replaces the key in place: old ciphertext no longer opens.
+        register_software_key(key_id, &[2u8; 32]).unwrap();
+        let mut opened = [0u8; 4];
+        assert!(
+            open_with_software_key(key_id, &nonce, b"a", &ciphertext, &tag, &mut opened).is_err()
+        );
+
+        assert!(remove_software_key(key_id));
+        assert!(!remove_software_key(key_id));
+        assert!(!software_key_registered(key_id));
+        assert_eq!(
+            seal_with_software_key(key_id, &nonce, b"a", b"data", &mut ciphertext, &mut tag),
+            Err(TelemetryError::BadArg)
+        );
+
+        for id in 0..SOFTWARE_KEY_SLOTS as u32 {
+            register_software_key(id, &[9u8; SOFTWARE_KEY_MIN_LEN]).unwrap();
+        }
+        assert_eq!(
+            register_software_key(99, &[9u8; SOFTWARE_KEY_MIN_LEN]),
+            Err(TelemetryError::SizeMismatchError)
+        );
+        clear_software_keys();
+        assert!(!software_crypto_available());
     }
 
     #[test]
