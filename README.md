@@ -946,6 +946,23 @@ If you want profiler-friendly output while iterating locally:
 cargo bench --bench packet_paths -- --profile-time=5
 ```
 
+### Performance smoke (instructions, allocations, flash and RAM)
+
+`tools/perf-smoke` runs fixed scenarios on a Cortex-M4 firmware build under QEMU (exact instruction
+counts) and on the host, and compares them with `tools/perf-smoke/baseline.json`. It gates
+instructions, allocations, heap peak and lock calls per scenario, and the firmware image's flash
+(loaded sections) and static RAM (`.data`, `.bss`, `.uninit`). zstd is compiled with the same
+embedded C flags `build.py` uses for boards. Needs `qemu-system-arm` and the baseline's toolchain with
+the `thumbv7em-none-eabihf` target.
+
+```bash
+python3 tools/perf-smoke/perf_smoke.py                  # build, run, compare
+python3 tools/perf-smoke/perf_smoke.py --sizes          # firmware flash/RAM only (no QEMU)
+python3 tools/perf-smoke/perf_smoke.py --profile leaf.log_immediate      # per-function instructions
+python3 tools/perf-smoke/perf_smoke.py --trace-allocs leaf.log_immediate # allocation call stacks
+python3 tools/perf-smoke/perf_smoke.py --update         # accept an intended change
+```
+
 `./build.py test` now starts with the same strict clippy checks as `./build.py check`, then runs:
 
 - `cargo nextest run --features timesync` when `cargo-nextest` is installed, otherwise

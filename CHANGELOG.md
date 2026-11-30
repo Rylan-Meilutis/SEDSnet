@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+No wire, API or C ABI change.
+
+### Changed
+
+- Embedded builds compile zstd with `ZSTD_DECODER_INTERNAL_BUFFER=1024`
+  (in `build.py`'s embedded C flags): the decoder context, allocated for
+  each decompression, shrinks from about 94 KiB to 31 KiB. Every valid
+  frame still decodes. Opt out with `SEDSNET_EMBEDDED_CFLAGS_AUTO=0`.
+- Fewer allocations and instructions per frame: frame headers are built on
+  the stack, packed frames are joined with one copy per part, end-to-end
+  payloads are sealed in place, owned envelopes allocate once per field,
+  route scoring keeps filtered endpoints inline, and link usage rates use
+  64-bit division (Cortex-M4: about 7% fewer instructions per logged
+  packet and one or two fewer allocations per frame).
+
+### Tooling
+
+- `tools/perf-smoke` builds zstd with the embedded C flags, reports and
+  gates the firmware image's flash and static RAM, and `--sizes` checks the
+  image without running QEMU.
+
 ## 8.0.0
 
 Breaking build change: the `discovery`, `compression` and `cryptography` Cargo
