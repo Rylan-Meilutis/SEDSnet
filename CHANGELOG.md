@@ -32,8 +32,10 @@ Wire format unchanged. Rust API, C ABI and Python additions only; nothing is rem
   hold on recovery. Ordered types keep one path while frames are in flight on it.
   `RouteSelectionMode::Failover` skips a side judged down before its lease expires.
 - Embedded builds without `path-estimation` no longer divide per handed-over frame for a
-  non-blocking handler's lower-bound rate (perf smoke: 175-640 fewer Cortex-M4
-  instructions per transmit-path operation, image 112 bytes smaller).
+  non-blocking handler's lower-bound rate (perf smoke: 180-590 fewer Cortex-M4
+  instructions per transmit-path operation, receive and idle paths unchanged, image
+  424 bytes smaller; each side's link record grows 8 bytes). Enabling
+  `path-estimation` on embedded costs about 2.5 KB of flash.
 
 ### Added
 
