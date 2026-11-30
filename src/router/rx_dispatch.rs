@@ -577,7 +577,16 @@ impl Router {
                 if is_internal_control_type(env.ty) {
                     return Ok(());
                 }
-                self.ensure_e2e_policy_supported_for_type(env.ty)?;
+                // Crypto is needed only to consume the payload here. A node
+                // with no handler for these endpoints (a relay) forwards the
+                // sealed bytes unchanged without holding the key.
+                if let Err(e) = self.ensure_e2e_policy_supported_for_type(env.ty)
+                    && env.endpoints.iter().copied().any(|ep| {
+                        self.endpoint_has_packet_handler(ep) || self.endpoint_has_packed_handler(ep)
+                    })
+                {
+                    return Err(e);
+                }
                 if !self.item_targets_local_sender(item)? {
                     return Ok(());
                 }

@@ -197,6 +197,21 @@ impl Router {
         Ok(())
     }
 
+    /// [`Self::ensure_e2e_policy_supported_for_type`] for egress: an already
+    /// sealed frame is forwarded unchanged, so it needs no local cryptography.
+    pub(super) fn ensure_e2e_egress_supported(
+        &self,
+        ty: DataType,
+        data: &RouterItem,
+    ) -> TelemetryResult<()> {
+        match self.ensure_e2e_policy_supported_for_type(ty) {
+            Err(_) if matches!(data, RouterItem::Packed(b) if wire_format::frame_is_sealed(b)) => {
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
     pub(super) fn e2e_seal_config_for_type(
         &self,
         ty: DataType,

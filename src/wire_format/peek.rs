@@ -46,6 +46,14 @@ fn prefix_type_and_source(buf: &[u8]) -> Option<(u32, u32)> {
     Some((ty, source))
 }
 
+/// Whether a canonical frame carries an E2E-sealed payload. Forwarding such a
+/// frame unchanged needs no local cryptography.
+#[inline]
+pub(crate) fn frame_is_sealed(buf: &[u8]) -> bool {
+    buf.first()
+        .is_some_and(|&flags| !is_marker_byte(flags) && flags & FLAG_E2E_ENCRYPTED_PAYLOAD != 0)
+}
+
 /// Read only the bounded type prefix for queue scheduling. This is deliberately
 /// not frame validation: ingress verifies the CRC and dispatch the envelope.
 /// Scanning an RX queue must not checksum every retained payload on each pass.

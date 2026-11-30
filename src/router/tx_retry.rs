@@ -72,7 +72,7 @@ impl Router {
                     ignore_local,
                 );
 
-                self.ensure_e2e_policy_supported_for_type(ty)?;
+                self.ensure_e2e_egress_supported(ty, &data)?;
                 if let RouterItem::Packet(pkt) = &data
                     && !is_internal_control_type(pkt.data_type())
                 {

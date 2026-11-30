@@ -363,3 +363,82 @@ fn preferred_e2e_fanout_reaches_three_boards_with_same_endpoint_and_rejects_mods
     let _ = remove_data_type(ty);
     crate::crypto::clear_c_cryptography_provider();
 }
+
+#[test]
+fn relay_and_handlerless_router_forward_sealed_frames_without_the_key() {
+    let _crypto_guard = crypto_test_guard();
+    crate::tests::ensure_common_test_schema();
+    let ep = DataEndpoint::named("RADIO");
+    let ty = DataType(3_907);
+    let _ = remove_data_type(ty);
+    register_data_type_id_with_description_and_e2e_encryption(
+        ty,
+        "E2E_RELAY_OPAQUE_TEST",
+        "",
+        MessageElement::Static(4, MessageDataType::UInt8, MessageClass::Data),
+        &[ep],
+        ReliableMode::None,
+        10,
+        E2eEncryptionPolicy::RequireOn,
+    )
+    .unwrap();
+
+    // Seal one frame, then drop every key: transit nodes hold none.
+    crate::crypto::register_software_key(0x92, b"0123456789abcdef0123456789abcdef").unwrap();
+    let sealed = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let sealed_out = sealed.clone();
+    let sender = Router::new_with_clock(
+        RouterConfig::default()
+            .with_e2e_encryption(RouterE2eEncryptionMode::RequiredOnly)
+            .with_e2e_key_id(0x92),
+        zero_clock(),
+    );
+    sender.add_side_packed("tx", move |bytes| {
+        *sealed_out.lock().unwrap() = bytes.to_vec();
+        Ok(())
+    });
+    sender.log(ty, &[1_u8, 2, 3, 4]).unwrap();
+    let sealed = sealed.lock().unwrap().clone();
+    assert!(wire_format::frame_is_sealed(&sealed));
+    crate::crypto::clear_software_keys();
+
+    let forwarded = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let relay = Relay::new(zero_clock());
+    let ingress = relay.add_side_packed("in", |_bytes: &[u8]| -> TelemetryResult<()> { Ok(()) });
+    let out = forwarded.clone();
+    relay.add_side_packed("out", move |bytes: &[u8]| -> TelemetryResult<()> {
+        out.lock().unwrap().push(bytes.to_vec());
+        Ok(())
+    });
+    relay.rx_packed_from_side(ingress, &sealed).unwrap();
+    relay.process_all_queues().unwrap();
+    assert!(forwarded.lock().unwrap().contains(&sealed));
+
+    // A router with no handler for the endpoint forwards it the same way.
+    let transit_out = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let transit = Router::new_with_clock(RouterConfig::default(), zero_clock());
+    let transit_in = transit.add_side_packed("in", |_bytes| Ok(()));
+    let out = transit_out.clone();
+    transit.add_side_packed("out", move |bytes| {
+        out.lock().unwrap().push(bytes.to_vec());
+        Ok(())
+    });
+    transit.rx_packed_from_side(&sealed, transit_in).unwrap();
+    transit.process_all_queues().unwrap();
+    assert!(transit_out.lock().unwrap().contains(&sealed));
+
+    // A consumer without the key still fails closed.
+    let consumer = Router::new_with_clock(
+        RouterConfig::new([EndpointHandler::new_packet_handler(ep, |_pkt| Ok(()))]),
+        zero_clock(),
+    );
+    let side = consumer.add_side_packed("in", |_bytes| Ok(()));
+    assert_eq!(
+        consumer
+            .rx_packed_from_side(&sealed, side)
+            .and_then(|()| consumer.process_all_queues()),
+        Err(TelemetryError::BadArg)
+    );
+
+    let _ = remove_data_type(ty);
+}

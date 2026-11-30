@@ -75,7 +75,7 @@ impl Router {
         // `ensure_e2e_policy_supported_for_type`, keeping the sealing decision.
         let require_e2e = self.should_require_e2e_for_type(ty);
         let crypto_supported = require_e2e && self.e2e_crypto_supported();
-        if require_e2e && !crypto_supported {
+        if require_e2e && !crypto_supported && !wire_format::frame_is_sealed(bytes) {
             return Err(TelemetryError::BadArg);
         }
         // Route permission and the side snapshot share one lock.
@@ -204,7 +204,7 @@ impl Router {
         egress_service: EgressService,
     ) -> TelemetryResult<Option<(TelemetryResult<()>, SideReservation<'_>)>> {
         let ty = Self::item_data_type(data)?;
-        self.ensure_e2e_policy_supported_for_type(ty)?;
+        self.ensure_e2e_egress_supported(ty, data)?;
         if let RouterItem::Packet(pkt) = &*data
             && !is_internal_control_type(pkt.data_type())
         {
