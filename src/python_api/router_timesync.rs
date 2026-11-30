@@ -1,6 +1,8 @@
 //! `Router` network time and time synchronization.
 
 use super::*;
+#[cfg(feature = "timesync")]
+use crate::timesync::PartialNetworkTime;
 
 #[pymethods]
 impl PyRouter {
@@ -256,38 +258,47 @@ impl PyRouter {
         second: Option<u8>,
         nanosecond: Option<u32>,
     ) -> PyResult<()> {
-        let rtr = self.inner.as_ref();
-        rtr.set_local_network_time(crate::timesync::PartialNetworkTime {
-            year,
-            month,
-            day,
-            hour,
-            minute,
-            second,
-            nanosecond,
-        });
-        Ok(())
+        // Fallible like C `seds_router_set_local_network_time`.
+        self.inner
+            .try_set_local_network_time(crate::timesync::PartialNetworkTime {
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+                nanosecond,
+            })
+            .map_err(py_err_from)
     }
 
     #[cfg(feature = "timesync")]
     fn set_local_network_date(&self, year: i32, month: u8, day: u8) -> PyResult<()> {
-        let rtr = self.inner.as_ref();
-        rtr.set_local_network_date(year, month, day);
-        Ok(())
+        self.try_local_time(PartialNetworkTime {
+            year: Some(year),
+            month: Some(month),
+            day: Some(day),
+            ..Default::default()
+        })
     }
 
     #[cfg(feature = "timesync")]
     fn set_local_network_time_hm(&self, hour: u8, minute: u8) -> PyResult<()> {
-        let rtr = self.inner.as_ref();
-        rtr.set_local_network_time_hm(hour, minute);
-        Ok(())
+        self.try_local_time(PartialNetworkTime {
+            hour: Some(hour),
+            minute: Some(minute),
+            ..Default::default()
+        })
     }
 
     #[cfg(feature = "timesync")]
     fn set_local_network_time_hms(&self, hour: u8, minute: u8, second: u8) -> PyResult<()> {
-        let rtr = self.inner.as_ref();
-        rtr.set_local_network_time_hms(hour, minute, second);
-        Ok(())
+        self.try_local_time(PartialNetworkTime {
+            hour: Some(hour),
+            minute: Some(minute),
+            second: Some(second),
+            ..Default::default()
+        })
     }
 
     #[cfg(feature = "timesync")]
@@ -298,9 +309,13 @@ impl PyRouter {
         second: u8,
         millisecond: u16,
     ) -> PyResult<()> {
-        let rtr = self.inner.as_ref();
-        rtr.set_local_network_time_hms_millis(hour, minute, second, millisecond);
-        Ok(())
+        self.try_local_time(PartialNetworkTime {
+            hour: Some(hour),
+            minute: Some(minute),
+            second: Some(second),
+            nanosecond: Some(u32::from(millisecond).saturating_mul(1_000_000)),
+            ..Default::default()
+        })
     }
 
     #[cfg(feature = "timesync")]
@@ -311,9 +326,13 @@ impl PyRouter {
         second: u8,
         nanosecond: u32,
     ) -> PyResult<()> {
-        let rtr = self.inner.as_ref();
-        rtr.set_local_network_time_hms_nanos(hour, minute, second, nanosecond);
-        Ok(())
+        self.try_local_time(PartialNetworkTime {
+            hour: Some(hour),
+            minute: Some(minute),
+            second: Some(second),
+            nanosecond: Some(nanosecond),
+            ..Default::default()
+        })
     }
 
     #[cfg(feature = "timesync")]
@@ -326,9 +345,15 @@ impl PyRouter {
         minute: u8,
         second: u8,
     ) -> PyResult<()> {
-        let rtr = self.inner.as_ref();
-        rtr.set_local_network_datetime(year, month, day, hour, minute, second);
-        Ok(())
+        self.try_local_time(PartialNetworkTime {
+            year: Some(year),
+            month: Some(month),
+            day: Some(day),
+            hour: Some(hour),
+            minute: Some(minute),
+            second: Some(second),
+            ..Default::default()
+        })
     }
 
     #[cfg(feature = "timesync")]
@@ -343,9 +368,15 @@ impl PyRouter {
         second: u8,
         millisecond: u16,
     ) -> PyResult<()> {
-        let rtr = self.inner.as_ref();
-        rtr.set_local_network_datetime_millis(year, month, day, hour, minute, second, millisecond);
-        Ok(())
+        self.try_local_time(PartialNetworkTime {
+            year: Some(year),
+            month: Some(month),
+            day: Some(day),
+            hour: Some(hour),
+            minute: Some(minute),
+            second: Some(second),
+            nanosecond: Some(u32::from(millisecond).saturating_mul(1_000_000)),
+        })
     }
 
     #[cfg(feature = "timesync")]
@@ -360,12 +391,28 @@ impl PyRouter {
         second: u8,
         nanosecond: u32,
     ) -> PyResult<()> {
-        let rtr = self.inner.as_ref();
-        rtr.set_local_network_datetime_nanos(year, month, day, hour, minute, second, nanosecond);
-        Ok(())
+        self.try_local_time(PartialNetworkTime {
+            year: Some(year),
+            month: Some(month),
+            day: Some(day),
+            hour: Some(hour),
+            minute: Some(minute),
+            second: Some(second),
+            nanosecond: Some(nanosecond),
+        })
     }
 
     // ------------------------------------------------------------------------
     //  Queue processing / clearing
     // ------------------------------------------------------------------------
+}
+
+#[cfg(feature = "timesync")]
+impl PyRouter {
+    /// The local-time setters raise on failure like their C counterparts.
+    fn try_local_time(&self, time: PartialNetworkTime) -> PyResult<()> {
+        self.inner
+            .try_set_local_network_time(time)
+            .map_err(py_err_from)
+    }
 }

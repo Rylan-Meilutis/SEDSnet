@@ -114,6 +114,7 @@ impl PyRouter {
         .map_err(py_err_from)
     }
 
+    #[pyo3(signature = (ty, stale_after_ms=None))]
     fn get_network_variable(
         &self,
         ty: u32,

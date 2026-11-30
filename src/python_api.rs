@@ -89,6 +89,7 @@ mod helpers;
 mod packet;
 mod relay;
 mod router;
+mod router_extras;
 mod router_managed;
 mod router_p2p;
 mod router_sides;
@@ -96,12 +97,14 @@ mod router_timesync;
 mod router_traffic;
 mod runtime;
 mod schema;
+mod wire;
 
 use self::dicts::*;
 use self::helpers::*;
 use self::packet::*;
 use self::relay::*;
 use self::router::*;
+use self::router_extras::call_packed_tx;
 use self::runtime::*;
 use self::schema::*;
 
@@ -135,6 +138,7 @@ pub fn sedsnet(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(remove_endpoint_by_name_py, m)?)?;
     m.add_function(wrap_pyfunction!(remove_data_type_py, m)?)?;
     m.add_function(wrap_pyfunction!(remove_data_type_by_name_py, m)?)?;
+    wire::add_wire_api(m)?;
 
     let enum_mod = PyModule::import(py, "enum")?;
     let int_enum = enum_mod.getattr("IntEnum")?;

@@ -429,4 +429,62 @@ impl PyRelay {
     fn export_memory_layout_json(&self) -> String {
         self.inner.export_memory_layout_json()
     }
+
+    /// Packed side with header templates when `max_frame_bytes` is set (C
+    /// `seds_relay_add_side_packed_small_packets`).
+    #[pyo3(signature = (name, tx, reliable_enabled=false, max_frame_bytes=0))]
+    fn add_side_packed_small_packets(
+        &mut self,
+        py: Python<'_>,
+        name: &str,
+        tx: Py<PyAny>,
+        reliable_enabled: bool,
+        max_frame_bytes: usize,
+    ) -> PyResult<u32> {
+        let cb_keep = tx.clone_ref(py);
+        let cb_for_closure = cb_keep.clone_ref(py);
+        let opts = RelaySideOptions {
+            reliable_enabled,
+            link_local_enabled: false,
+            header_template_enabled: max_frame_bytes != 0,
+            max_frame_bytes,
+            ..RelaySideOptions::default()
+        };
+        let id = self.inner.add_side_packed_with_options(
+            name,
+            move |bytes| call_packed_tx(&cb_for_closure, bytes, None),
+            opts,
+        );
+        if self._tx_cbs.len() <= id {
+            self._tx_cbs.resize_with(id + 1, || None);
+        }
+        self._tx_cbs[id] = Some(cb_keep);
+        Ok(id as u32)
+    }
+
+    /// Opt one packed side into latest-value egress; `None` disables.
+    #[cfg(feature = "latest-value-egress")]
+    #[pyo3(signature = (side_id=None))]
+    fn set_latest_value_side(&self, side_id: Option<u32>) -> PyResult<()> {
+        self.inner
+            .set_latest_value_side(side_id.map(|id| id as usize))
+            .map_err(py_err_from)
+    }
+
+    fn note_side_link_probe_sample(
+        &self,
+        side_id: u32,
+        bytes: usize,
+        duration_ms: u64,
+    ) -> PyResult<()> {
+        self.inner
+            .note_side_link_probe_sample(side_id as usize, bytes, duration_ms)
+            .map_err(py_err_from)
+    }
+
+    fn drain_queues_with_timeout(&self, timeout_ms: u32) -> PyResult<()> {
+        self.inner
+            .drain_queues_with_timeout(timeout_ms)
+            .map_err(py_err_from)
+    }
 }
