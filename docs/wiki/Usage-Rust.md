@@ -265,6 +265,11 @@ sedsnet::crypto::register_software_key(
 )?;
 ```
 
+Registering an existing id rotates its key. `remove_software_key(id)` and `clear_software_keys()`
+wipe keys; `software_key_registered(id)` queries one. C (`seds_crypto_*`) and Python
+(`crypto_*`) expose the same keyring with the same limits; see
+[binding parity](../binding-parity.md).
+
 For MITM resistance, boards must authenticate the key source. Common deployments use either
 factory-provisioned PSKs or a network master that acts as the root authority. In the master-root
 model, boards ship with the master public key or a join PSK, the master signs short-lived board

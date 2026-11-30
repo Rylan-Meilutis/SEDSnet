@@ -59,6 +59,16 @@ codebases.
 
 SEDSnet provides Python bindings for Python 3.9 and newer through PyO3. Install maturin to build the package. Wheels use the Python 3.9 stable ABI (`cp39-abi3`), retaining Python 3.9 and 3.10 compatibility while dropping Python 3.8.
 
+The Rust API, the C ABI (`C-Headers/sedsnet.h`) and the Python module expose the same features,
+including end-to-end encryption keys: Python registers, rotates and removes keys with
+`crypto_register_software_key(key_id, key_bytes)`, `crypto_remove_software_key(key_id)` and
+`crypto_clear_software_keys()` (or plugs in its own `crypto_register_provider(seal, open)`), with
+the same limits and errors as `sedsnet::crypto` and `seds_crypto_*`. Shared wire vectors in
+`tests/fixtures/cross_binding_vectors.txt` prove that sealed and plain frames, discovery
+announcements and relayed traffic produced by any binding are byte-identical and decode in the
+others. The full name-by-name matrix is in [docs/binding-parity.md](docs/binding-parity.md); see
+`python-example/e2e_keys_example.py` for a Python key walk-through.
+
 Routers and relays always exchange built-in discovery packets, learn which
 endpoints are reachable through which sides, adapt the announce rate as the topology changes, and export a live topology
 snapshot for inspection. When `timesync` is also enabled, discovery can advertise concrete time source sender IDs so

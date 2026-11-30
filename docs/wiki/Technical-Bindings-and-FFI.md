@@ -55,6 +55,16 @@ Runtime schema functions include `register_endpoint(...)`, `register_data_type(.
 `register_schema_json_file(...)`, `register_schema_json_bytes(...)`, `endpoint_info_by_name(...)`,
 `data_type_info_by_name(...)`, `remove_endpoint_by_name(...)`, and `remove_data_type_by_name(...)`.
 
+## Parity between bindings
+
+Rust, C and Python expose the same features with names idiomatic to each language;
+[binding parity](../binding-parity.md) lists them side by side, including end-to-end key
+registration (`register_software_key` / `seds_crypto_register_software_key` /
+`crypto_register_software_key`). `tests/test_binding_parity.py` fails when a C function has no
+Python counterpart or reason, or when `sedsnet.pyi` drifts from the extension, and the shared
+`tests/fixtures/cross_binding_vectors.txt` requires the three bindings to produce and decode
+byte-identical sealed, plain and discovery frames.
+
 ## Schema consistency
 
 Rust, C, and Python all use the same runtime registry and packet layout. Schema can be registered

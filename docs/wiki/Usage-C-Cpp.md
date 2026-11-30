@@ -557,6 +557,23 @@ void crypto_fallback_init(void)
 }
 ```
 
+Re-registering a `key_id` rotates its key in place. Keys shorter than
+`SEDS_CRYPTO_SOFTWARE_KEY_MIN_LEN` (16) bytes return `SEDS_BAD_ARG`; a key beyond
+`SEDS_CRYPTO_SOFTWARE_KEY_SLOTS` (8) distinct ids returns `SEDS_SIZE_MISMATCH_ERROR`. Remove one
+key (it is wiped) or query the keyring with:
+
+```C
+bool removed = seds_crypto_remove_software_key(7);
+bool have_key = seds_crypto_software_key_registered(7);
+bool any_key = seds_crypto_software_available();
+bool can_seal = seds_crypto_available();      /* provider or key */
+bool have_cb = seds_crypto_provider_registered();
+```
+
+Python registers keys into the same keyring (`seds.crypto_register_software_key(7, key)`),
+so mixed C/Python processes and networks share key ids; see
+[binding parity](../binding-parity.md).
+
 For embedded Rust-only projects, implement `sedsnet::crypto::CryptographyProvider` directly and register
 it globally. This avoids exporting a C ABI when the whole firmware is Rust:
 
