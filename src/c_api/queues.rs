@@ -304,3 +304,34 @@ pub extern "C" fn seds_router_rx_packet_to_queue_from_side(
     };
     ok_or_status(router.rx_queue_from_side(pkt, side_id as usize))
 }
+
+/// Interrupt-safe RX enqueue of a packed frame: never takes the router state
+/// lock; the frame is handled by the next queue processing call. Returns a
+/// permission-denied status when this router has no ISR queue.
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_router_rx_packed_packet_to_queue_isr(
+    r: *mut SedsRouter,
+    bytes: *const u8,
+    len: usize,
+) -> i32 {
+    if r.is_null() || bytes.is_null() || len == 0 {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    ok_or_status(unsafe { &(*r).inner }.rx_packed_queue_isr(slice))
+}
+
+/// `seds_router_rx_packed_packet_to_queue_isr` with an explicit ingress side.
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_router_rx_packed_packet_to_queue_from_side_isr(
+    r: *mut SedsRouter,
+    side_id: u32,
+    bytes: *const u8,
+    len: usize,
+) -> i32 {
+    if r.is_null() || bytes.is_null() || len == 0 {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    ok_or_status(unsafe { &(*r).inner }.rx_packed_queue_from_side_isr(slice, side_id as usize))
+}

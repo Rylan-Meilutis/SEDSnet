@@ -137,6 +137,35 @@ pub extern "C" fn seds_compact_bundle_pack_budget(
     bundle.len() as i32
 }
 
+/// Verify a bundle and hand each rebuilt canonical frame to `each`, in order
+/// (a non-SEDS_OK return refuses that frame only). Returns how many frames
+/// `each` accepted, or a negative status for a malformed bundle.
+#[cfg(feature = "compact-bundle")]
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_compact_bundle_unpack(
+    bundle: *const u8,
+    len: usize,
+    each: CTransmit,
+    user: *mut c_void,
+) -> i32 {
+    let Some(each) = each else {
+        return status_from_err(TelemetryError::BadArg);
+    };
+    if bundle.is_null() || len == 0 {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    let bytes = unsafe { slice::from_raw_parts(bundle, len) };
+    let user_addr = user as usize;
+    let mut deliver = |frame: &[u8]| -> TelemetryResult<()> {
+        let code = each(frame.as_ptr(), frame.len(), user_addr as *mut c_void);
+        side_callback_result(code, "bundle frame refused")
+    };
+    match crate::wire_bundle::unpack_bundle(bytes, &mut deliver) {
+        Ok(count) => count.min(i32::MAX as usize) as i32,
+        Err(e) => status_from_err(e),
+    }
+}
+
 /// Transport priority of a canonical frame (0..=255, higher is more urgent),
 /// for ordering frames before bundling; negative when the frame is not a
 /// canonical frame of a known type.

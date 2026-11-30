@@ -541,6 +541,19 @@ SedsResult seds_router_resolve_hostname_address(SedsRouter * r,
                                                 const char * hostname,
                                                 size_t hostname_len,
                                                 uint32_t * out_address);
+/* Copy the hostname known for `address`; SEDS_BAD_ARG when unknown. String buffer contract as
+ * seds_router_export_topology: NULL/0 returns the size including the NUL. */
+int32_t seds_router_resolve_address_hostname(SedsRouter * r, uint32_t address, char * buf, size_t buf_len);
+/* Copy the router's sender id (hostname); same string buffer contract. */
+int32_t seds_router_sender_id(SedsRouter * r, char * buf, size_t buf_len);
+/* Copy the preferred discovery master ("" when topology-based election is in effect). */
+int32_t seds_router_preferred_discovery_master(SedsRouter * r, char * buf, size_t buf_len);
+/* Drop a peer now instead of waiting for its routes to expire. Returns how many pending
+ * end-to-end reliable frames it was retired from, or a negative SedsResult. */
+int32_t seds_router_forget_peer(SedsRouter * r, const char * hostname, size_t hostname_len);
+/* Broadcast a discovery topology / schema request. */
+SedsResult seds_router_request_topology(SedsRouter * r);
+SedsResult seds_router_request_schema(SedsRouter * r);
 SedsResult seds_router_bind_p2p_port(SedsRouter * r,
                                      uint16_t port,
                                      SedsP2pHandlerFn cb,
@@ -612,6 +625,40 @@ SedsResult seds_router_configure_timesync(
     uint64_t announce_interval_ms,
     uint64_t request_interval_ms
 );
+
+/**
+ * @brief seds_router_configure_timesync with every TimeSyncConfig field (same parameters as the
+ * Python Router.configure_timesync and Rust Router::set_timesync_config). Requires `timesync`.
+ */
+SedsResult seds_router_configure_timesync_ex(SedsRouter * r,
+                                             bool enabled,
+                                             uint32_t role,
+                                             uint64_t priority,
+                                             uint64_t source_timeout_ms,
+                                             uint64_t announce_interval_ms,
+                                             uint64_t request_interval_ms,
+                                             bool consumer_promotion_enabled,
+                                             uint32_t max_slew_ppm,
+                                             uint64_t step_threshold_ms,
+                                             uint32_t reference_slew_ppm);
+
+/**
+ * @brief Supply or refresh a named network-time source. Fields whose has_* flag is false are left
+ * to other sources; has_ttl == false keeps the source until
+ * seds_router_clear_network_time_source(). Requires `timesync`.
+ */
+SedsResult seds_router_update_network_time_source(SedsRouter * r,
+                                                  const char * source,
+                                                  size_t source_len,
+                                                  uint64_t priority,
+                                                  bool has_year, int32_t year,
+                                                  bool has_month, uint8_t month,
+                                                  bool has_day, uint8_t day,
+                                                  bool has_hour, uint8_t hour,
+                                                  bool has_minute, uint8_t minute,
+                                                  bool has_second, uint8_t second,
+                                                  bool has_nanosecond, uint32_t nanosecond,
+                                                  bool has_ttl, uint64_t ttl_ms);
 
 /**
  * @brief Time sync quality of this node (SEDSnet 4.4).
@@ -759,6 +806,10 @@ SedsResult seds_router_set_side_timesync_stamp_uncertainty(SedsRouter * r, uint3
  * existing request words while fresh (5 s); `valid = false` stops it.
  */
 SedsResult seds_router_set_utc_reference_offset(SedsRouter * r, bool valid, int64_t offset_us, uint32_t error_us);
+
+/* Remove every locally supplied network-time fragment / one named network-time source. */
+SedsResult seds_router_clear_local_network_time(SedsRouter * r);
+SedsResult seds_router_clear_network_time_source(SedsRouter * r, const char * source, size_t source_len);
 
 /**
  * @brief Complete one pending end-to-end reliable send by packet id (other proof
@@ -1070,6 +1121,10 @@ int32_t seds_compact_bundle_pack_budget(const uint8_t *base, const uint16_t *off
 /* Transport priority of a canonical frame (higher is more urgent), for
  * ordering waiting frames before bundling; negative when not canonical. */
 int32_t seds_frame_priority(const uint8_t *frame, size_t len);
+/* Verify a bundle and pass each rebuilt canonical frame to `each` in order; a non-SEDS_OK
+ * return refuses that frame only. Returns how many frames `each` accepted, or a negative
+ * status for a malformed bundle. */
+int32_t seds_compact_bundle_unpack(const uint8_t *bundle, size_t len, SedsTransmitFn each, void *user);
 #endif
 /* Allocation-free versioned queue accounting; required word count is16. */
 int32_t seds_router_copy_queue_counters(SedsRouter *r, uint32_t *words, size_t capacity);
@@ -1541,6 +1596,14 @@ SedsResult seds_router_receive_from_side(
 SedsResult seds_router_rx_packed_packet_to_queue_from_side(
     SedsRouter* r, uint32_t side_id, const uint8_t* bytes, size_t len);
 
+/** @brief Interrupt-safe enqueue of a packed frame (never takes the router state lock); handled by
+ * the next queue processing call. A permission-denied status means this router has no ISR queue. */
+SedsResult seds_router_rx_packed_packet_to_queue_isr(SedsRouter * r, const uint8_t * bytes, size_t len);
+SedsResult seds_router_rx_packed_packet_to_queue_from_side_isr(SedsRouter * r,
+                                                               uint32_t side_id,
+                                                               const uint8_t * bytes,
+                                                               size_t len);
+
 /** @brief Enqueue packet receive with explicit ingress side id. */
 SedsResult seds_router_rx_packet_to_queue_from_side(
     SedsRouter* r, uint32_t side_id, const SedsPacketView* view);
@@ -1944,6 +2007,10 @@ SedsResult seds_relay_process_all_queues(SedsRelay * r);
  * @brief Clear both RX and TX queues without processing.
  */
 SedsResult seds_relay_clear_queues(SedsRelay * r);
+SedsResult seds_relay_clear_rx_queue(SedsRelay * r);
+SedsResult seds_relay_clear_tx_queue(SedsRelay * r);
+/* Copy the relay's sender id; string buffer contract as seds_router_sender_id. */
+int32_t seds_relay_sender_id(SedsRelay * r, char * buf, size_t buf_len);
 
 /* --- Relay queue processing with time budget (ms) --- */
 

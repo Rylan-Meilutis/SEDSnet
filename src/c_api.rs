@@ -65,6 +65,7 @@ use crate::relay::{Relay, RelayConfig, RelaySideId, RelaySideOptions};
 #[cfg(feature = "compact-bundle")]
 mod compact_bundle;
 mod crypto;
+mod identity;
 mod json;
 mod logging;
 mod managed;
@@ -79,6 +80,8 @@ mod sides;
 mod stats;
 #[cfg(feature = "timesync")]
 mod timesync;
+#[cfg(feature = "timesync")]
+mod timesync_sources;
 mod types;
 mod util;
 
