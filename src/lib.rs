@@ -191,10 +191,11 @@ pub enum RouteSelectionMode {
     Failover = 2,
 }
 
+// Arguments are (type, max, min).
 impl_repr_i32_enum!(
     RouteSelectionMode,
-    RouteSelectionMode::Fanout as i32,
-    RouteSelectionMode::Failover as i32
+    RouteSelectionMode::Failover as i32,
+    RouteSelectionMode::Fanout as i32
 );
 
 // ============================================================================
