@@ -84,6 +84,7 @@ macro_rules! impl_py_vec_accessors {
     };
 }
 
+mod crypto;
 mod dicts;
 mod helpers;
 mod packet;
@@ -138,6 +139,7 @@ pub fn sedsnet(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(remove_endpoint_by_name_py, m)?)?;
     m.add_function(wrap_pyfunction!(remove_data_type_py, m)?)?;
     m.add_function(wrap_pyfunction!(remove_data_type_by_name_py, m)?)?;
+    crypto::add_crypto_api(m)?;
     wire::add_wire_api(m)?;
 
     let enum_mod = PyModule::import(py, "enum")?;
