@@ -530,3 +530,77 @@ fn high_side_ids_use_fec() {
     assert_eq!(repairs(&wire), 2);
     assert_eq!(p.sender.fec_side_stats(high).unwrap().repair_frames_sent, 2);
 }
+
+/// Receiver fed through the ISR entry: frames and repairs are queued raw in
+/// the ISR; the task-context drain records frames and rebuilds the lost one.
+fn isr_pair(lost_source: usize) -> (Arc<Router>, Arc<Router>, Arc<AtomicUsize>, Wire, usize) {
+    crate::tests::ensure_common_test_schema();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let now = Arc::new(AtomicU64::new(0));
+    let sender = Arc::new(Router::new_with_clock(
+        RouterConfig::new(Vec::new()),
+        clock(&now),
+    ));
+    let receiver = Arc::new(Router::new_with_clock(
+        RouterConfig::new(vec![sink(&hits)]),
+        clock(&now),
+    ));
+    let rx_side = receiver.add_side_packed_with_options(
+        "IN",
+        |_b: &[u8]| Ok(()),
+        RouterSideOptions::default(),
+    );
+    let wire: Wire = Arc::default();
+    let (rx, w) = (receiver.clone(), wire.clone());
+    let drop = lose_source(lost_source);
+    let count = AtomicUsize::new(0);
+    sender.add_side_packed_with_options(
+        "OUT",
+        move |b: &[u8]| {
+            w.lock().unwrap().push(b.to_vec());
+            let n = count.fetch_add(1, Ordering::SeqCst);
+            if !drop(n, b) {
+                rx.rx_packed_queue_from_side_isr(b, rx_side)?;
+            }
+            Ok(())
+        },
+        RouterSideOptions::default().with_fec(FecParams::new(4, 1, 0)),
+    );
+    (sender, receiver, hits, wire, rx_side)
+}
+
+#[test]
+fn isr_queued_frames_get_fec_in_task_context() {
+    // Lose the 6th frame (second block); the first block's repair arms the side.
+    let (sender, receiver, hits, wire, rx_side) = isr_pair(5);
+    for i in 0..8 {
+        send(&sender, i);
+        // Drain in task context after each packet, as a board's task loop does.
+        receiver.process_rx_queue_with_timeout(0).unwrap();
+    }
+    assert_eq!(repairs(&wire), 2);
+    assert_eq!(hits.load(Ordering::SeqCst), 8, "the lost frame was rebuilt");
+    let rx = receiver.fec_side_stats(rx_side).unwrap();
+    assert_eq!((rx.repair_frames_received, rx.recovered_frames), (2, 1));
+}
+
+#[test]
+fn isr_queue_drained_in_one_pass_still_recovers() {
+    // Everything sits in the ISR queue before one drain: repairs are queued at
+    // the lowest priority, so the block's frames are recorded first.
+    let (sender, receiver, hits, _wire, rx_side) = isr_pair(5);
+    for i in 0..4 {
+        send(&sender, i);
+    }
+    receiver.process_all_queues().unwrap();
+    for i in 4..8 {
+        send(&sender, i);
+    }
+    receiver.process_all_queues().unwrap();
+    receiver.process_all_queues().unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 8);
+    assert_eq!(
+        receiver.fec_side_stats(rx_side).unwrap().recovered_frames,
+        1
+    );
+}

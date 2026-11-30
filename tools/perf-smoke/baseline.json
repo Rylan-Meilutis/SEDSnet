@@ -763,13 +763,13 @@
       },
       "discovery.announce_tx": {
         "ops": 32,
-        "insns_per_op": 264843.47,
+        "insns_per_op": 264845.47,
         "allocs_per_op": 88.0,
         "bytes_per_op": 7629.0,
         "peak": 5537,
         "locks_per_op": 68.0,
         "clock_per_op": 26.0,
-        "max_insns": 264854
+        "max_insns": 264856
       },
       "discovery.announce_rx": {
         "ops": 32,
@@ -905,9 +905,9 @@
       }
     },
     "image": {
-      "flash": 392384,
+      "flash": 392488,
       "ram": 708,
-      "text": 355212,
+      "text": 355316,
       "rodata": 36040,
       "data": 108,
       "bss": 600
@@ -1070,13 +1070,13 @@
       },
       "discovery.announce_tx": {
         "ops": 32,
-        "insns_per_op": 266951.47,
+        "insns_per_op": 266953.47,
         "allocs_per_op": 88.0,
         "bytes_per_op": 7629.0,
         "peak": 5537,
         "locks_per_op": 68.0,
         "clock_per_op": 26.0,
-        "max_insns": 266962
+        "max_insns": 266964
       },
       "discovery.announce_rx": {
         "ops": 32,
@@ -1222,9 +1222,9 @@
       }
     },
     "image": {
-      "flash": 394008,
+      "flash": 394104,
       "ram": 708,
-      "text": 356068,
+      "text": 356164,
       "rodata": 36808,
       "data": 108,
       "bss": 600

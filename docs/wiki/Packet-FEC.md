@@ -126,6 +126,18 @@ router.fec_flush_side(radio, false, |repair| uart_write(repair))?; // true close
 Received bytes (bundles and repairs) go to `rx_packed_from_side` as usual; the
 router rebuilds lost bundles before unpacking them.
 
+**Every receive entry point gets FEC.** `rx_packed_from_side` and
+`rx_packed_queue_from_side` (C `seds_router_receive_packed_from_side`,
+`seds_router_rx_packed_packet_to_queue_from_side`) run it when the bytes
+arrive. The interrupt entry `rx_packed_queue_from_side_isr` (C
+`seds_router_rx_packed_packet_to_queue_from_side_isr`) does no FEC work in the
+interrupt: it queues a repair raw at the lowest priority (after the block's
+frames), and the task-context drain (`process_rx_queue*`,
+`process_all_queues*`, `periodic`) records the frames of sides whose peer
+sends repairs and consumes the repairs, re-queueing rebuilt frames. The ISR
+cost for ordinary frames is unchanged. The side-less ISR entry
+(`rx_packed_queue_isr`) cannot name a side, so it still refuses repairs.
+
 **Standalone codec** (`sedsnet::fec`): `FecEncoder::new(params)`,
 `protect(frame, now_ms) -> bool` (block full), `due(now_ms)`,
 `emit_repairs(send)` / `emit_repairs_split(max_frame, send)`,

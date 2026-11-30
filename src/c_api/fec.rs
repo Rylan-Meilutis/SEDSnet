@@ -647,3 +647,97 @@ mod tests {
         seds_router_free(r);
     }
 }
+
+#[cfg(test)]
+mod isr_tests {
+    use super::*;
+    use crate::config::DataEndpoint;
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    static HITS: AtomicUsize = AtomicUsize::new(0);
+    static WIRE: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+
+    extern "C" fn count(_bytes: *const u8, _len: usize, _user: *mut c_void) -> i32 {
+        HITS.fetch_add(1, Ordering::SeqCst);
+        0
+    }
+
+    extern "C" fn capture(bytes: *const u8, len: usize, _user: *mut c_void) -> i32 {
+        WIRE.lock()
+            .unwrap()
+            .push(unsafe { slice::from_raw_parts(bytes, len) }.to_vec());
+        0
+    }
+
+    /// C ISR entry: frames and repairs queued with
+    /// `seds_router_rx_packed_packet_to_queue_from_side_isr`, one frame lost,
+    /// rebuilt when `seds_router_process_rx_queue` drains in task context.
+    #[test]
+    fn c_isr_path_rebuilds_a_lost_frame() {
+        crate::tests::ensure_common_test_schema();
+        HITS.store(0, Ordering::SeqCst);
+        WIRE.lock().unwrap().clear();
+        let sd = DataEndpoint::named("SD_CARD");
+        let desc = SedsLocalEndpointDesc {
+            endpoint: sd.as_u32(),
+            packet_handler: None,
+            packed_handler: Some(count),
+            user: ptr::null_mut(),
+        };
+        let rx = seds_router_new(None, ptr::null_mut(), &desc, 1);
+        let rx_side =
+            seds_router_add_side_packed(rx, ptr::null(), 0, Some(capture), ptr::null_mut(), false);
+        let tx = seds_router_new(None, ptr::null_mut(), ptr::null(), 0);
+        let tx_side =
+            seds_router_add_side_packed(tx, ptr::null(), 0, Some(capture), ptr::null_mut(), false);
+        let params = SedsFecParams {
+            k: 4,
+            r: 1,
+            window: 0,
+            adaptive: false,
+            flush_ms: 0,
+        };
+        assert_eq!(seds_router_set_side_fec(tx, tx_side as u32, &params), 0);
+        for i in 0..8u32 {
+            let pkt = crate::packet::Packet::from_f32_slice(
+                crate::config::DataType::named("GPS_DATA"),
+                &[i as f32, 2.0, 3.0],
+                &[sd],
+                u64::from(i),
+            )
+            .unwrap();
+            unsafe { &(*tx).inner }.tx(pkt).unwrap();
+        }
+        let wire = core::mem::take(&mut *WIRE.lock().unwrap());
+        assert_eq!(wire.iter().filter(|f| crate::fec::is_repair(f)).count(), 2);
+        let mut sources = 0;
+        for f in &wire {
+            if !crate::fec::is_repair(f) {
+                sources += 1;
+                if sources == 6 {
+                    continue; // lost on the link
+                }
+            }
+            assert_eq!(
+                seds_router_rx_packed_packet_to_queue_from_side_isr(
+                    rx,
+                    rx_side as u32,
+                    f.as_ptr(),
+                    f.len()
+                ),
+                0
+            );
+            assert_eq!(seds_router_process_rx_queue(rx), 0);
+        }
+        assert_eq!(HITS.load(Ordering::SeqCst), 8);
+        let mut stats = SedsFecStats::from(FecStats::default());
+        assert_eq!(
+            seds_router_fec_side_stats(rx, rx_side as u32, &mut stats),
+            0
+        );
+        assert_eq!(stats.recovered_frames, 1);
+        seds_router_free(rx);
+        seds_router_free(tx);
+    }
+}

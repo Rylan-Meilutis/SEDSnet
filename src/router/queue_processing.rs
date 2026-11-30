@@ -463,14 +463,19 @@ impl Router {
         self.expire_side_chunks();
         let start = self.clock.now_ms();
         loop {
-            let item_opt = self
+            let isr_item = self
                 .isr_rx_queue
                 .as_ref()
-                .and_then(|queue| queue.pop_front().unwrap_or(None))
-                .or_else(|| {
-                    let mut st = self.state.lock();
-                    st.pop_received_fair()
-                });
+                .and_then(|queue| queue.pop_front().unwrap_or(None));
+            // Frames the ISR queued raw get their FEC ingest here, in task context.
+            #[cfg(feature = "fec")]
+            if isr_item.as_ref().is_some_and(|item| self.fec_isr_rx(item)) {
+                continue;
+            }
+            let item_opt = isr_item.or_else(|| {
+                let mut st = self.state.lock();
+                st.pop_received_fair()
+            });
             let Some(item) = item_opt else { break };
             self.process_rx_queue_item(item)?;
             if timeout_ms != 0 && self.clock.now_ms().wrapping_sub(start) >= timeout_ms as u64 {
@@ -492,11 +497,16 @@ impl Router {
     /// Process both transmit and receive queues for up to `timeout_ms` milliseconds.
     /// If `timeout_ms == 0`, drains both queues fully.
     fn process_one_queued_rx(&self) -> TelemetryResult<bool> {
-        let item = self
+        let isr_item = self
             .isr_rx_queue
             .as_ref()
-            .and_then(|queue| queue.pop_front().unwrap_or(None))
-            .or_else(|| self.state.lock().pop_received_fair());
+            .and_then(|queue| queue.pop_front().unwrap_or(None));
+        // Frames the ISR queued raw get their FEC ingest here, in task context.
+        #[cfg(feature = "fec")]
+        if isr_item.as_ref().is_some_and(|item| self.fec_isr_rx(item)) {
+            return Ok(true);
+        }
+        let item = isr_item.or_else(|| self.state.lock().pop_received_fair());
         let Some(item) = item else {
             return Ok(false);
         };

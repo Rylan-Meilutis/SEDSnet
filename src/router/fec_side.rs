@@ -347,6 +347,19 @@ impl Router {
         }
     }
 
+    /// An item the ISR entry (`rx_packed_queue_from_side_isr`) queued raw,
+    /// now dequeued in task context: sides whose peer sends repairs record
+    /// the frame, and a repair is consumed (rebuilt frames re-enter the
+    /// queued RX path). The ISR itself does no FEC work. Returns `true` when
+    /// the item was a repair.
+    #[inline(always)]
+    pub(super) fn fec_isr_rx(&self, item: &RouterRxItem) -> bool {
+        match (&item.src, &item.data) {
+            (Some(side), RouterItem::Packed(bytes)) => self.fec_rx(*side, bytes.as_ref(), true),
+            _ => false,
+        }
+    }
+
     /// Received side bytes before decoding. Returns `true` when `bytes` was a
     /// repair (consumed); rebuilt frames re-enter RX first (`queued` picks
     /// the queued RX path).

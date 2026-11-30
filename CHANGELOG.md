@@ -58,6 +58,10 @@ Migration:
     block.
   - Hop-reliable retransmissions are not protected (the simulation shows
     protecting them costs latency and airtime; see the docs).
+  - Every side receive entry runs FEC, including the interrupt entry
+    `rx_packed_queue_from_side_isr`: the ISR queues repairs raw (lowest
+    priority, no FEC work in the interrupt) and the task-context drain records
+    frames and rebuilds lost ones.
   - Rust: `Router`/`Relay` `set_side_fec`, `side_fec`, `fec_side_stats`,
     `set_side_fec_loss_hint`, `fec_protect_frame`, `fec_flush_side`; standalone
     `FecEncoder`/`FecDecoder`.

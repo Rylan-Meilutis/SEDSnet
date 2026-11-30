@@ -416,8 +416,8 @@ Measured on the perf-smoke Cortex-M4 image (QEMU icount, `opt-level = "z"`, fat 
 
 | | `embedded` (no FEC) | `+fec-xor` | `+fec` |
 |---|---|---|---|
-| Flash, library only | unchanged (8 B smaller than before FEC) | +6,088 B | +7,712 B (768 B GF tables) |
-| Flash, perf image with the `fec.*` scenarios | 383,048 B | 392,384 B | 394,008 B |
+| Flash, library only | unchanged (8 B smaller than before FEC) | about +6.2 KB | about +7.8 KB (768 B GF tables) |
+| Flash, perf image with the `fec.*` scenarios | 383,048 B | 392,488 B | 394,104 B |
 | Static RAM | 708 B | 708 B | 708 B (FEC state is heap, per side, on first use) |
 | Stack high water | 9,736 B | 9,776 B | 9,776 B |
 | `leaf.log_immediate`, no side sending repairs | 25,808.8 insns (unchanged) | +50 (+0.19 %) | +174 (+0.67 %) |
