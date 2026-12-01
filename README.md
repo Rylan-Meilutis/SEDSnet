@@ -220,6 +220,29 @@ frame rather than a fatal link error, so loss of the initial template frame heal
 
 ## Recent changelog milestones
 
+### Version 9.0.0 highlights
+
+- Breaking: packet FEC joins the wire standard. A side can send repair
+  frames (kinds `0x68`/`0x69`) after each block of frames so the receiver
+  rebuilds lost frames without a retransmission; discovery advertises it
+  with `LINK_CAPABILITY_FEC`. FEC is per side and off by default; turn it
+  on for lossy links (`FecParams::RADIO`). Cargo features `fec` (in
+  `default` and `python`) and `fec-xor` (one XOR repair, smallest); Rust,
+  C and Python APIs and cross-binding wire vectors.
+- Breaking: `SideOptions` gains a `fec` field when `fec` is built, and
+  `AdaptiveLinkStats` gains link-estimate fields; exhaustive struct
+  literals must add them.
+- Redundant paths to one node are scheduled per frame by earliest expected
+  delivery instead of a weighted round robin: light traffic stays on the
+  fastest path, bursts spill onto a slower one only when it delivers no
+  later, urgent frames go on every path, and Ordered streams, replays and
+  failover stay on working paths without duplicates.
+- `path-estimation` (implied by `std`, opt-in on embedded) measures link
+  latency, drain rate, loss and liveness; embedded nodes with two paths
+  enable it and declare their links with `set_side_link_estimate`.
+- Embedded builds without the new features are smaller and use fewer
+  instructions per frame than 8.1.0.
+
 ### Version 8.1.0 highlights
 
 - Wire format unchanged; Rust, C and Python API additions only.

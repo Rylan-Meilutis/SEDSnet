@@ -411,24 +411,27 @@ choose:
 | Ground station, hosts | default / `python` (full `fec`) | Reed-Solomon, up to 4 repairs per block |
 
 Measured on the perf-smoke Cortex-M4 image (QEMU icount, `opt-level = "z"`, fat LTO, Rust
-1.99.1). The default image is the gate every board starts from; `--mcu-features fec-xor` and
-`--mcu-features fec` are profiles with their own baseline sections:
+1.99.1, SEDSnet 9.0.0 with multipath scheduling, zstd's C sources built with GNU Tools for STM32
+14.3.rel1; CI's Arm GNU Toolchain 14.3.rel1 builds them 544 B smaller, and `baseline.json`
+holds the images on CI's toolchain). The default image is the gate every board starts from;
+`--mcu-features fec-xor` and `--mcu-features fec` are profiles with their own baseline sections:
 
 | | `embedded` (no FEC) | `+fec-xor` | `+fec` |
 |---|---|---|---|
-| Flash, library only | unchanged (8 B smaller than before FEC) | about +6.2 KB | about +7.8 KB (768 B GF tables) |
-| Flash, perf image with the `fec.*` scenarios | 383,048 B | 392,488 B | 394,104 B |
+| Flash, perf image with the `fec.*` scenarios | 382,616 B | 392,336 B (+9.7 KB) | 393,960 B (+11.3 KB, 768 B GF tables) |
 | Static RAM | 708 B | 708 B | 708 B (FEC state is heap, per side, on first use) |
-| Stack high water | 9,736 B | 9,776 B | 9,776 B |
-| `leaf.log_immediate`, no side sending repairs | 25,808.8 insns (unchanged) | +50 (+0.19 %) | +174 (+0.67 %) |
-| `leaf.rx_deliver` | 27,569.5 (unchanged) | +29 | +90 |
-| `fec.leaf_log_k2r1` (radio default over a serial side) | - | 28,341 (+9.8 %) | 28,499 (+10.4 %) |
-| `fec.leaf_log_k8r2` (k = 8, r = 2, split to 64-byte frames) | - | 27,493 (k8 r1) | 28,626 (+10.9 %) |
+| Stack high water | 9,872 B | 9,912 B | 9,912 B |
+| `leaf.log_immediate`, no side sending repairs | 25,594 insns | +47 (+0.18 %) | +171 (+0.67 %) |
+| `leaf.rx_deliver` | 27,575.5 | +32 | +92 |
+| `fec.leaf_log_k2r1` (radio default over a serial side) | - | 28,211 (+10.2 %) | 28,369 (+10.8 %) |
+| `fec.leaf_log_k8r2` (k = 8, r = 2, split to 64-byte frames) | - | 27,317 (k8 r1) | 28,490 (+11.3 %) |
 | `fec.encode48_r1` / `_r2`, per 48-byte frame | - | 864 / - | 901 / 1,784 |
 | `fec.rx48_k8_one_loss`, per frame | - | 1,574 | 1,630 |
 
-Instruction counts in the no-FEC build are identical to the build before FEC on every scenario:
-`SideOptions::fec` exists only with the feature and every hook compiles to nothing without it.
+Without the feature `SideOptions::fec` does not exist and every FEC hook compiles to nothing, so
+the no-FEC build's instruction counts carry no FEC cost. With the feature, each repair the router
+sends also counts in the side's multipath backlog model.
+
 Heap per FEC side: TX `r x (longest frame + 2) + 2k`, RX about `k + 4` recent frames.
 
 ### Embedded flash size

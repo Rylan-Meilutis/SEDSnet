@@ -1,39 +1,77 @@
 # Changelog
 
-## Unreleased
+## 9.0.0
 
-Planned as **9.0.0** (breaking): packet FEC becomes part of the SEDSnet wire
-standard. The embedded size work below changes neither the wire format nor
-the APIs.
+Major release: packet FEC becomes part of the SEDSnet wire standard, and
+redundant paths to one node are scheduled per frame by earliest expected
+delivery. The whole stack updates together; 8.x nodes are not expected to
+interoperate with 9.0 nodes on a side that uses FEC.
 
-### Breaking changes (9.0.0)
+### Breaking changes
 
-- New side-transport frame kinds `0x68` (FEC repair) and `0x69` (repair
-  piece), and discovery link capability bit `LINK_CAPABILITY_FEC`
-  (`0x0000_0080`). Protected frames are unchanged. A build without the `fec`
-  feature drops repair frames as unknown kinds; the whole stack updates
-  together, so 8.x nodes do not need to interoperate.
-- `SideOptions` (`RouterSideOptions`, `RelaySideOptions`) has a new public
-  field `fec: FecParams` when the `fec` feature is built (it is in `default`
-  and `python`). Exhaustive struct literals must add it.
+- Wire: new side-transport frame kinds `0x68` (FEC repair) and `0x69`
+  (repair piece), and discovery link capability bit `LINK_CAPABILITY_FEC`
+  (`0x0000_0080`). Protected frames themselves are unchanged. A build
+  without the `fec` feature drops repair frames as unknown kinds.
+- Rust: `SideOptions` (`RouterSideOptions`, `RelaySideOptions`) has a new
+  public field `fec: FecParams` when the `fec` feature is built (it is in
+  `default` and `python`). Exhaustive struct literals must add it.
+- Rust: `diagnostics::AdaptiveLinkStats` has new public fields
+  (`capacity_source`, `latency_us`, `latency_samples`, `loss_per_1024`,
+  `backlog_us`, `rx_gap_ms`, `last_rx_ms`, `health`); code that builds or
+  exhaustively destructures it must add them.
+- New Cargo features: `fec` (in `default` and `python`, opt-in on
+  `embedded`), `fec-xor` (implies `fec`) and `path-estimation` (implied by
+  `std`, opt-in on `embedded`). CMake: `SEDSNET_FEC`, `SEDSNET_FEC_XOR`,
+  `SEDSNET_PATH_ESTIMATION`.
 - C: `SEDS_LINK_CAPABILITY_PAYLOAD_COMPRESSION` and `SEDS_LINK_CAPABILITY_FEC`
-  join `SedsLinkCapabilityFlags`.
+  join `SedsLinkCapabilityFlags`; the runtime stats JSON gains per-side
+  link-estimate fields.
+- Behaviour: redundant discovered paths are no longer balanced by the
+  adaptive weighted round robin but scheduled per frame by earliest expected
+  delivery (see Changed). Frames whose end-to-end receipt contract names a
+  single destination are scheduled instead of copied to every candidate
+  path; end-to-end replays and released Ordered successors follow the
+  destination's current route plan instead of the side it was first
+  recorded on.
 
-Migration:
+### Migration
 
 - Rust: add `#[cfg(feature = "fec")] fec: sedsnet::fec::FecParams::OFF,` to
   `SideOptions { .. }` literals (or end them with `..Default::default()`).
   `SideOptions::with_fec` exists in every build and is ignored without the
   feature, so it needs no `cfg`.
-- Embedded boards: nothing to do on the flight computer and CAN-only boards
-  (FEC stays compiled out: same instructions, 8 B less flash). The RF board
-  opts in with `fec-xor` (CMake `SEDSNET_FEC_XOR=ON`) and sets
-  `FecParams::RADIO` on its radio side; its bundle writer calls
-  `seds_router_fec_protect_frame` after each bundle and
-  `seds_router_fec_flush_side` at the end of its turn. The ground station
-  (host build, full `fec`) does the same on its radio side.
+- Embedded boards reachable over more than one path (for example a wired
+  link and a radio): enable `path-estimation` (CMake
+  `SEDSNET_PATH_ESTIMATION=ON`, about 3.5 KB of flash) and declare each
+  link's rate and one-way latency with `set_side_link_estimate`
+  (`seds_router_set_side_link_estimate`), at least for radio links. Boards
+  with a single path need neither.
+- FEC is per side and only on lossy links (radios): build the radio node
+  with `fec-xor` (CMake `SEDSNET_FEC_XOR=ON`, one XOR repair per block,
+  smallest) or `fec` (`SEDSNET_FEC=ON`, up to four Reed-Solomon repairs;
+  host builds always have it) and set `FecParams::RADIO` (C
+  `seds_router_set_side_fec`) on the radio side. CAN, wired UART and TCP
+  sides keep the default of no repairs, and nodes without a lossy side keep
+  FEC compiled out.
+- A writer that sends its own air units (compact bundles) calls
+  `fec_protect_frame` (`seds_router_fec_protect_frame`) after each frame it
+  writes and `fec_flush_side` (`seds_router_fec_flush_side`) at the end of
+  its turn; the router protects the frames it hands a packed side itself.
 - C code that uses the FEC API guards it with `SEDS_ENABLE_FEC`, which the
   CMake interface defines when the library has the feature.
+
+### Known limitations
+
+- With learned (undeclared) link estimates and a large static schema,
+  Ordered failover between two paths can still lose frames. Declare radio
+  links with `set_side_link_estimate`.
+- A receiver recognises a late copy of a reliable end-to-end frame over the
+  senders' re-send window in `E2E_RX_SEEN_SLOTS` entries (32 by default).
+  An Unordered reliable stream fast enough to outrun them during a failover
+  between two paths (about 20 frames/s and up in the two-path simulation)
+  can see a late copy delivered twice; raise `E2E_RX_SEEN_SLOTS` on such
+  receivers.
 
 ### Added
 
@@ -81,7 +119,25 @@ Migration:
   - perf-smoke: `--mcu-features fec-xor` and `--mcu-features fec` profiles
     with their own baseline sections (`mcu[fec-xor]`, `mcu[fec]`) and `fec.*`
     scenarios; `--update` with `--mcu-features` rewrites only that section.
-    The default embedded image gate is unchanged.
+- `Router::set_side_link_estimate(side, rate_bps, latency_us)` / `Relay::set_side_link_estimate`,
+  C `seds_router_set_side_link_estimate` / `seds_relay_set_side_link_estimate`, Python
+  `set_side_link_estimate` (Router and Relay): declare a side's serialization rate and
+  one-way latency (0 leaves either to learning).
+- Runtime stats `adaptive` per side: `capacity_source`, `latency_us`, `latency_samples`,
+  `loss_per_1024`, `backlog_us`, `rx_gap_ms`, `last_rx_ms`, `health` (Rust
+  `AdaptiveLinkStats`, C runtime stats JSON, Python dict).
+- Hosted builds: `export_destination_paths()` (Router and Relay; C
+  `seds_*_export_destination_paths[_len]`, `[]` without std; Python) reports one-way
+  latency to individual boards over each first-hop side from end-to-end receipts and
+  time-sync exchanges, with the first hop's capacity estimate (bounded to 64 rows).
+- Cargo feature `path-estimation` (CMake `SEDSNET_PATH_ESTIMATION`, build.py
+  `--features path-estimation`).
+- `src/tests/multipath_sim.rs`: a two-router umbilical-plus-radio simulation reporting path
+  use, latency percentiles, head-of-line stall, throughput, failover gap and duplicate
+  deliveries (`cargo test --lib multipath_sim::report -- --ignored --nocapture`), with
+  regression tests for Ordered bursts and failover, Unordered failover, urgent frames under
+  Ordered failover load, and FEC on a lossy radio under failover (Ordered and Unordered
+  streams: no duplicates, lost radio frames rebuilt, urgent frames still fastest).
 
 ### Changed
 
@@ -115,7 +171,21 @@ Migration:
   non-blocking handler's lower-bound rate (perf smoke: 180-590 fewer Cortex-M4
   instructions per transmit-path operation, receive and idle paths unchanged, image
   424 bytes smaller; each side's link record grows 8 bytes). Enabling
-  `path-estimation` on embedded costs about 2.5 KB of flash.
+  `path-estimation` on embedded costs about 3.5 KB of flash.
+- Embedded cost against 8.1.0 (perf-smoke Cortex-M4 image, same toolchain): the
+  default `embedded` image is 4.3 KB smaller (386,920 -> 382,616 B) and takes about
+  230-480 fewer instructions per transmit-path operation (`leaf.log_immediate` 25,822 ->
+  25,594, `relay.forward_reliable` 145,516 -> 145,035), receive and idle paths within
+  0.1 %. `path-estimation` adds 3.5 KB, `fec-xor` 9.7 KB and `fec` 11.3 KB of flash over
+  the default image; a side without repairs costs `fec-xor` +47 and `fec` +171
+  instructions per logged frame. The perf-smoke baseline takes these numbers (images on
+  CI's Arm GNU Toolchain 14.3.rel1, which builds zstd 544 B smaller than GNU Tools for
+  STM32 14.3.rel1).
+- With FEC and multipath scheduling together, each repair the router sends
+  on a side counts in that side's modelled backlog, so the scheduler does not
+  keep assigning frames to a radio busy with repairs (two-path simulation,
+  radio losing 10 %, umbilical out 3 s, 10 Hz Unordered stream: p50 768 ms ->
+  9 ms, p95 2.1 s -> 0.8 s).
 
 ### Fixed
 
@@ -155,27 +225,6 @@ the two-path simulation (`multipath_sim::report`, declared links unless noted):
   else the best other live one, but not onto a path already backlogged more than 50 ms.
 - Urgent-class frames also go on paths judged down (a backup radio whose peer is merely quiet
   looks down), so an urgent frame is never left only on a failed path.
-
-### Added
-
-- `Router::set_side_link_estimate(side, rate_bps, latency_us)` / `Relay::set_side_link_estimate`,
-  C `seds_router_set_side_link_estimate` / `seds_relay_set_side_link_estimate`, Python
-  `set_side_link_estimate` (Router and Relay): declare a side's serialization rate and
-  one-way latency (0 leaves either to learning).
-- Runtime stats `adaptive` per side: `capacity_source`, `latency_us`, `latency_samples`,
-  `loss_per_1024`, `backlog_us`, `rx_gap_ms`, `last_rx_ms`, `health` (Rust
-  `AdaptiveLinkStats`, C runtime stats JSON, Python dict).
-- Hosted builds: `export_destination_paths()` (Router and Relay; C
-  `seds_*_export_destination_paths[_len]`, `[]` without std; Python) reports one-way
-  latency to individual boards over each first-hop side from end-to-end receipts and
-  time-sync exchanges, with the first hop's capacity estimate (bounded to 64 rows).
-- Cargo feature `path-estimation` (CMake `SEDSNET_PATH_ESTIMATION`, build.py
-  `--features path-estimation`).
-- `src/tests/multipath_sim.rs`: a two-router umbilical-plus-radio simulation reporting path
-  use, latency percentiles, head-of-line stall, throughput, failover gap and duplicate
-  deliveries (`cargo test --lib multipath_sim::report -- --ignored --nocapture`), with
-  regression tests for Ordered bursts and failover, Unordered failover, and urgent frames under
-  Ordered failover load.
 
 ## 8.1.0
 
