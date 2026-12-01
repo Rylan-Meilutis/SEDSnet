@@ -50,6 +50,16 @@ struct LinkState {
     sent: u64,
     /// Data-type frames handed to this link: (sim ms, seq).
     data_frames: Vec<(u64, u64)>,
+    /// Frames lost per 1000 while up (deterministic, by frame count).
+    loss_permille: u64,
+}
+
+/// Deterministic per-frame loss draw: a hash of the link's frame count.
+fn loss_draw(n: u64) -> u64 {
+    let mut x = n.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (x ^ (x >> 31)) % 1_000
 }
 
 struct Link {
@@ -202,7 +212,8 @@ impl Sim {
                             let seq = u64::from_le_bytes(pkt.payload()[..8].try_into().unwrap());
                             st.data_frames.push((now_us / 1_000, seq));
                         }
-                        let lost = !st.up;
+                        let lost = !st.up
+                            || (st.loss_permille != 0 && loss_draw(st.sent) < st.loss_permille);
                         if !lost {
                             st.flight
                                 .push((depart, depart + spec.latency_us, bytes.to_vec()));
@@ -240,6 +251,14 @@ impl Sim {
     pub(crate) fn set_up(&self, path: usize, up: bool) {
         for links in &self.links {
             links[path].state.lock().unwrap().up = up;
+        }
+    }
+
+    /// Both directions of `path` lose `permille` of their frames while up.
+    #[cfg(feature = "fec")]
+    pub(crate) fn set_loss(&self, path: usize, permille: u64) {
+        for links in &self.links {
+            links[path].state.lock().unwrap().loss_permille = permille;
         }
     }
 
@@ -618,6 +637,12 @@ pub(crate) fn scenario_urgent_ordered_failover(tag: &str, declare: bool) -> (Met
         sim.declare_links();
     }
     sim.warm_up();
+    run_urgent_failover(&mut sim, 4, 100)
+}
+
+/// The urgent-under-failover load on a prepared, warmed-up `sim`: `burst`
+/// stream frames every `every_ms`.
+fn run_urgent_failover(sim: &mut Sim, burst: usize, every_ms: u64) -> (Metrics, Metrics) {
     let start = sim.now_ms();
     for i in 0..9_000u64 {
         if i == 2_000 {
@@ -626,8 +651,8 @@ pub(crate) fn scenario_urgent_ordered_failover(tag: &str, declare: bool) -> (Met
         if i == 5_000 {
             sim.set_up(0, true);
         }
-        if i % 100 == 0 {
-            for _ in 0..4 {
+        if i % every_ms == 0 {
+            for _ in 0..burst {
                 sim.publish(sim.data_ty);
             }
         }
@@ -637,10 +662,35 @@ pub(crate) fn scenario_urgent_ordered_failover(tag: &str, declare: bool) -> (Met
         sim.step();
     }
     sim.run_ms(5_000);
-    let mut urgent = metrics(&sim, sim.urgent_ty, start);
+    let mut urgent = metrics(sim, sim.urgent_ty, start);
     urgent.fast_frames = 0;
     urgent.slow_frames = 0;
-    (urgent, metrics(&sim, sim.data_ty, start))
+    (urgent, metrics(sim, sim.data_ty, start))
+}
+
+/// Packet FEC on the radio of both nodes while the radio loses `loss_permille`
+/// of its frames, under the urgent-under-failover load with a `mode` stream
+/// (declared links): `(urgent, stream, receiver's radio FEC stats)`.
+#[cfg(feature = "fec")]
+pub(crate) fn scenario_fec_lossy_radio_failover(
+    mode: crate::ReliableMode,
+    tag: &str,
+    loss_permille: u64,
+    burst: usize,
+    every_ms: u64,
+) -> (Metrics, Metrics, crate::fec::FecStats) {
+    let mut sim = Sim::new(tag, mode, FAST, SLOW);
+    sim.declare_links();
+    for node in 0..2 {
+        sim.nodes[node]
+            .set_side_fec(sim.sides[node][1], crate::fec::FecParams::RADIO)
+            .unwrap();
+    }
+    sim.set_loss(1, loss_permille);
+    sim.warm_up();
+    let (urgent, stream) = run_urgent_failover(&mut sim, burst, every_ms);
+    let stats = sim.nodes[1].fec_side_stats(sim.sides[1][1]).unwrap();
+    (urgent, stream, stats)
 }
 
 fn run_case(scenario: &str, mode: crate::ReliableMode, declare: bool) {
@@ -837,6 +887,54 @@ mod regressions {
             },
         );
     }
+}
+
+/// Packet FEC and multipath scheduling together: both nodes protect their
+/// radio side (`FecParams::RADIO`), the radio loses 10 % of its frames, and the
+/// umbilical dies for 3 s under an Ordered or Unordered stream plus urgent
+/// commands. Every stream frame arrives once (Ordered: in order), the
+/// receiver rebuilds lost radio frames from repairs, and urgent frames keep
+/// the lowest latency.
+#[cfg(feature = "fec")]
+#[test]
+fn fec_on_lossy_radio_with_multipath_failover() {
+    isolated("fec_on_lossy_radio_with_multipath_failover", || {
+        // Ordered: 4-frame bursts every 100 ms; Unordered: 10 Hz (faster
+        // Unordered streams outrun the receiver's E2E_RX_SEEN_SLOTS duplicate
+        // window after a failover, with or without FEC).
+        for (mode, burst, every_ms) in [
+            (crate::ReliableMode::Ordered, 4, 100),
+            (crate::ReliableMode::Unordered, 1, 100),
+        ] {
+            let tag = format!("FEC_MP_{mode:?}");
+            let (urgent, stream, fec) =
+                scenario_fec_lossy_radio_failover(mode, &tag, 100, burst, every_ms);
+            report(&format!("fec/urgent/{mode:?}"), &urgent);
+            report(&format!("fec/stream/{mode:?}"), &stream);
+            println!("MPSIM fec/{mode:?} receiver radio {fec:?}");
+            assert_eq!(stream.delivered, stream.published, "{mode:?} {stream:?}");
+            assert_eq!(stream.duplicates, 0, "{mode:?} {stream:?}");
+            assert_eq!(urgent.duplicates, 0, "{mode:?} {urgent:?}");
+            if mode == crate::ReliableMode::Ordered {
+                assert_eq!(stream.out_of_order, 0, "{stream:?}");
+            }
+            assert!(fec.repair_frames_received > 0, "{mode:?} {fec:?}");
+            assert!(fec.recovered_frames > 0, "{mode:?} {fec:?}");
+            // Urgent frames go on every path: the umbilical while it is up,
+            // the lossy radio (with its repairs) while it is down.
+            // Best effort: FEC rebuilds most frames the radio loses.
+            assert!(urgent.delivered * 10 >= urgent.published * 9, "{urgent:?}");
+            assert!(urgent.p50_ms <= 20, "{mode:?} {urgent:?}");
+            assert!(
+                urgent.p50_ms <= stream.p50_ms,
+                "{mode:?} {urgent:?} {stream:?}"
+            );
+            assert!(
+                urgent.p95_ms <= stream.p95_ms,
+                "{mode:?} {urgent:?} {stream:?}"
+            );
+        }
+    });
 }
 
 /// Reliable traffic over both links teaches the sender each link's one-way

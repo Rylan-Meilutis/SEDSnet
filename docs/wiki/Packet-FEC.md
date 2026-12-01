@@ -258,6 +258,18 @@ r = 1, 160-byte turn bundles) protecting retransmissions:
 End-to-end retransmissions are new transmissions on each hop and are
 protected like any frame.
 
+## Redundant paths
+
+On a node that reaches a peer over two paths (for example a wired link and
+a radio), FEC applies per side: only the side with FEC sends repairs. The
+multipath scheduler counts each repair the router sends in that side's
+modelled backlog, so it does not keep assigning frames to a radio that is
+busy with repairs. End-to-end replays take the destination's current route
+plan and, on a side with FEC, are protected like any first transmission;
+hop-reliable retransmissions stay unprotected. Repairs a compact-bundle
+writer sends itself (`fec_protect_frame`, `fec_flush_side`) bypass the
+router and are not counted.
+
 ## Loss simulation
 
 `cargo run --release --example fec_sim` runs the real codec in an event

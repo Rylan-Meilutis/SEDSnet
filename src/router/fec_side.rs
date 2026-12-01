@@ -295,8 +295,18 @@ impl Router {
             state.protect(params, bytes, now, max_frame, &mut repairs);
         }
         for repair in &repairs {
-            let _ = Self::fec_send_raw(handler, repair, priority);
+            if Self::fec_send_raw(handler, repair, priority).is_ok() {
+                self.fec_note_repair_sent(side, repair.len());
+            }
         }
+    }
+
+    /// A repair left on `side`: it occupies the link like any frame, so the
+    /// multipath scheduler's model of the side's backlog includes it.
+    fn fec_note_repair_sent(&self, side: RouterSideId, bytes: usize) {
+        let now = self.clock.now_ms();
+        let mut st = self.state.lock();
+        Self::record_side_tx_sample_locked(&mut st, side, bytes, now, now);
     }
 
     fn fec_send_raw(
@@ -322,12 +332,13 @@ impl Router {
     #[inline(never)]
     fn fec_flush_due_slow(&self) {
         let now = self.clock.now_ms();
-        let mut sends: Vec<(RouterTxHandlerFn, Repairs)> = Vec::new();
+        let mut sends: Vec<(RouterSideId, RouterTxHandlerFn, Repairs)> = Vec::new();
         {
             let mut guard = self.state.lock();
             let st = &mut *guard;
-            for (side, state) in st.fec.iter_mut() {
-                let Some(Some(side)) = st.sides.get(*side) else {
+            for (side_id, state) in st.fec.iter_mut() {
+                let side_id = *side_id;
+                let Some(Some(side)) = st.sides.get(side_id) else {
                     continue;
                 };
                 if side.opts.compact_bundle {
@@ -336,13 +347,15 @@ impl Router {
                 let mut repairs = Repairs::new();
                 state.flush(now, false, side.opts.max_frame_bytes, &mut repairs);
                 if !repairs.is_empty() {
-                    sends.push((side.tx_handler.clone(), repairs));
+                    sends.push((side_id, side.tx_handler.clone(), repairs));
                 }
             }
         }
-        for (handler, repairs) in &sends {
+        for (side, handler, repairs) in &sends {
             for repair in repairs {
-                let _ = Self::fec_send_raw(handler, repair, 0);
+                if Self::fec_send_raw(handler, repair, 0).is_ok() {
+                    self.fec_note_repair_sent(*side, repair.len());
+                }
             }
         }
     }
