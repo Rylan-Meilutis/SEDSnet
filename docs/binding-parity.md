@@ -98,6 +98,7 @@ non-zero.
 | ISR-safe enqueue | `rx_packed_queue_isr`, `rx_packed_queue_from_side_isr` | `seds_router_rx_packed_packet_to_queue[_from_side]_isr` **added** | n/a: Python has no interrupt context (use `receive_packed_queue`) |
 | Queued work / counters | `has_queued_work`, `queue_counters`, `memory_counters` | yes | **added** |
 | Reliable pending / complete / exhausted | `export_reliable_pending_stats`, `complete_reliable`, `take_exhausted_reliable` | `seds_router_copy_reliable_pending`, `seds_router_complete_reliable` | `reliable_pending`, `complete_reliable`, `take_exhausted_reliable` **added** |
+| Anti-replay (duplicate suppression by origin) | `export_runtime_stats().reliable.anti_replay`, `router::set_boot_entropy`, `Packet::reliable_origin` | runtime stats JSON `reliable.anti_replay`, `seds_set_boot_entropy` **added** | `export_runtime_stats()["reliable"]["anti_replay"]`, `set_boot_entropy` **added** |
 | Relayed frame already satisfied | `relayed_frame_satisfied` | yes | **added** |
 | Log bytes / f32 / typed / string | `log`, `log_ts`, `log_queue*` | `seds_router_log_*` | `log_bytes`, `log_f32`, `log`, `log_string` **added** |
 

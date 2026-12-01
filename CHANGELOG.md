@@ -27,6 +27,16 @@ interoperate with 9.0 nodes on a side that uses FEC.
 - C: `SEDS_LINK_CAPABILITY_PAYLOAD_COMPRESSION` and `SEDS_LINK_CAPABILITY_FEC`
   join `SedsLinkCapabilityFlags`; the runtime stats JSON gains per-side
   link-estimate fields.
+- Wire: the reliable header of every reliable application frame a router
+  originates carries its origin (reliable-header flag `0x10`, then the
+  originating router's boot epoch and a per-router origin sequence, `u16`
+  LE each: 4 bytes). Receivers suppress duplicates with it (see Fixed). An
+  8.x decoder rejects the flag ("reliable header flags").
+- Rust: `diagnostics::ReliableRuntimeStats` has a new public field
+  `anti_replay: AntiReplayStats`; code that builds or exhaustively
+  destructures it must add it. `Packet::data_size` is now the payload
+  length itself (the cached field it returned is gone; they were always
+  equal).
 - Behaviour: redundant discovered paths are no longer balanced by the
   adaptive weighted round robin but scheduled per frame by earliest expected
   delivery (see Changed). Frames whose end-to-end receipt contract names a
@@ -47,6 +57,11 @@ interoperate with 9.0 nodes on a side that uses FEC.
   link's rate and one-way latency with `set_side_link_estimate`
   (`seds_router_set_side_link_estimate`), at least for radio links. Boards
   with a single path need neither.
+- Embedded boards: call `set_boot_entropy` (`seds_set_boot_entropy`) before
+  creating routers with a hardware RNG value, ADC noise or a boot counter
+  kept in flash. It seeds the boot epoch receivers use to tell a restarted
+  board from late copies of its earlier frames; host builds draw it from the
+  OS and need nothing.
 - FEC is per side and only on lossy links (radios): build the radio node
   with `fec-xor` (CMake `SEDSNET_FEC_XOR=ON`, one XOR repair per block,
   smallest) or `fec` (`SEDSNET_FEC=ON`, up to four Reed-Solomon repairs;
@@ -66,15 +81,36 @@ interoperate with 9.0 nodes on a side that uses FEC.
 - With learned (undeclared) link estimates and a large static schema,
   Ordered failover between two paths can still lose frames. Declare radio
   links with `set_side_link_estimate`.
-- A receiver recognises a late copy of a reliable end-to-end frame over the
-  senders' re-send window in `E2E_RX_SEEN_SLOTS` entries (32 by default).
-  An Unordered reliable stream fast enough to outrun them during a failover
-  between two paths (about 20 frames/s and up in the two-path simulation)
-  can see a late copy delivered twice; raise `E2E_RX_SEEN_SLOTS` on such
-  receivers.
+- Best-effort urgent frames (no origin) are still recognised by packet ID
+  in the recent-ID cache (`MAX_RECENT_RX_IDS`): with learned link estimates
+  a copy sent on the path judged down can outlive it and be delivered again
+  (as in 8.x; urgent handlers such as ABORT are idempotent). Make a command
+  reliable to have every copy suppressed by its origin.
 
 ### Added
 
+- Anti-replay windows for reliable application frames: per source, the
+  highest origin sequence accepted and a ring bitmap of the
+  `RX_REPLAY_WINDOW` before it (as in IPsec/DTLS; RFC 6479). A copy whose
+  bit is set is a duplicate (receipted, not delivered); one below the window
+  or from the source's previous boot epoch is stale (dropped without a
+  receipt); a new epoch restarts the source's window. Build-time constants
+  `RX_REPLAY_PEERS` (64 host, 8 embedded), `RX_REPLAY_WINDOW` (4096 host,
+  512 embedded; a power of two) and `RX_REPLAY_IDLE_MS` (30000), set with
+  `build.py --env` or CMake `SEDSNET_ENV_<KEY>`. RAM: `RX_REPLAY_WINDOW / 8 +
+  24` bytes per tracked source (88 bytes embedded, up to 704 bytes; 536
+  bytes host), allocated as sources appear. About 3.1 KB of flash on the
+  default embedded image; `Packet` keeps its size (the origin replaces the
+  cached payload length). Embedded per-operation instructions against 8.1.0+
+  the 9.0 changes before it (perf-smoke, Cortex-M4): reliable forwarding
+  0.9 % fewer, best-effort logging and receive 0.1 to 0.8 % more, reliable
+  send and ACK 0.9 % more, saturated queue admission 1.7 % more.
+- `router::set_boot_entropy` (C `seds_set_boot_entropy`, Python
+  `set_boot_entropy`), `Packet::reliable_origin` and
+  `wire_format::ReliableOrigin`; runtime stats `reliable.anti_replay`
+  (own `origin_epoch`, tracked `sources`, `duplicates`, `stale`,
+  `deferred`, `restarts`, `forgotten`) in Rust, the C runtime stats JSON and
+  Python.
 - Packet FEC (`sedsnet::fec`, features `fec` and `fec-xor`): a side sends `r`
   repair frames after every block of `k` frames, and a receiver rebuilds up to
   `r` lost frames per block without a retransmission. Systematic Cauchy
@@ -188,6 +224,22 @@ interoperate with 9.0 nodes on a side that uses FEC.
   9 ms, p95 2.1 s -> 0.8 s).
 
 ### Fixed
+
+- Reliable frames are delivered once however late a copy arrives. The
+  receiver used to recognise copies of reliable end-to-end frames in a
+  32-entry recently-seen window (`E2E_RX_SEEN_SLOTS`), which a stream of
+  about 20 frames/s outran while failing over between two paths. Each copy
+  now carries the frame's origin and is judged by its source's anti-replay
+  window. Two-path simulation, umbilical out 2 s with urgent commands
+  (`multipath_sim::regressions::fast_streams_fail_over_without_duplicates`):
+
+  | Unordered stream | before (declared / learned links) | after |
+  | --- | --- | --- |
+  | 4-frame bursts at 10 Hz | 25 / 83 duplicates | 0 / 0 |
+  | 40 Hz | 21 / 33 duplicates, 351/360 delivered learned | 0 / 0, 358/360 learned |
+
+  Ordered streams stay at 0. The FEC failover test now runs its Unordered
+  stream at 40 Hz (was held at 10 Hz by this limit).
 
 Reliable delivery over redundant paths (umbilical plus radio to the same board). Before/after in
 the two-path simulation (`multipath_sim::report`, declared links unless noted):

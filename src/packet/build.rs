@@ -91,7 +91,6 @@ impl Packet {
 
         Ok(Self {
             ty,
-            data_size: payload.len(),
             sender: sender.into(),
             endpoints: Arc::<[DataEndpoint]>::from(endpoints),
             timestamp,
@@ -100,6 +99,7 @@ impl Packet {
             payload: StandardSmallPayload::from_arc(payload),
             wire_shape,
             wire_target_senders: (!wire_target_senders.is_empty()).then_some(wire_target_senders),
+            origin: Default::default(),
         })
     }
 
@@ -123,7 +123,6 @@ impl Packet {
         Self::validate_payload_against_element(element, &payload)?;
         Ok(Self {
             ty,
-            data_size: payload.len(),
             sender,
             endpoints,
             timestamp,
@@ -132,6 +131,7 @@ impl Packet {
             payload,
             wire_shape,
             wire_target_senders,
+            origin: Default::default(),
         })
     }
 

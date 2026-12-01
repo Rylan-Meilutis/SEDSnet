@@ -96,7 +96,8 @@ The concrete discovery and router-internal payload layouts are documented in
 3) Packet ID is computed for dedupe (unreliable / unsequenced frames).
     - Packed bytes use `packet_id_from_wire` when possible.
     - If wire parsing fails, raw bytes are hashed as fallback.
-4) Recent‑ID cache drops duplicates.
+4) Duplicates are dropped: reliable application frames by their source's anti-replay window
+   (see "Duplicate suppression"), other frames by the recent‑ID cache.
 5) Local handlers are invoked with retries.
 6) Built-in discovery packets are learned internally when enabled.
 7) Packets that require remote forwarding are forwarded according to the active route rules, the
@@ -284,6 +285,48 @@ same budget model for its RX/TX/replay queues, recent IDs, reliable buffers, and
 topology. Schema admission reclaims queued packets in priority order before refusing an update.
 Existing routes are never eviction victims of incoming traffic; oversized metadata changes
 are refused transactionally. Silent-peer expiry and explicit leave messages still remove routes.
+
+## Duplicate suppression
+
+Reliable application frames carry their origin (originating router's boot epoch and origin
+sequence; see Wire Format, "Reliable header"). Every copy of a frame has the same origin: the
+copy on each redundant path, hop retransmits, end-to-end replays, released Ordered successors.
+A receiver keeps one anti-replay window per source address (as in IPsec/DTLS):
+
+- the highest origin sequence accepted from the source and a ring bitmap (RFC 6479) of the
+  `RX_REPLAY_WINDOW` sequences at and below it, moving in 64-frame blocks, so between
+  `RX_REPLAY_WINDOW - 63` and `RX_REPLAY_WINDOW` of them are tracked. Sequences are 16 bits,
+  1..=65535 then 1 again, compared with serial-number arithmetic: a copy would have to be
+  32768 of its source's frames late to be misjudged, minutes at any rate SEDSnet carries;
+- a sequence whose bit is set is a **duplicate**: not delivered again, but receipted as before,
+  so a sender that missed the receipt stops retrying;
+- a sequence below the window floor is **stale**: dropped without delivery and without a
+  receipt. It is either a copy of a frame accepted long ago or a frame the sender has already
+  resolved: the window covers `RX_REPLAY_WINDOW` frames the source originated after it (to any
+  destination), far longer than the reliable retry lifetime (12 retries x 400 ms plus margin,
+  about 6 s at the GS; 512 frames is 50 frames/s for 10 s, 4096 is 400 frames/s). A sender that
+  has not seen a receipt within its retries reports the frame exhausted, as for any lost frame;
+- a new boot epoch means the source restarted: its window starts again from that frame. Frames
+  from the epoch before are stale. Host routers draw the epoch from the OS; embedded boards
+  should call `set_boot_entropy` (`seds_set_boot_entropy`) with a hardware RNG value or a boot
+  counter before creating routers, so an identical reboot cannot reuse an epoch;
+- up to `RX_REPLAY_PEERS` sources are tracked (windows allocated as sources appear). A source
+  silent for `RX_REPLAY_IDLE_MS` (30 s) may be forgotten to make room; a source arriving while
+  every window belongs to a source heard more recently waits (its frames are not receipted, so
+  its sender retries) rather than evicting a window a late copy may still need;
+- a frame whose local handling failed is un-marked, so its re-send is accepted.
+
+Memory: `RX_REPLAY_WINDOW / 8 + 24` bytes per tracked source: 88 bytes on embedded (window 512,
+up to 8 sources, at most 704 bytes), 536 bytes on hosts (window 4096, up to 64 sources). All
+three limits are build-time constants (`RX_REPLAY_PEERS`, `RX_REPLAY_WINDOW`,
+`RX_REPLAY_IDLE_MS`; `build.py --env`, CMake `SEDSNET_ENV_<KEY>`). `export_runtime_stats()`
+reports `reliable.anti_replay` (own epoch, tracked sources, duplicates, stale, deferred,
+restarts, forgotten) in Rust, the C runtime stats JSON and Python.
+
+Frames without an origin (best-effort types, internal control types, frames an application packs
+under another sender's name) are recognised by packet ID in the recent‑ID cache
+(`MAX_RECENT_RX_IDS`), which a late enough copy can outlive; this is why urgent best-effort
+handlers must be idempotent (see Multipath scheduling).
 
 ## Error handling and retries
 

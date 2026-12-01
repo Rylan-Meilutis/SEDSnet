@@ -16,7 +16,7 @@ impl Packet {
             &mut out,
             "Type: {}, Data Size: {}, Sender: {}, Endpoints: [",
             get_message_name(self.ty),
-            self.data_size,
+            self.payload.len(),
             self.sender.as_ref(),
         );
         for (i, ep) in self.endpoints.iter().enumerate() {

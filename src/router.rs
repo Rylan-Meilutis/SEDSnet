@@ -134,11 +134,13 @@ mod ingress;
 mod internal_packets;
 mod item_routing;
 mod queue_processing;
+mod replay_window;
 mod rx_dispatch;
 mod rx_item;
 mod rx_queue;
 mod tx_dispatch;
 mod tx_retry;
+pub use replay_window::set_boot_entropy;
 
 // P2P and time synchronisation.
 mod network_time;
@@ -265,6 +267,10 @@ pub struct Router {
     /// Sides sending FEC repairs and sides receiving them.
     #[cfg(feature = "fec")]
     fec_flags: fec_side::FecSideFlags,
+    /// Boot epoch stamped on every reliable frame this router originates.
+    origin_epoch: u16,
+    /// Last origin sequence stamped (see `wire_format::ReliableOrigin`).
+    origin_seq: AtomicU32,
 }
 
 enum RemoteSidePlan {

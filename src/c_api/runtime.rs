@@ -34,6 +34,14 @@ fn clock_us() -> Option<u64> {
     }
 }
 
+/// Mixes board entropy (a hardware RNG value, ADC noise, a boot counter kept
+/// in flash) into the boot epoch of every router created afterwards; see
+/// [`crate::router::set_boot_entropy`].
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_set_boot_entropy(entropy: u32) {
+    crate::router::set_boot_entropy(entropy);
+}
+
 /// Installs a microsecond clock for every C-created router, in the same epoch
 /// as the millisecond callback each router was created with (e.g. board
 /// microseconds since the router's start). Time sync then stamps and

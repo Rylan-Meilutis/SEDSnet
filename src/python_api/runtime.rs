@@ -35,6 +35,12 @@ pub fn set_runtime_device_identifier_py(value: &str) -> PyResult<String> {
     Ok(runtime_device_identifier())
 }
 
+/// Mix entropy into the boot epoch of routers created afterwards.
+#[pyfunction(name = "set_boot_entropy")]
+pub fn set_boot_entropy_py(entropy: u32) {
+    crate::router::set_boot_entropy(entropy);
+}
+
 #[pyfunction(name = "runtime_tuning_config")]
 pub fn runtime_tuning_config_py(py: Python<'_>) -> PyResult<Py<PyDict>> {
     runtime_tuning_to_pydict(py, runtime_tuning_config())

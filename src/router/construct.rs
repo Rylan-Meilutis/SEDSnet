@@ -47,6 +47,8 @@ impl Router {
         }
         let managed_filter = Arc::new(AtomicU32::new(0));
         let local_sender_hash = Self::sender_hash(hostname.as_ref());
+        let own_source = crate::packet::sender_address_u32(hostname.as_ref());
+        let origin_epoch = replay_window::boot_epoch(clock.now_ms(), instance_seq);
         Self {
             #[cfg(feature = "std")]
             retry_trackers: RouterMutex::new(Vec::new()),
@@ -120,6 +122,7 @@ impl Router {
                 ordered_side_seq: 0,
                 rx_priority_burst: 0,
                 e2e_rx_seen: VecDeque::new(),
+                rx_replay: Default::default(),
 
                 ordered_rx_last: VecDeque::new(),
                 recent_rx: BoundedDeque::new(
@@ -134,6 +137,7 @@ impl Router {
                 reliable_return_route_order: VecDeque::new(),
                 forwarded_receipts: Default::default(),
                 local_sender_hash,
+                own_source,
                 end_to_end_reliable_tx: Default::default(),
                 end_to_end_reliable_tx_order: VecDeque::new(),
                 total_handler_failures: 0,
@@ -181,6 +185,8 @@ impl Router {
             timesync_heard: Default::default(),
             #[cfg(feature = "fec")]
             fec_flags: Default::default(),
+            origin_epoch,
+            origin_seq: AtomicU32::new(0),
         }
     }
 }

@@ -515,7 +515,9 @@ impl Router {
             // A transparent relay renames its protocol sender without claiming
             // a local application address or changing accepted wire owners.
             {
-                self.state.lock().local_sender_hash = Self::sender_hash(hostname.as_ref());
+                let mut st = self.state.lock();
+                st.local_sender_hash = Self::sender_hash(hostname.as_ref());
+                st.own_source = crate::packet::sender_address_u32(hostname.as_ref());
             }
             *self.sender.lock() = hostname;
             return;

@@ -131,16 +131,32 @@ impl PartialEq for TimeEpoch {
 
 impl Eq for TimeEpoch {}
 
+/// A reliable frame's origin (zeros: none), stamped by the
+/// originating router and decoded from the wire. Transport state like the
+/// reliable header it rides in: not part of identity or equality.
+#[derive(Clone, Copy, Debug, Default)]
+struct OriginTag {
+    epoch: u16,
+    seq: u16,
+}
+
+impl PartialEq for OriginTag {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for OriginTag {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Packet {
     /// Logical message type (schema selector).
     ty: DataType,
 
-    /// Size of the payload in bytes.
-    ///
-    /// This is cached and must match `payload.len()`. [`Packet::validate`]
-    /// checks the invariant.
-    data_size: usize,
+    /// Origin of a reliable frame (see [`crate::wire_format::ReliableOrigin`]).
+    /// It takes the place of the payload size this struct used to cache, so
+    /// the packet stays the same size.
+    origin: OriginTag,
 
     /// Logical sender identifier (e.g. device or subsystem name).
     sender: Arc<str>,
@@ -395,7 +411,7 @@ impl Packet {
         // Timestamp + data_size as bytes
         h = hash_bytes_u64(h, &self.timestamp.to_le_bytes());
         h = hash_bytes_u64(h, &self.nonce.to_le_bytes());
-        h = hash_bytes_u64(h, &(self.data_size as u64).to_le_bytes());
+        h = hash_bytes_u64(h, &(self.payload.len() as u64).to_le_bytes());
         // Epoch 0 (never stepped) keeps the historical identity.
         if self.time_epoch.epoch() != 0 {
             h = hash_bytes_u64(h, &self.time_epoch.epoch().to_le_bytes());
@@ -407,9 +423,8 @@ impl Packet {
     /// Validate basic invariants:
     ///
     /// - `endpoints` is non-empty.
-    /// - `payload.len() == data_size`.
     /// - For static element count:
-    ///   - `data_size == element_count * data_type_size(get_data_type(ty))`.
+    ///   - `payload.len() == element_count * data_type_size(get_data_type(ty))`.
     /// - For dynamic:
     ///   - Length and encoding are validated by [`validate_dynamic_len_and_content`].
     /// # Returns
@@ -418,12 +433,6 @@ impl Packet {
     pub fn validate(&self) -> TelemetryResult<()> {
         if self.endpoints.is_empty() {
             return Err(TelemetryError::EmptyEndpoints);
-        }
-        if self.payload.len() != self.data_size {
-            return Err(TelemetryError::SizeMismatch {
-                expected: self.data_size,
-                got: self.payload.len(),
-            });
         }
 
         Self::validate_payload_against_element(self.effective_element(), &self.payload)
@@ -497,7 +506,7 @@ impl Packet {
     /// Get the payload size in bytes.
     #[inline]
     pub fn data_size(&self) -> usize {
-        self.data_size
+        self.payload.len()
     }
 
     /// Get the raw payload bytes.
@@ -516,7 +525,7 @@ impl Packet {
         {
             let end = offset
                 .checked_add(out.len())
-                .filter(|&n| n <= self.data_size)
+                .filter(|&n| n <= self.payload.len())
                 .ok_or(TelemetryError::Unpack("payload range out of bounds"))?;
             out.copy_from_slice(&self.payload()[offset..end]);
             Ok(())
@@ -538,7 +547,7 @@ impl Packet {
         &self,
         shape: MessageElement,
     ) -> TelemetryResult<()> {
-        if self.endpoints.is_empty() || self.payload.len() != self.data_size {
+        if self.endpoints.is_empty() {
             return Err(TelemetryError::BadArg);
         }
         if let MessageElement::Static(count, kind, _) = shape {
@@ -583,6 +592,28 @@ impl Packet {
     pub fn with_nonce(mut self, nonce: u16) -> Self {
         self.nonce = nonce;
         self
+    }
+
+    /// Where this reliable packet was first sent (its originating router's
+    /// boot epoch and origin sequence), when a router has stamped it or it was
+    /// decoded from a frame carrying one. Receivers use it to recognise every
+    /// later copy of a frame they delivered. `None` for packets an application
+    /// built and has not sent yet.
+    #[inline]
+    pub fn reliable_origin(&self) -> Option<crate::wire_format::ReliableOrigin> {
+        let OriginTag { seq, epoch } = self.origin;
+        (epoch != 0 && seq != 0).then_some(crate::wire_format::ReliableOrigin { epoch, seq })
+    }
+
+    #[inline]
+    pub(crate) fn set_reliable_origin(
+        &mut self,
+        origin: Option<crate::wire_format::ReliableOrigin>,
+    ) {
+        self.origin = origin.map_or(OriginTag::default(), |o| OriginTag {
+            seq: o.seq,
+            epoch: o.epoch,
+        });
     }
 }
 

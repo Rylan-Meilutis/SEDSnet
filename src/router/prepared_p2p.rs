@@ -123,7 +123,7 @@ impl Router {
             stream.as_ref(),
         )?;
         let target = Self::sender_hash(&peer.hostname);
-        let packet = Packet::new_with_owned_wire_contract(
+        let mut packet = Packet::new_with_owned_wire_contract(
             DataType::P2pMessage,
             Arc::from([DataEndpoint::Discovery]),
             local.hostname.clone(),
@@ -133,6 +133,7 @@ impl Router {
             Some(meta.element),
             Some(Arc::from([target])),
         )?;
+        self.stamp_reliable_origin(&mut packet);
         let reliable = (!matches!(meta.reliable, crate::ReliableMode::None)).then_some(
             wire_format::ReliableHeader {
                 flags: wire_format::RELIABLE_FLAG_UNSEQUENCED,

@@ -492,6 +492,20 @@ pub(super) fn runtime_stats_snapshot_to_pydict(
         exhausted.set_item(key, value)?;
     }
     reliable.set_item("exhausted", exhausted)?;
+    let anti_replay = PyDict::new(py);
+    let ar = snap.reliable.anti_replay;
+    anti_replay.set_item("origin_epoch", ar.origin_epoch)?;
+    anti_replay.set_item("sources", ar.sources)?;
+    for (key, value) in [
+        ("duplicates", ar.duplicates),
+        ("stale", ar.stale),
+        ("deferred", ar.deferred),
+        ("restarts", ar.restarts),
+        ("forgotten", ar.forgotten),
+    ] {
+        anti_replay.set_item(key, value)?;
+    }
+    reliable.set_item("anti_replay", anti_replay)?;
     out.set_item("reliable", reliable)?;
 
     let discovery = PyDict::new(py);

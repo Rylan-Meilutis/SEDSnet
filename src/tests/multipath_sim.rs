@@ -640,6 +640,24 @@ pub(crate) fn scenario_urgent_ordered_failover(tag: &str, declare: bool) -> (Met
     run_urgent_failover(&mut sim, 4, 100)
 }
 
+/// Urgent commands while a `mode` stream sends `burst` frames every
+/// `every_ms` and the fast path dies (2 s) and returns (5 s):
+/// `(urgent, stream)` metrics.
+pub(crate) fn scenario_urgent_stream_failover(
+    mode: crate::ReliableMode,
+    tag: &str,
+    declare: bool,
+    burst: usize,
+    every_ms: u64,
+) -> (Metrics, Metrics) {
+    let mut sim = Sim::new(tag, mode, FAST, SLOW);
+    if declare {
+        sim.declare_links();
+    }
+    sim.warm_up();
+    run_urgent_failover(&mut sim, burst, every_ms)
+}
+
 /// The urgent-under-failover load on a prepared, warmed-up `sim`: `burst`
 /// stream frames every `every_ms`.
 fn run_urgent_failover(sim: &mut Sim, burst: usize, every_ms: u64) -> (Metrics, Metrics) {
@@ -869,6 +887,50 @@ mod regressions {
         );
     }
 
+    /// Fast streams failing over between two paths deliver every frame once:
+    /// late copies (end-to-end replays, hop retransmits, the second path's
+    /// copy) are recognised by their origin however many frames later they
+    /// arrive. Unordered 4-frame bursts at 40 Hz used to see 25 duplicates
+    /// (the receiver's 32-entry recently-seen window had forgotten them).
+    #[test]
+    fn fast_streams_fail_over_without_duplicates() {
+        isolated(
+            "regressions::fast_streams_fail_over_without_duplicates",
+            || {
+                for (mode, burst, every_ms, declare) in [
+                    (crate::ReliableMode::Unordered, 4, 100, true),
+                    (crate::ReliableMode::Unordered, 4, 100, false),
+                    (crate::ReliableMode::Unordered, 1, 25, true),
+                    (crate::ReliableMode::Unordered, 1, 25, false),
+                    (crate::ReliableMode::Ordered, 4, 100, true),
+                ] {
+                    let tag = format!("REG_FAST_{mode:?}_{burst}_{every_ms}_{declare}");
+                    let (urgent, stream) =
+                        scenario_urgent_stream_failover(mode, &tag, declare, burst, every_ms);
+                    report(&format!("fast/{tag}/urgent"), &urgent);
+                    report(&format!("fast/{tag}/stream"), &stream);
+                    assert_eq!(stream.duplicates, 0, "{tag} {stream:?}");
+                    assert_eq!(urgent.delivered, urgent.published, "{tag} {urgent:?}");
+                    if declare {
+                        // Urgent commands here are best effort (no origin):
+                        // with learned links a copy sent on the path judged
+                        // down can outlive the recent-ID cache, as before
+                        // 9.0 (urgent handlers are idempotent).
+                        assert_eq!(urgent.duplicates, 0, "{tag} {urgent:?}");
+                        assert_eq!(stream.delivered, stream.published, "{tag} {stream:?}");
+                    } else {
+                        // A 40 Hz stream overloads the learned radio during
+                        // the outage; a few frames can exhaust (8.x: 351/360).
+                        assert!(
+                            stream.delivered * 100 >= stream.published * 98,
+                            "{tag} {stream:?}"
+                        );
+                    }
+                }
+            },
+        );
+    }
+
     /// Urgent commands keep the lowest latency while an Ordered stream bursts
     /// and the fast path fails and returns (declared links).
     #[test]
@@ -899,12 +961,10 @@ mod regressions {
 #[test]
 fn fec_on_lossy_radio_with_multipath_failover() {
     isolated("fec_on_lossy_radio_with_multipath_failover", || {
-        // Ordered: 4-frame bursts every 100 ms; Unordered: 10 Hz (faster
-        // Unordered streams outrun the receiver's E2E_RX_SEEN_SLOTS duplicate
-        // window after a failover, with or without FEC).
+        // 4-frame bursts every 100 ms (40 Hz) for both modes.
         for (mode, burst, every_ms) in [
             (crate::ReliableMode::Ordered, 4, 100),
-            (crate::ReliableMode::Unordered, 1, 100),
+            (crate::ReliableMode::Unordered, 4, 100),
         ] {
             let tag = format!("FEC_MP_{mode:?}");
             let (urgent, stream, fec) =

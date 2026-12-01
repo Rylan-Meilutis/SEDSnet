@@ -174,6 +174,31 @@ pub struct ReliableRuntimeStats {
     pub end_to_end_acked_cache_count: usize,
     /// Reliable deliveries that ran out of retries since the router started.
     pub exhausted: ReliableExhaustionCounts,
+    /// Duplicate suppression of reliable application frames by origin.
+    pub anti_replay: AntiReplayStats,
+}
+
+/// Anti-replay windows over reliable application frames (one per source; see
+/// `wire_format::ReliableOrigin`). Counts are since the router started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AntiReplayStats {
+    /// This router's own boot epoch, carried by every reliable frame it
+    /// originates.
+    pub origin_epoch: u16,
+    /// Sources currently tracked.
+    pub sources: usize,
+    /// Copies of an accepted frame not delivered again (each receipted).
+    pub duplicates: u64,
+    /// Frames below a source's window or from its previous boot epoch,
+    /// dropped without delivery or receipt.
+    pub stale: u64,
+    /// Frames from a new source dropped unreceipted (for its sender to
+    /// retry) because every source slot was in use.
+    pub deferred: u64,
+    /// Sources seen starting a new boot epoch.
+    pub restarts: u64,
+    /// Idle sources whose window was given to a new source.
+    pub forgotten: u64,
 }
 
 /// Reliable deliveries given up after the last retry, by path and mode. An

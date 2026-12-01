@@ -80,7 +80,7 @@ impl Router {
                 }
                 let is_discovery = discovery::is_discovery_type(ty);
                 if !ignore_local {
-                    if self.is_duplicate_pkt(&data)? {
+                    if self.is_duplicate_local_pkt(&data)? {
                         return Ok(());
                     }
                     if !is_discovery

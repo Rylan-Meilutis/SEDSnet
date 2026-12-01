@@ -170,14 +170,29 @@ declares it. Decoding does not infer header presence from receiver schema state.
     bit1: reliable but unordered
     bit2: SEQ varint present
     bit3: ACK varint present
+    bit4: origin present (SEDSnet 9)
     bit7: unsequenced best-effort reliable wrapper
 [VARINT(seq)]                    // only when bit2 is set
 [VARINT(ack)]                    // only when bit3 is set
+[origin epoch: u16 LE]           // only when bit4 is set, nonzero
+[origin seq: u16 LE]             // only when bit4 is set, 1..=65535 then 1 again
 ```
 
 A zero sequence is never written (the decoder reads an absent field as zero), so an unsequenced
 wrapper is the single byte `REL_WIRE_FLAGS`; an ACK-only frame always carries its ACK. Other bits
 are malformed. `RELIABLE_HEADER_BYTES` (9) remains as the size of the former fixed form.
+
+The origin (`wire_format::ReliableOrigin`) identifies a reliable application frame (reliable
+type, not an internal control type) by where it was first sent: the originating router's boot
+epoch and its origin sequence number, one counter per router across every type and destination
+(1..=65535, then 1 again). The originating router stamps it once (`tx`, `log`, `tx_packed` of
+its own frames, prepared P2P and managed sends); hop sequencing, retransmits, end-to-end replays,
+relays, re-sealing and bundles keep it unchanged, and it is not part of the packet ID. Receivers
+use it for duplicate suppression (see Router Details, "Duplicate suppression"). It costs 4
+bytes per reliable application frame (fixed width, so the many header parses on a frame's way
+skip it without decoding varints). Frames
+an application packs itself under another sender's name carry none and fall back to the
+packet-ID caches.
 
 Reliable control traffic primarily uses built-in internal packet types such as:
 

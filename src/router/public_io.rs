@@ -114,6 +114,9 @@ impl Router {
     /// (its own sender, epoch never stated), so receivers order its stamps
     /// across steps. Packets carrying another sender or a stated epoch (0
     /// included, see [`Packet::with_time_epoch`]) keep theirs.
+    ///
+    /// A reliable application packet of its own sender also gets this
+    /// router's next origin (`stamp_reliable_origin`).
     #[inline]
     pub(crate) fn stamp_origin_epoch(&self, pkt: &mut Packet) {
         #[cfg(feature = "timesync")]
@@ -122,8 +125,72 @@ impl Router {
                 pkt.set_time_epoch(self.network_time_epoch());
             }
         }
-        #[cfg(not(feature = "timesync"))]
-        let _ = pkt;
+        self.stamp_reliable_origin(pkt);
+    }
+
+    /// Whether frames of `ty` carry an origin: reliable application types.
+    #[inline]
+    pub(crate) fn type_carries_origin(ty: DataType) -> bool {
+        !is_internal_control_type(ty) && is_reliable_type(ty)
+    }
+
+    /// The next origin of a reliable frame this router originates:
+    /// sequences 1..=65535, then 1 again.
+    pub(crate) fn next_reliable_origin(&self) -> wire_format::ReliableOrigin {
+        let n = self.origin_seq.fetch_add(1, Ordering::Relaxed);
+        wire_format::ReliableOrigin {
+            epoch: self.origin_epoch,
+            seq: (n % 65_535) as u16 + 1,
+        }
+    }
+
+    /// Test only: set the origin counter (the next sequence is
+    /// `counter % 65535 + 1`).
+    #[cfg(test)]
+    pub(crate) fn debug_set_origin_counter(&self, counter: u32) {
+        self.origin_seq.store(counter, Ordering::Relaxed);
+    }
+
+    /// Give a reliable application packet this router originates (its own
+    /// sender, no origin yet) the next origin, so every copy of it, on any
+    /// path and in any retransmit or replay, carries the same one.
+    #[inline]
+    pub(crate) fn stamp_reliable_origin(&self, pkt: &mut Packet) {
+        if pkt.reliable_origin().is_none()
+            && Self::type_carries_origin(pkt.data_type())
+            && pkt.sender() == self.sender_arc().as_ref()
+        {
+            pkt.set_reliable_origin(Some(self.next_reliable_origin()));
+        }
+    }
+
+    /// The origin of a reliable `ty` packet `log` built (this router's
+    /// sender).
+    #[cold]
+    #[inline(never)]
+    fn logged_origin(&self, ty: DataType) -> Option<wire_format::ReliableOrigin> {
+        (!is_internal_control_type(ty)).then(|| self.next_reliable_origin())
+    }
+
+    /// `stamp_reliable_origin` for an application's packed frame.
+    pub(crate) fn stamp_reliable_origin_packed(
+        &self,
+        bytes: Arc<[u8]>,
+    ) -> TelemetryResult<Arc<[u8]>> {
+        let info = wire_format::peek_routing_frame_info_unchecked(&bytes)?;
+        if info.origin(&bytes).is_some()
+            || info.ack_only()
+            || info.reliable.is_none()
+            || !Self::type_carries_origin(info.envelope.ty)
+            || info.envelope.source_address
+                != crate::packet::sender_address_u32(self.sender_arc().as_ref())
+        {
+            return Ok(bytes);
+        }
+        Ok(
+            wire_format::with_reliable_origin(&bytes, self.next_reliable_origin())?
+                .unwrap_or(bytes),
+        )
     }
 
     pub(super) fn ensure_application_origin_allowed(&self) -> TelemetryResult<()> {
@@ -178,6 +245,7 @@ impl Router {
     pub fn tx_packed(&self, pkt: Arc<[u8]>) -> TelemetryResult<()> {
         self.ensure_application_origin_allowed()?;
         wire_format::verify_frame_crc(&pkt)?;
+        let pkt = self.stamp_reliable_origin_packed(pkt)?;
         let _ = crate::memory_admission::allow_drain(self.poll_discovery())?;
         if self.side_tx_active() {
             return self.tx_queue_item(RouterTxItem::Broadcast(RouterItem::Packed(
@@ -240,6 +308,7 @@ impl Router {
     pub fn tx_packed_queue(&self, data: Arc<[u8]>) -> TelemetryResult<()> {
         self.ensure_application_origin_allowed()?;
         wire_format::verify_frame_crc(&data)?;
+        let data = self.stamp_reliable_origin_packed(data)?;
         self.tx_queue_item(RouterTxItem::Broadcast(RouterItem::Packed(
             crate::shared_bytes::convert(data),
         )))
@@ -267,7 +336,11 @@ impl Router {
             Some(timestamp) => (timestamp, self.packet_epoch()),
             None => self.packet_stamp(),
         };
-        log_raw(self.sender_arc(), ty, data, timestamp, |pkt| {
+        // A logged packet is this router's own: only its type decides (the
+        // schema lookup is already done), so a reliable one gets the next
+        // origin here.
+        let origin = || self.logged_origin(ty);
+        log_raw_with_origin(self.sender_arc(), ty, data, timestamp, &origin, |pkt| {
             let item = RouterTxItem::Broadcast(RouterItem::Packet(pkt.with_time_epoch(epoch)));
             if queued {
                 self.tx_queue_item(item)

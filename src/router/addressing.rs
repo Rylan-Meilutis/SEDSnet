@@ -197,6 +197,7 @@ impl Router {
         *self.sender.lock() = local.hostname.clone();
         {
             st.local_sender_hash = Self::sender_hash(local.hostname.as_ref());
+            st.own_source = crate::packet::sender_address_u32(local.hostname.as_ref());
         }
         Self::note_discovery_topology_change_locked(st, self.clock.now_ms());
         Ok(AddressChange {

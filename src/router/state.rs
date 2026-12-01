@@ -68,6 +68,8 @@ pub(super) struct RouterInner {
     /// always one of the stream's newest ids, however much other traffic
     /// arrived; a command or state type is rare enough for the same to hold.
     pub(super) ordered_rx_last: VecDeque<(u32, [u64; crate::config::ORDERED_RX_HISTORY])>,
+    /// Per-source anti-replay windows over reliable frame origins.
+    pub(super) rx_replay: super::replay_window::ReplayTable,
     pub(super) reliable_tx: OrdMap<(RouterSideId, u32), ReliableTxState>,
     pub(super) reliable_rx: OrdMap<(RouterSideId, u32), ReliableRxState>,
     pub(super) reliable_return_routes: OrdMap<u64, ReliableReturnRouteState>,
@@ -77,6 +79,9 @@ pub(super) struct RouterInner {
     /// `Router::sender_hash` of the current sender, kept with the core state
     /// so route plans can depend on it.
     pub(super) local_sender_hash: u64,
+    /// Wire source address of this router's sender (its own frames are not
+    /// judged by an anti-replay window).
+    pub(super) own_source: u32,
     pub(super) end_to_end_reliable_tx: OrdMap<u64, Box<EndToEndReliableSent>>,
     pub(super) end_to_end_reliable_tx_order: VecDeque<u64>,
     pub(super) total_handler_failures: u64,

@@ -70,8 +70,52 @@ pub const ORDERED_RX_STREAMS: usize = match option_env!("ORDERED_RX_STREAMS") {
 };
 pub const ORDERED_RX_HISTORY: usize = 4;
 
-/// Reliable end-to-end packets remembered for the senders' re-send window
-/// (16 bytes each), so a late re-send is not delivered twice.
+/// Sources whose reliable frames are tracked by an anti-replay window (see
+/// `ReliableOrigin`), each `RX_REPLAY_WINDOW / 8 + 24` bytes, allocated as
+/// sources appear. A further source waits (its frames are not receipted, so
+/// its sender retries) until a tracked one has been silent for
+/// `RX_REPLAY_IDLE_MS`.
+pub const RX_REPLAY_PEERS: usize = match option_env!("RX_REPLAY_PEERS") {
+    Some(val) => parse_usize(val),
+    None => {
+        if cfg!(feature = "std") {
+            64
+        } else {
+            8
+        }
+    }
+};
+
+/// Origin sequences per source an anti-replay window covers (a power of two
+/// from 128 to 16384; one bit each). A copy of a delivered frame is
+/// recognised until the source has originated `RX_REPLAY_WINDOW - 64` to
+/// `RX_REPLAY_WINDOW` newer reliable frames (the window moves in 64-frame
+/// blocks); older ones are dropped unreceipted. Sized for the reliable retry lifetime (about 6 s)
+/// times the source's reliable rate with margin: 512 covers 50 frames/s for
+/// 10 s (embedded), 4096 covers 400 frames/s (host).
+pub const RX_REPLAY_WINDOW: usize = match option_env!("RX_REPLAY_WINDOW") {
+    Some(val) => parse_usize(val),
+    None => {
+        if cfg!(feature = "std") {
+            4096
+        } else {
+            512
+        }
+    }
+};
+
+/// How long a tracked source must have been silent before its window may be
+/// given to a new source, ms: longer than any copy of its frames can stay
+/// in flight.
+pub const RX_REPLAY_IDLE_MS: u64 = match option_env!("RX_REPLAY_IDLE_MS") {
+    Some(val) => parse_usize(val) as u64,
+    None => 30_000,
+};
+
+/// Reliable end-to-end packets without an origin (built and packed by an
+/// application rather than originated by a router) remembered for the
+/// senders' re-send window (16 bytes each), so a late re-send is not
+/// delivered twice.
 pub const E2E_RX_SEEN_SLOTS: usize = match option_env!("E2E_RX_SEEN_SLOTS") {
     Some(val) => parse_usize(val),
     None => 32,
