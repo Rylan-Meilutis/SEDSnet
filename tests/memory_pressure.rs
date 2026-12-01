@@ -88,12 +88,21 @@ fn per_packet_field_len(packet: &Packet) -> usize {
         }
         n
     };
+    // The origin field of application types (SEDSnet 10): epoch, then the
+    // sequence when stamped.
+    let ty = packet.data_type().as_u32();
+    let origin = if ty == 0 || ty > 18 {
+        if packet.origin().is_some() { 4 } else { 2 }
+    } else {
+        0
+    };
     uleb(packet.timestamp())
         + if packet.nonce() != 0 {
             uleb(u64::from(packet.nonce()))
         } else {
             0
         }
+        + origin
 }
 
 fn cached_inline_test_wire(packet: &Packet, shape: Option<(u8, u8)>) -> Vec<u8> {

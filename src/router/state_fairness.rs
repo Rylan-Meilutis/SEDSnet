@@ -341,21 +341,42 @@ impl RouterInner {
         loads
     }
 
-    /// `bulk_loads`, plus both queues' bulk summaries when each holds at most
-    /// one owner's bulk (`None` otherwise). The summaries are kept current
-    /// across queue changes, so a saturated queue is scanned only when one
-    /// becomes unknown (see `BoundedDeque::summary`).
+    /// The bulk owner to shed for `incoming` at `priority` (see
+    /// `Loads::queue_victim`) and both queues' bulk summaries (see
+    /// `bulk_loads_scan`). Cold and out of line: the scan table stays off the
+    /// publishing caller's stack frame.
+    #[cfg(any(feature = "std", feature = "fair-admission"))]
+    #[cold]
+    #[inline(never)]
+    pub(super) fn bulk_scan_victim(
+        &mut self,
+        priority: u8,
+        incoming: Option<u32>,
+    ) -> (Option<u32>, Option<QueueSummaries>) {
+        let mut loads = crate::admission_fairness::Loads::new();
+        let summaries = self.bulk_loads_scan(priority, &mut loads);
+        (loads.queue_victim(incoming), summaries)
+    }
+
+    /// `bulk_loads` (recorded into `loads`, empty on entry), returning both
+    /// queues' bulk summaries when each holds at most one owner's bulk
+    /// (`None` otherwise). The summaries are kept current across queue
+    /// changes, so a saturated queue is scanned only when one becomes unknown
+    /// (see `BoundedDeque::summary`).
     #[cfg(any(feature = "std", feature = "fair-admission"))]
     pub(super) fn bulk_loads_scan(
         &mut self,
         priority: u8,
-    ) -> (crate::admission_fairness::Loads, Option<QueueSummaries>) {
+        loads: &mut crate::admission_fairness::Loads,
+    ) -> Option<QueueSummaries> {
         #[cfg(all(test, feature = "std"))]
         if fair_tag_test_switch::disabled() {
-            return (self.bulk_loads_untagged(priority), None);
+            self.bulk_loads_untagged_into(priority, loads);
+            return None;
         }
         if !self.tag_fair_queues(true) {
-            return (self.bulk_loads_untagged(priority), None);
+            self.bulk_loads_untagged_into(priority, loads);
+            return None;
         }
         if let Some(rx) = self.received_queue.summary(priority)
             && let Some(tx) = self.transmit_queue.summary(priority)
@@ -366,12 +387,15 @@ impl RouterInner {
                 // Tests check the kept summaries against a fresh scan.
                 let (rx_front, rx_back) = self.received_queue.tags();
                 let (tx_front, tx_back) = self.transmit_queue.tags();
-                let (loads, scanned) =
-                    scan_bulk_loads([rx_front, rx_back, tx_front, tx_back], priority);
-                assert!(
-                    loads == summary_loads(&summaries),
-                    "kept bulk loads are stale"
+                let mut fresh_loads = crate::admission_fairness::Loads::new();
+                let scanned = scan_bulk_loads(
+                    [rx_front, rx_back, tx_front, tx_back],
+                    priority,
+                    &mut fresh_loads,
                 );
+                let mut kept = crate::admission_fairness::Loads::new();
+                summary_loads(&summaries, &mut kept);
+                assert!(fresh_loads == kept, "kept bulk loads are stale");
                 for (queue, (summary, best)) in summaries.iter().enumerate() {
                     let fresh = scanned[queue].expect("kept summary of one owner");
                     assert_eq!(
@@ -388,22 +412,22 @@ impl RouterInner {
                     assert!(!summary.uniform || fresh.uniform, "kept stream is stale");
                 }
             }
-            return (summary_loads(&summaries), Some(summaries));
+            summary_loads(&summaries, loads);
+            return Some(summaries);
         }
         let (rx_front, rx_back) = self.received_queue.tags();
         let (tx_front, tx_back) = self.transmit_queue.tags();
-        let (loads, [rx, tx]) = scan_bulk_loads([rx_front, rx_back, tx_front, tx_back], priority);
+        let [rx, tx] = scan_bulk_loads([rx_front, rx_back, tx_front, tx_back], priority, loads);
         self.received_queue.set_summary(rx);
         self.transmit_queue.set_summary(tx);
-        let summaries = match (rx, tx) {
+        match (rx, tx) {
             (Some(mut rx), Some(mut tx)) => {
                 let rx_best = rx.best(core::iter::empty()).flatten();
                 let tx_best = tx.best(core::iter::empty()).flatten();
                 Some([(rx, rx_best), (tx, tx_best)])
             }
             _ => None,
-        };
-        (loads, summaries)
+        }
     }
 
     /// The stream `bulk_victim` would select for a sole owner whose items all
@@ -442,8 +466,25 @@ impl RouterInner {
 
     /// `bulk_loads`, classifying every item on the spot.
     #[cfg(any(feature = "std", feature = "fair-admission"))]
+    // Cold (a queue over budget): kept out of line so its scan tables
+    // never add to the frame of the publishing caller.
+    #[cold]
+    #[inline(never)]
     pub(super) fn bulk_loads_untagged(&self, priority: u8) -> crate::admission_fairness::Loads {
         let mut loads = crate::admission_fairness::Loads::new();
+        self.bulk_loads_untagged_into(priority, &mut loads);
+        loads
+    }
+
+    /// `bulk_loads_untagged`, recorded into `loads`.
+    #[cfg(any(feature = "std", feature = "fair-admission"))]
+    #[cold]
+    #[inline(never)]
+    pub(super) fn bulk_loads_untagged_into(
+        &self,
+        priority: u8,
+        loads: &mut crate::admission_fairness::Loads,
+    ) {
         for item in self.received_queue.iter() {
             if item.priority <= priority
                 && let Some(owner) = Self::fair_bulk_owner(&item.data, item.priority)
@@ -458,7 +499,6 @@ impl RouterInner {
                 loads.record(owner, item.byte_cost());
             }
         }
-        loads
     }
     #[cfg(any(feature = "std", feature = "fair-admission"))]
     /// Heap-pressure reclamation: see `tag_fair_queues`.
@@ -502,6 +542,10 @@ impl RouterInner {
     }
 
     #[cfg(any(feature = "std", feature = "fair-admission"))]
+    // Cold (a queue over budget): kept out of line so its scan tables
+    // never add to the frame of the publishing caller.
+    #[cold]
+    #[inline(never)]
     fn bulk_victim_with(
         &mut self,
         owner: u32,
@@ -516,6 +560,20 @@ impl RouterInner {
         if !self.tag_fair_queues(allocate) {
             return self.bulk_victim_untagged(owner, priority, incoming_stream);
         }
+        self.bulk_victim_tagged(owner, priority, incoming_stream)
+    }
+
+    /// `bulk_victim` over the tag lanes (tags current). Its own frame, so
+    /// the untagged fallback's tables never stack on top of this one's.
+    #[cfg(any(feature = "std", feature = "fair-admission"))]
+    #[cold]
+    #[inline(never)]
+    fn bulk_victim_tagged(
+        &self,
+        owner: u32,
+        priority: u8,
+        incoming_stream: Option<u32>,
+    ) -> Option<(RouterQueueKind, usize)> {
         // One pass records each stream's load and, per queue, the position
         // of its lowest-priority, oldest item (and the same over all streams
         // for when no stream yields).
@@ -575,6 +633,10 @@ impl RouterInner {
 
     /// `bulk_victim`, classifying every item on the spot.
     #[cfg(any(feature = "std", feature = "fair-admission"))]
+    // Cold (a queue over budget): kept out of line so its scan tables
+    // never add to the frame of the publishing caller.
+    #[cold]
+    #[inline(never)]
     pub(super) fn bulk_victim_untagged(
         &self,
         owner: u32,

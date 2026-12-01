@@ -742,6 +742,7 @@ static void fec_defaults(void)
 int main(int argc, char **argv)
 {
     load_rows(argc > 1 ? argv[1] : SEDSNET_XB_VECTORS);
+    seds_set_boot_epoch(0x5EED); /* frame origins are part of the vectors */
     seds_crypto_clear_provider();
     seds_crypto_clear_software_keys();
     register_schema();

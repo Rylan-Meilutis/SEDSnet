@@ -146,7 +146,7 @@ fn unpack_packet_frame(buf: &[u8], managed: bool, verify: bool) -> Result<Packet
     // not hop-level reliable transport state. The router/relay reliable layer
     // consumes that header before handing the logical packet onward.
     let _ = reliable_hdr;
-    let origin = header.origin(data);
+    let origin = header.origin;
     Packet::new_with_owned_wire_contract(
         ty,
         eps,

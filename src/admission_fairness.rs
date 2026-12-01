@@ -67,8 +67,13 @@ struct Load {
     bytes: usize,
     count: usize,
 }
+/// Senders (or streams) one scan tracks. A scan sees the senders whose bulk
+/// is queued on this node; beyond the table it refuses to pick a victim
+/// (`overflow`). 16 on embedded keeps a scan's tables small on small task
+/// stacks (they live on the stack of the publishing thread).
+pub(crate) const LOAD_SLOTS: usize = if cfg!(feature = "std") { 32 } else { 16 };
 pub(crate) struct Loads {
-    peers: [Load; 32],
+    peers: [Load; LOAD_SLOTS],
     len: usize,
     overflow: bool,
 }
@@ -86,9 +91,10 @@ impl Default for Loads {
     }
 }
 impl Loads {
+    #[inline(always)]
     pub fn new() -> Self {
         Self {
-            peers: [Load::default(); 32],
+            peers: [Load::default(); LOAD_SLOTS],
             len: 0,
             overflow: false,
         }
@@ -258,7 +264,7 @@ where
     // whichever stream the selector below picks).
     let mut streams = Loads::new();
     let mut best_any: Option<(u8, usize)> = None;
-    let mut best_by_stream = [(u8::MAX, usize::MAX); 32];
+    let mut best_by_stream = [(u8::MAX, usize::MAX); LOAD_SLOTS];
     for (index, item) in items().enumerate() {
         let item_priority = priority(item);
         if item_priority > incoming_priority || owner(item) != Some(victim) {

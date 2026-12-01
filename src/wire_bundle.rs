@@ -28,7 +28,12 @@
 //!        | ts zigzag ULEB128 (delta from the previous record, the first from base_ts)
 //!        | [logical size ULEB128, compressed or sealed payloads]
 //!        | [nonce: ULEB128, or zigzag delta from the previous record's nonce]
-//!        | [reliable header] | payload
+//!        | [reliable header]
+//!        | [origin: as canonical (epoch u16 LE, seq u16 LE when the epoch is
+//!           nonzero), or with E_ORIGIN_DELTA (the previous record's epoch)
+//!           the zigzag ULEB128 delta of the sequence from the previous
+//!           record's, nothing for an unstamped one]
+//!        | payload
 //!        | [CRC32-LE of the rebuilt canonical frame, MARKER_RECORD_CRC only]
 //! ```
 //!
@@ -97,7 +102,9 @@ const E_SOURCE_INDEX: u8 = 0x08;
 const E_STATIC: u8 = 0x10;
 const E_TARGET_INDEX: u8 = 0x20;
 const E_NONCE_DELTA: u8 = 0x40;
-const E_ALL: u8 = 0x7F;
+/// The origin has the previous record's epoch; only its sequence delta is
+/// written (one byte for a source's consecutive frames).
+const E_ORIGIN_DELTA: u8 = 0x80;
 const CONTRACT_TARGETS: u8 = 0x01;
 const CONTRACT_SHAPE: u8 = 0x02;
 
@@ -195,6 +202,10 @@ struct Fields<'a> {
     size: u32,
     nonce: u16,
     rel: &'a [u8],
+    /// The frame has an origin field (an application type, not ACK-only).
+    origin_field: bool,
+    /// Its epoch (0: unstamped) and sequence.
+    origin: (u16, u16),
     payload: &'a [u8],
 }
 
@@ -285,10 +296,6 @@ impl<'a> Reader<'a> {
             if wire & 0x08 != 0 {
                 self.uleb()?;
             }
-            // Origin: epoch and sequence (u16 each), fixed width.
-            if wire & 0x10 != 0 {
-                self.take(4)?;
-            }
         }
         Some(&self.buf[start..self.off])
     }
@@ -347,8 +354,8 @@ fn read_fields<'a>(
     }
     // Elision needs a previous record and the field it refers to; node
     // indices need a bundle that carried a matching table check.
-    if elide & !E_ALL != 0
-        || (first && elide & !(E_SOURCE_INDEX | E_TARGET_INDEX) != 0)
+    // (Every elide bit is defined.)
+    if (first && elide & !(E_SOURCE_INDEX | E_TARGET_INDEX) != 0)
         || (!table && elide & (E_SOURCE_INDEX | E_TARGET_INDEX) != 0)
         || (elide & E_SOURCE != 0 && elide & E_SOURCE_INDEX != 0)
         || (elide & E_TARGET_INDEX != 0 && (flags & F_CONTRACT == 0 || elide & E_STATIC != 0))
@@ -395,6 +402,40 @@ fn read_fields<'a>(
         return None;
     }
     p.rel = r.reliable(flags)?;
+    let ack_only = p.rel.first().is_some_and(|wire| wire & 0x01 != 0);
+    let prev_origin = (p.origin_field, p.origin);
+    p.origin_field = crate::wire_format::type_carries_origin(p.ty) && !ack_only;
+    if elide & E_ORIGIN_DELTA != 0 {
+        // The previous record's epoch: an unstamped origin again (no bytes),
+        // or a sequence delta.
+        if !p.origin_field || !prev_origin.0 {
+            return None;
+        }
+        p.origin = if prev_origin.1.0 == 0 {
+            (0, 0)
+        } else {
+            let seq = (prev_origin.1.1 as u32).wrapping_add(unzigzag32(r.u32()?)) as u16;
+            if seq == 0 {
+                return None;
+            }
+            (prev_origin.1.0, seq)
+        };
+    } else if p.origin_field {
+        let e = r.take(2)?;
+        let epoch = u16::from_le_bytes([e[0], e[1]]);
+        let seq = if epoch != 0 {
+            let q = r.take(2)?;
+            u16::from_le_bytes([q[0], q[1]])
+        } else {
+            0
+        };
+        if epoch != 0 && seq == 0 {
+            return None;
+        }
+        p.origin = (epoch, seq);
+    } else {
+        p.origin = (0, 0);
+    }
     p.payload = r.rest();
     let plen = u32::try_from(p.payload.len()).ok()?;
     p.size = size.unwrap_or(plen);
@@ -544,6 +585,9 @@ fn write_fields(c: &Fields<'_>, rec: bool, p: Option<&Fields<'_>>, out: &mut Vec
         {
             elide |= E_STATIC;
         }
+        if c.origin_field && p.origin_field && c.origin.0 == p.origin.0 {
+            elide |= E_ORIGIN_DELTA;
+        }
     }
     // Node indices, when this node has a table (records only).
     let source = if rec && elide & E_SOURCE == 0 {
@@ -604,6 +648,22 @@ fn write_fields(c: &Fields<'_>, rec: bool, p: Option<&Fields<'_>>, out: &mut Vec
         put_uleb(out, u64::from(v));
     }
     put(out, c.rel);
+    if elide & E_ORIGIN_DELTA != 0 {
+        if c.origin.0 != 0 {
+            let prev = p.map_or(0, |p| p.origin.1);
+            put_uleb(
+                out,
+                u64::from(zigzag32(
+                    (c.origin.1.wrapping_sub(prev) as i16) as i32 as u32,
+                )),
+            );
+        }
+    } else if c.origin_field {
+        put(out, &c.origin.0.to_le_bytes());
+        if c.origin.0 != 0 {
+            put(out, &c.origin.1.to_le_bytes());
+        }
+    }
     put(out, c.payload);
     if !rec {
         let crc = crc32_bytes(out);

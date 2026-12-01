@@ -349,16 +349,39 @@ fn preferred_e2e_fanout_reaches_three_boards_with_same_endpoint_and_rejects_mods
     let wire = captured.lock().unwrap().clone();
     assert!(!wire.windows(payload.len()).any(|window| window == payload));
 
+    // A tampered copy keeps the delivered frame's origin: dropped as a copy,
+    // never delivered.
     let mut header_tampered = wire.clone();
     header_tampered[1] ^= 0x01;
     refresh_crc32(&mut header_tampered);
-    assert!(board_a.rx_packed(&header_tampered).is_err());
+    let _ = board_a.rx_packed(&header_tampered);
+    assert_eq!(seen_a.lock().unwrap().len(), 1);
+    // With a fresh origin it reaches authentication, which rejects it (the
+    // origin is authenticated data too).
+    let fresh = |frame: &[u8]| {
+        let origin = crate::wire_format::peek_routing_frame_info(frame)
+            .unwrap()
+            .origin(frame)
+            .unwrap();
+        crate::wire_format::with_reliable_origin(
+            frame,
+            crate::wire_format::ReliableOrigin {
+                epoch: origin.epoch,
+                seq: origin.seq.wrapping_add(7),
+            },
+        )
+        .unwrap()
+        .unwrap()
+    };
+    assert!(board_a.rx_packed(&fresh(&header_tampered)).is_err());
 
     let mut payload_tampered = wire;
     let data_len = payload_tampered.len() - 4;
     payload_tampered[data_len - 1] ^= 0x55;
     refresh_crc32(&mut payload_tampered);
-    assert!(board_b.rx_packed(&payload_tampered).is_err());
+    let _ = board_b.rx_packed(&payload_tampered);
+    assert_eq!(seen_b.lock().unwrap().len(), 1);
+    assert!(board_b.rx_packed(&fresh(&payload_tampered)).is_err());
 
     let _ = remove_data_type(ty);
     crate::crypto::clear_c_cryptography_provider();

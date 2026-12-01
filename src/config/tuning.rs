@@ -50,9 +50,22 @@ pub fn set_runtime_device_identifier(value: &str) -> TelemetryResult<()> {
     }
 }
 
+/// Packet IDs the recent-ID cache keeps (8 bytes each, allocated when the
+/// router is created). Since SEDSnet 10 it only judges frames without an
+/// origin (built-in control frames, frames an application packed under
+/// another sender's name or sealed itself, sources beyond `RX_REPLAY_PEERS`)
+/// and keeps delivered reliable IDs for receipts: every application frame
+/// with an origin is judged by its source's anti-replay window instead. 32
+/// on embedded (was 128, when every frame passed through it), 128 on host.
 pub const MAX_RECENT_RX_IDS: usize = match option_env!("MAX_RECENT_RX_IDS") {
     Some(val) => parse_usize(val),
-    None => 128,
+    None => {
+        if cfg!(feature = "std") {
+            128
+        } else {
+            32
+        }
+    }
 };
 
 /// Shortest window a reliable end-to-end duplicate is recognised over, ms:
@@ -62,37 +75,45 @@ pub const E2E_RX_WINDOW_MIN_MS: u64 = match option_env!("E2E_RX_WINDOW_MIN_MS") 
     None => 6_000,
 };
 
-/// Ordered end-to-end types whose newest delivered ids are kept, and how
-/// many ids each (8 bytes each): exact duplicate rejection for the stream.
+/// Reliable types without an origin whose newest delivered ids are kept,
+/// and how many ids each (8 bytes each): exact duplicate rejection for an
+/// Ordered stream an application packs under another sender's name (frames
+/// with an origin are judged by their source's anti-replay window).
 pub const ORDERED_RX_STREAMS: usize = match option_env!("ORDERED_RX_STREAMS") {
     Some(val) => parse_usize(val),
     None => 16,
 };
 pub const ORDERED_RX_HISTORY: usize = 4;
 
-/// Sources whose reliable frames are tracked by an anti-replay window (see
-/// `ReliableOrigin`), each `RX_REPLAY_WINDOW / 8 + 24` bytes, allocated as
-/// sources appear. A further source waits (its frames are not receipted, so
-/// its sender retries) until a tracked one has been silent for
-/// `RX_REPLAY_IDLE_MS`.
+/// Sources whose application frames are tracked by an anti-replay window
+/// (see `ReliableOrigin`), each `RX_REPLAY_WINDOW / 8 + 40` bytes, allocated
+/// as sources appear (exactly: no spare capacity). Every router that
+/// originates data is a source. A further source is judged by packet ID (the
+/// recent-ID caches) until a tracked one has been silent for
+/// `RX_REPLAY_IDLE_MS`. 12 on embedded covers a nine-router vehicle network
+/// with margin; 64 on host.
 pub const RX_REPLAY_PEERS: usize = match option_env!("RX_REPLAY_PEERS") {
     Some(val) => parse_usize(val),
     None => {
         if cfg!(feature = "std") {
             64
         } else {
-            8
+            12
         }
     }
 };
 
 /// Origin sequences per source an anti-replay window covers (a power of two
-/// from 128 to 16384; one bit each). A copy of a delivered frame is
-/// recognised until the source has originated `RX_REPLAY_WINDOW - 64` to
-/// `RX_REPLAY_WINDOW` newer reliable frames (the window moves in 64-frame
-/// blocks); older ones are dropped unreceipted. Sized for the reliable retry lifetime (about 6 s)
-/// times the source's reliable rate with margin: 512 covers 50 frames/s for
-/// 10 s (embedded), 4096 covers 400 frames/s (host).
+/// from 128 to 16384; one bit each). The sequence is shared by all of a
+/// source's application frames, best-effort and reliable, so size it for
+/// the source's combined origination rate times the longest a copy can lag
+/// (the reliable re-send window, about 6 s; relay, RRLS and multipath copies
+/// lag far less). A copy is recognised until the source has originated
+/// `RX_REPLAY_WINDOW - 64` to `RX_REPLAY_WINDOW` newer frames (the window
+/// moves in 64-frame blocks); older ones are dropped unreceipted. 512
+/// covers 75 frames/s for 6 s (embedded), 4096 covers 680 frames/s (host).
+/// An embedded node that receives or relays a faster source (a 100 frame/s
+/// DAQ) should build with 1024 (64 more bytes per tracked source).
 pub const RX_REPLAY_WINDOW: usize = match option_env!("RX_REPLAY_WINDOW") {
     Some(val) => parse_usize(val),
     None => {
@@ -115,10 +136,16 @@ pub const RX_REPLAY_IDLE_MS: u64 = match option_env!("RX_REPLAY_IDLE_MS") {
 /// Reliable end-to-end packets without an origin (built and packed by an
 /// application rather than originated by a router) remembered for the
 /// senders' re-send window (16 bytes each), so a late re-send is not
-/// delivered twice.
+/// delivered twice. 8 on embedded (such packets are rare there), 32 on host.
 pub const E2E_RX_SEEN_SLOTS: usize = match option_env!("E2E_RX_SEEN_SLOTS") {
     Some(val) => parse_usize(val),
-    None => 32,
+    None => {
+        if cfg!(feature = "std") {
+            32
+        } else {
+            8
+        }
+    }
 };
 
 pub const STARTING_QUEUE_SIZE: usize = match option_env!("STARTING_QUEUE_SIZE") {

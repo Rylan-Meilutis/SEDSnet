@@ -71,12 +71,17 @@ pub struct ReliableHeader {
     pub ack: u32,
 }
 
-/// Where a reliable frame was first sent: its originating router's boot epoch
-/// and that router's origin sequence number (shared by every type and
-/// destination it originates). Carried in the reliable header of reliable
-/// application frames and kept unchanged across hops, retransmits and
-/// end-to-end replays, so a receiver recognises every later copy of a frame
-/// it delivered (see `Router` anti-replay windows). Not part of the packet ID.
+/// Where an application frame was first sent: its originating router's boot
+/// epoch and that router's origin sequence number (one counter per router,
+/// shared by every type, destination and reliability class it originates).
+/// Every application frame carries one (see the frame layout below), kept
+/// unchanged across hops, relays, retransmits, end-to-end replays, bundles,
+/// FEC recovery and multipath copies, so a receiver recognises every later
+/// copy of a frame it accepted (see `Router` anti-replay windows). Not part of
+/// the packet ID.
+///
+/// The name predates best-effort origins (SEDSnet 9 stamped reliable frames
+/// only); [`FrameOrigin`] is the same type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ReliableOrigin {
     /// Nonzero; chosen when the originating router starts.
@@ -85,6 +90,22 @@ pub struct ReliableOrigin {
     /// sequences with serial-number arithmetic (a copy is never 32768 of
     /// its source's frames late).
     pub seq: u16,
+}
+
+/// The origin of an application frame (see [`ReliableOrigin`]).
+pub type FrameOrigin = ReliableOrigin;
+
+/// Highest built-in control type ID (reliable receipts, time sync, discovery,
+/// managed variables, P2P). Frames of these types carry no origin field;
+/// every other type (application types and `TelemetryError`, ID 0) does.
+pub(crate) const LAST_CONTROL_TYPE_ID: u32 = 18;
+
+/// Whether frames of wire type `ty` carry the origin field (every type but
+/// the built-in control types 1..=18). A function of the type ID alone, so
+/// every node parses it the same way whatever its schema or features.
+#[inline(always)]
+pub(crate) const fn type_carries_origin(ty: u32) -> bool {
+    ty == 0 || ty > LAST_CONTROL_TYPE_ID
 }
 
 /// Reliable header flag: frame is ACK-only control (no payload).
@@ -105,7 +126,7 @@ pub const RELIABLE_HEADER_BYTES: usize = 1 + 4 + 4;
 /// Fixed size of the CRC32 trailer on the wire.
 pub const CRC32_BYTES: usize = 4;
 
-// Canonical frame layout (SEDSnet 7):
+// Canonical frame layout (SEDSnet 10):
 //
 //   [FLAGS: u8]
 //       0x01 payload compressed            (logical size field present)
@@ -128,14 +149,19 @@ pub const CRC32_BYTES: usize = 4;
 //   [VARINT(nonce)]                        flag 0x08
 //   [RELIABLE HEADER]                      flag 0x02 or the contract declares it:
 //       [FLAGS: u8] 0x01 ACK-only, 0x02 unordered, 0x80 unsequenced,
-//                   0x04 hop seq present, 0x08 ACK present, 0x10 origin present
-//       [VARINT(hop seq)] [VARINT(ack)] [origin epoch: u16 LE, origin seq: u16 LE]
+//                   0x04 hop seq present, 0x08 ACK present
+//       [VARINT(hop seq)] [VARINT(ack)]
+//   [ORIGIN]                               every type but 1..=18, not ACK-only:
+//       [epoch: u16 LE] [seq: u16 LE, only when the epoch is nonzero]
+//       (epoch 0: no origin, a frame no router has stamped)
 //   PAYLOAD                                runs to the CRC
 //   CRC32 (LE)                             over every prior byte
 //
 // Everything before the timestamp is the frame's static header: it is equal
 // for every packet of one stream, which side-transport templates and bundles
-// rely on. The timestamp and the fields after it change per packet.
+// rely on. The timestamp and the fields after it change per packet; the
+// origin directly precedes the payload, so a frame without a reliable header
+// carries it in the bytes that follow its per-packet varints.
 const FLAG_COMPRESSED_PAYLOAD: u8 = 0x01;
 const FLAG_RELIABLE_HEADER_PRESENT: u8 = 0x02;
 const FLAG_WIRE_CONTRACT: u8 = 0x04;
@@ -160,8 +186,6 @@ const CONTRACT_FLAG_SHAPE: u8 = 0x02;
 const CONTRACT_FLAG_RELIABLE_HEADER: u8 = 0x04;
 const RELIABLE_WIRE_FLAG_SEQ_PRESENT: u8 = 0x04;
 const RELIABLE_WIRE_FLAG_ACK_PRESENT: u8 = 0x08;
-/// The origin (epoch, sequence) follows the sequence and ACK.
-const RELIABLE_WIRE_FLAG_ORIGIN_PRESENT: u8 = 0x10;
 const RELIABLE_PUBLIC_FLAGS_MASK: u8 =
     RELIABLE_FLAG_ACK_ONLY | RELIABLE_FLAG_UNORDERED | RELIABLE_FLAG_UNSEQUENCED;
 const E2E_NONCE_LEN: usize = 12;

@@ -123,8 +123,8 @@ impl Router {
                 rx_priority_burst: 0,
                 e2e_rx_seen: VecDeque::new(),
                 rx_replay: Default::default(),
+                ordered_rx_last: Vec::new(),
 
-                ordered_rx_last: VecDeque::new(),
                 recent_rx: BoundedDeque::new(
                     memory.recent_rx_queue_bytes(),
                     memory.recent_rx_queue_bytes(),

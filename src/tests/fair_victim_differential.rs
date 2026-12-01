@@ -239,7 +239,8 @@ fn tagged_victim_selection_matches_on_the_spot_classification() {
                     tagged_loads.queue_victim(incoming),
                     general_loads.queue_victim(incoming)
                 );
-                let (scan_loads, summaries) = st.bulk_loads_scan(priority);
+                let mut scan_loads = crate::admission_fairness::Loads::new();
+                let summaries = st.bulk_loads_scan(priority, &mut scan_loads);
                 assert!(
                     scan_loads == general_loads,
                     "seed {seed} step {step}: scan loads differ"

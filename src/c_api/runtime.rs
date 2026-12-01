@@ -42,6 +42,13 @@ pub extern "C" fn seds_set_boot_entropy(entropy: u32) {
     crate::router::set_boot_entropy(entropy);
 }
 
+/// Gives routers created afterwards exactly `epoch` as their boot epoch (0:
+/// draw one); see [`crate::router::set_boot_epoch`].
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_set_boot_epoch(epoch: u16) {
+    crate::router::set_boot_epoch(epoch);
+}
+
 /// Installs a microsecond clock for every C-created router, in the same epoch
 /// as the millisecond callback each router was created with (e.g. board
 /// microseconds since the router's start). Time sync then stamps and

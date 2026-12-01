@@ -56,7 +56,6 @@ pub fn pack_reliable_ack(sender: &str, ty: DataType, timestamp_ms: u64, ack: u32
             seq: 0,
             ack,
         },
-        None,
         &mut out,
     );
     join_frame_with_crc(out.written(), &[])
@@ -383,12 +382,17 @@ fn with_packet_frame_parts<T>(
     // Size the variable-length prefix exactly. A 16-byte estimate can be
     // too small for real timestamps/nonces, doubling a multi-KiB schema
     // buffer while its payload and the old allocation are still retained.
-    // The origin rides in the reliable header of every frame of the packet
-    // (ACK-only control frames never carry one).
-    let origin = reliable
-        .filter(|hdr| hdr.flags & RELIABLE_FLAG_ACK_ONLY == 0)
-        .and(pkt.reliable_origin());
-    let reliable_len = reliable.map_or(0, |hdr| reliable_wire_size(hdr, origin));
+    // Every application frame carries the origin field (ACK-only control
+    // frames never do).
+    let origin_field = type_carries_origin(pkt.data_type().as_u32())
+        && reliable.is_none_or(|hdr| hdr.flags & RELIABLE_FLAG_ACK_ONLY == 0);
+    let origin = pkt.reliable_origin();
+    let reliable_len = reliable.map_or(0, reliable_wire_size)
+        + if origin_field {
+            origin_wire_size(origin)
+        } else {
+            0
+        };
     let contract_len = if carries_wire_contract {
         contract_field_size(shape, target_senders)
     } else {
@@ -470,7 +474,10 @@ fn with_packet_frame_parts<T>(
         write_uleb128(pkt.nonce() as u64, &mut out);
     }
     if let Some(hdr) = reliable {
-        write_reliable_header_encoded(hdr, origin, &mut out);
+        write_reliable_header_encoded(hdr, &mut out);
+    }
+    if origin_field {
+        write_origin(origin, &mut out);
     }
     let header = out.written();
     debug_assert!(

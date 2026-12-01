@@ -62,13 +62,14 @@ pub(super) struct RouterInner {
     /// re-send would reach the application again.
     pub(super) e2e_rx_seen: VecDeque<(u64, u64)>,
 
-    /// Reliable end-to-end types: the last `ORDERED_RX_HISTORY` packet ids
-    /// delivered per type. An ordered sender re-sends only its head (it
-    /// holds the next until that is acknowledged), so its late copy is
-    /// always one of the stream's newest ids, however much other traffic
-    /// arrived; a command or state type is rare enough for the same to hold.
-    pub(super) ordered_rx_last: VecDeque<(u32, [u64; crate::config::ORDERED_RX_HISTORY])>,
-    /// Per-source anti-replay windows over reliable frame origins.
+    /// Reliable end-to-end types without an origin (frames an application
+    /// packed under another sender's name): the last `ORDERED_RX_HISTORY`
+    /// packet ids delivered per type. An ordered sender re-sends only its
+    /// head, so its late copy is always one of the stream's newest ids,
+    /// however much other traffic arrived. Allocated only when such frames
+    /// arrive.
+    pub(super) ordered_rx_last: Vec<(u32, [u64; crate::config::ORDERED_RX_HISTORY])>,
+    /// Per-source anti-replay windows over application frame origins.
     pub(super) rx_replay: super::replay_window::ReplayTable,
     pub(super) reliable_tx: OrdMap<(RouterSideId, u32), ReliableTxState>,
     pub(super) reliable_rx: OrdMap<(RouterSideId, u32), ReliableRxState>,

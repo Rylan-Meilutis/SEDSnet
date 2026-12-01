@@ -522,6 +522,8 @@ mod relay_reliable_tests;
 
 mod anti_replay_tests;
 #[cfg(test)]
+mod best_effort_dedupe_tests;
+#[cfg(test)]
 mod reliable_tests;
 
 #[cfg(all(test, feature = "fec"))]

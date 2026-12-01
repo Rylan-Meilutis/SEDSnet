@@ -413,3 +413,13 @@ do not want time sync for a particular instance. `SEDSNET_TIME_SYNC`, `SEDSNET_D
 those packets manually.
 
 See [Time-Sync](Time-Sync) for protocol details.
+
+## Duplicate suppression (SEDSnet 10)
+
+Every application frame a router originates, best-effort as well as reliable, carries an origin
+(the router's boot epoch and a per-router sequence). Receivers and relays drop every later copy
+of a frame they accepted, whichever path, relay or re-transmission it came from, so a handler
+sees each frame once. `export_runtime_stats()["reliable"]["anti_replay"]` reports the counts
+(`duplicates`, `stale`, `deferred`, `restarts`, `epoch_reuses`, `echoes`, `forgotten`);
+`set_boot_entropy(value)` mixes entropy into the epoch of routers created afterwards (hosts draw
+it from the OS already).

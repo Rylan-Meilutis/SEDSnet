@@ -1,5 +1,136 @@
 # Changelog
 
+## Unreleased (planned 10.0.0)
+
+Exactly-once delivery for every application frame. SEDSnet 9 suppressed
+duplicates of reliable frames by origin; best-effort frames (telemetry,
+urgent commands, their multipath and relay copies) still relied on a
+128-entry recent-ID cache, which a busy stream outran, so telemetry could be
+received twice. Now every application frame carries an origin and one
+per-source anti-replay window judges all of a source's frames, replacing the
+recent-ID cache for them.
+
+**Version: 10.0.0 (major).** The canonical frame layout changes for every
+application frame (a new origin field; the reliable header's origin bit is
+gone), so 9.x and 10.0 nodes cannot exchange data frames, and public items
+change (see Breaking changes). Under semver a wire-incompatible, API-breaking
+change is a major release; the whole stack updates together.
+
+### Breaking changes
+
+- Wire: every application frame (every type except the built-in control
+  types 1..=18; `TelemetryError`, ID 0, included) carries an origin field
+  after the reliable header (or the per-packet fields) and before the
+  payload: `epoch: u16 LE`, then `seq: u16 LE` when the epoch is nonzero (an
+  unstamped frame carries `00 00`). ACK-only frames never carry one.
+  Presence follows from the type ID alone (no flag bit). Reliable header bit
+  `0x10` (SEDSnet 9's origin) is now malformed. Compact bundles: elide bit
+  `0x80` (`E_ORIGIN_DELTA`) codes an origin as the zigzag delta from the
+  previous record's sequence (same epoch). Side-transport COMPACT frames
+  carry the field with the payload bytes. Wire vectors are regenerated.
+- Cost: 4 bytes per best-effort application frame (reliable frames: same
+  size as 9.0, the 4 bytes moved out of the reliable header); about 1 byte
+  per record after the first of a source in a compact bundle.
+- Behaviour: a duplicate best-effort frame is dropped silently (not
+  delivered, not forwarded); a best-effort frame below its source's window
+  or from its previous boot epoch is dropped as stale. A relay drops copies
+  before forwarding them. A router's own frames that come back to it are
+  dropped (`echoes`), and its own sends are no longer recorded for dedupe:
+  a frame it originates is new by construction (applications that re-send
+  an identical `Packet` get two frames, each with its own origin, as with
+  `log`).
+- Behaviour: a source arriving while every window is in use is judged by
+  packet ID (`deferred`) instead of being dropped unreceipted.
+- Rust: `wire_format::rewrite_reliable_header` keeps the origin outside the
+  reliable header; `diagnostics::AntiReplayStats` gains `epoch_reuses` and
+  `echoes` (exhaustive literals must add them).
+- Defaults (embedded): `MAX_RECENT_RX_IDS` 128 -> 32, `E2E_RX_SEEN_SLOTS` 32
+  -> 8, `RX_REPLAY_PEERS` 8 -> 12 (every data source now has a window;
+  allocated exactly as sources appear). Host defaults are unchanged.
+
+### Added
+
+- Origins on best-effort frames: `log`, `tx` and `tx_packed` stamp every
+  application frame this router originates (not sealed packed frames, whose
+  origin field is authenticated data). `Packet::origin()` (alias of
+  `reliable_origin()`), `wire_format::FrameOrigin` (alias of
+  `ReliableOrigin`).
+- Same-epoch restart recognition: a frame judged duplicate or stale whose
+  timestamp is newer than every frame accepted from its source cannot be a
+  copy, so the source's window restarts at it (`epoch_reuses`); frames
+  stamped at or before the previous run's newest are that run's copies
+  (stale). Covers boards that do not call `set_boot_entropy`, once their
+  frame timestamps pass their previous run's.
+- Runtime stats `reliable.anti_replay.epoch_reuses` and `.echoes` in Rust,
+  the C runtime stats JSON and Python.
+- `router::set_boot_epoch` (C `seds_set_boot_epoch`, Python
+  `set_boot_epoch`): routers created afterwards use exactly that epoch. For
+  boards with a boot counter in flash or backup RAM (every boot a different
+  epoch, guaranteed), and for reproducible frames (the cross-binding vectors
+  use it). It shares the entropy word: no RAM added.
+
+### Changed
+
+- The recent-ID cache now only judges frames without an origin (built-in
+  control frames, ACK-only frames, frames packed under another sender's name
+  or sealed by the application, deferred sources) and keeps delivered
+  reliable IDs for receipts. Best-effort frames with an origin and own sends
+  skip it, and their packet ID is no longer computed for dedupe. The
+  per-type ordered ID cache (`ORDERED_RX_STREAMS`) likewise only serves
+  reliable frames without an origin (a plain `Vec`, allocated only when
+  such frames arrive).
+- Plain transit (best-effort forwarding) judges frames by origin under the
+  same single lock.
+- Smaller worst-case stack when a publish must evict from an over-budget
+  shared queue (`fair-admission` builds, the boards): the bulk-load scan
+  tables are built in their own out-of-line, cold functions (the owner
+  scan, the tagged and untagged victim scans) and filled in place instead
+  of being returned by value, and hold 16 senders on embedded (32 on host).
+  Thumbv7em `release-embedded` (embedded, fair-admission,
+  compact-packet-store, zstd-lean), static worst case from
+  `make_shared_queue_room_classified`: 4344 -> 2788 B (its own frame 2112 ->
+  488 B); from `tx_queue_item_with_flags_at` through it: 5784 -> 3964 B.
+  `push_transmit_classified` 992 -> 728 B. Not on the flight computer's
+  hot path (no instructions added to logging or receive).
+- `tools/wire_v9_to_v10.py` re-encodes captured canonical frames (test
+  fixtures) in the SEDSnet 10 layout.
+
+### Migration
+
+- Update every node (boards, station, relays) to 10.0 together.
+- Embedded boards: call `seds_set_boot_epoch(boot_counter % 65535 + 1)`
+  (a counter kept in flash or backup RAM) or `seds_set_boot_entropy()` (a
+  hardware RNG value) before creating routers. Without it a
+  rebooted board's frames are only recognised once their timestamps pass
+  its previous run's newest stamp (immediately for a board whose clock is
+  network time once it re-synchronises).
+- Size `RX_REPLAY_WINDOW` on embedded nodes for the fastest source they hear
+  or relay (combined best-effort and reliable rate x about 6 s): the default
+  512 covers 75 frames/s; a node hearing a 100 frame/s DAQ should use 1024.
+- Application-level ingress duplicate filters (for example a radio-ingress
+  CRC filter or a handler's packet-ID ring) are no longer needed for frames
+  routers originate; keep them only for frames an application packs under
+  another sender's name.
+- Code that matched `AntiReplayStats` exhaustively must be updated.
+
+### Measurements
+
+Embedded images (perf-smoke, Cortex-M4, against 9.0.0 measured on the same
+toolchain): flash 385728 -> 385280 B (-448, default), 396864 -> 396408
+(-456, `fec-xor`), 389008 -> 388576 (-432, `path-estimation`); static RAM
+unchanged (708 B; the fixed epoch shares the entropy word). Heap: a new
+router 3663 -> 2895 B (-768, the smaller recent-ID cache), a converged pair
+23946 -> 22442 B (-6.3 %); per-tracked-source window 88 -> 104 B (timestamp
+restart guard). Instructions per operation (default profile; the other two
+match within 0.2 point): log -9.6 %, queued log -8.7 %, receive and deliver
+-9.6 %, best-effort forwarding -6.2 %, reliable forwarding -8.7 %, backlog
+drain -10 %, reliable send and ACK -4.7 %, sealed receive -38 % (no packet
+ID, so no extra AEAD open, for dedupe), seal and send -3.4 %; pack +2.6 %,
+unpack +1.1 % (the 4-byte field), saturated queue admission +2.5 %, idle
+ticks -0.15 %. Two-path simulation (every scenario, declared and learned
+links): 0 duplicates in every stream, including the best-effort and urgent
+ones (learned urgent under Ordered failover: 4 -> 0).
+
 ## 9.0.0
 
 Major release: packet FEC becomes part of the SEDSnet wire standard, and

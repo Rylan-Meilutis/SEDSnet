@@ -28,14 +28,15 @@ pub(super) type QueueSummaries = [(crate::queue::BulkSummary, Option<(usize, u8)
 /// The bulk loads of both queues from their summaries: the receive queue's
 /// owner first, as a scan in queue order would record them.
 #[cfg(any(feature = "std", feature = "fair-admission"))]
-pub(super) fn summary_loads(summaries: &QueueSummaries) -> crate::admission_fairness::Loads {
-    let mut loads = crate::admission_fairness::Loads::new();
+pub(super) fn summary_loads(
+    summaries: &QueueSummaries,
+    loads: &mut crate::admission_fairness::Loads,
+) {
     for (summary, _) in summaries {
         if let Some(owner) = summary.owner {
             loads.record_run(owner, summary.bytes, summary.count);
         }
     }
-    loads
 }
 
 /// `bulk_victim`'s candidates for `owner` from the summaries.
@@ -68,11 +69,8 @@ pub(super) fn summary_victim_scan(owner: u32, summaries: &QueueSummaries) -> Bul
 pub(super) fn scan_bulk_loads(
     runs: [&[crate::queue::ItemTag]; 4],
     priority: u8,
-) -> (
-    crate::admission_fairness::Loads,
-    [Option<crate::queue::BulkSummary>; 2],
-) {
-    let mut loads = crate::admission_fairness::Loads::new();
+    loads: &mut crate::admission_fairness::Loads,
+) -> [Option<crate::queue::BulkSummary>; 2] {
     let (mut run_owner, mut run_bytes, mut run_count) = (0u32, 0usize, 0usize);
     let mut summaries = [Some(crate::queue::BulkSummary::empty(priority)); 2];
     for (run, tags) in runs.into_iter().enumerate() {
@@ -102,7 +100,7 @@ pub(super) fn scan_bulk_loads(
     if run_count != 0 {
         loads.record_run(run_owner, run_bytes, run_count);
     }
-    (loads, summaries)
+    summaries
 }
 
 /// Per-queue candidates of one owner's bulk victim scan: the lowest-priority,

@@ -124,6 +124,7 @@ pub fn sedsnet(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(runtime_device_identifier_py, m)?)?;
     m.add_function(wrap_pyfunction!(set_runtime_device_identifier_py, m)?)?;
     m.add_function(wrap_pyfunction!(set_boot_entropy_py, m)?)?;
+    m.add_function(wrap_pyfunction!(set_boot_epoch_py, m)?)?;
     m.add_function(wrap_pyfunction!(runtime_tuning_config_py, m)?)?;
     m.add_function(wrap_pyfunction!(set_runtime_tuning_config_py, m)?)?;
     m.add_function(wrap_pyfunction!(endpoint_identity_py, m)?)?;

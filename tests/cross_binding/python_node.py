@@ -226,6 +226,7 @@ def main(argv: list[str]) -> int:
     path = Path(argv[1]) if len(argv) > 1 else Path(__file__).resolve().parents[1] / "fixtures" / "cross_binding_vectors.txt"
     rows = load(path)
     check = Check()
+    seds.set_boot_epoch(0x5EED)  # frame origins are part of the vectors
     seds.crypto_clear_software_keys()
     seds.crypto_clear_provider()
     sink, types = register_schema(rows, check)

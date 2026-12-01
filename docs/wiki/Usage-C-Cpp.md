@@ -943,3 +943,15 @@ The router uses internal locking, so the C API is safe to call from multiple thr
 bare-metal contexts, you may still want to synchronize access around interrupts.
 
 Do not call router/logging APIs from ISR context on RTOS targets, because platform lock hooks may block.
+
+## Duplicate suppression (SEDSnet 10)
+
+Every application frame a router originates, best-effort as well as reliable, carries an origin
+(the router's boot epoch and a per-router sequence). Receivers and relays drop every later copy
+of a frame they accepted, whichever path, relay, re-transmission or FEC recovery it came from;
+a handler sees each frame once, so application-level duplicate filters on ingress are no longer
+needed. Call `seds_set_boot_entropy(rng_value)` (a hardware RNG value, the MCU unique ID mixed
+with a boot counter) before creating routers so a reboot gets a new epoch. The runtime stats
+JSON reports `reliable.anti_replay` (`duplicates`, `stale`, `deferred`, `restarts`,
+`epoch_reuses`, `echoes`, `forgotten`). Size `RX_REPLAY_WINDOW` (`SEDSNET_ENV_RX_REPLAY_WINDOW`)
+for the fastest source the board hears.

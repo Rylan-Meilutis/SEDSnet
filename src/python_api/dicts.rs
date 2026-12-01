@@ -501,6 +501,8 @@ pub(super) fn runtime_stats_snapshot_to_pydict(
         ("stale", ar.stale),
         ("deferred", ar.deferred),
         ("restarts", ar.restarts),
+        ("epoch_reuses", ar.epoch_reuses),
+        ("echoes", ar.echoes),
         ("forgotten", ar.forgotten),
     ] {
         anti_replay.set_item(key, value)?;

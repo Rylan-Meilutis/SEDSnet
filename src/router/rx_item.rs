@@ -390,17 +390,17 @@ impl Router {
 
         // The origin from the header parsed above (no second parse).
         let remote = match (&item.data, packed_frame.as_ref()) {
-            (RouterItem::Packed(bytes), Some(Ok(frame))) => frame
-                .origin(bytes.as_ref())
-                .map(|origin| (frame.envelope.source_address, origin)),
+            (RouterItem::Packed(_), Some(Ok(frame))) => {
+                super::replay_window::RemoteOrigin::of_frame(frame)
+            }
             _ => self.item_remote_origin(&item.data),
         };
         let duplicate = match self.rx_dedupe_with_origin(&item.data, remote)? {
             super::replay_window::ReplayVerdict::New => false,
             super::replay_window::ReplayVerdict::Duplicate => true,
-            // Below its source's window, from its previous boot, or no
-            // window free: neither delivered nor receipted (an outstanding
-            // sender retries).
+            // Below its source's window or from its previous boot: neither
+            // delivered nor receipted (an outstanding sender retries).
+            // (`Deferred` is judged by packet ID and never returned.)
             super::replay_window::ReplayVerdict::Stale
             | super::replay_window::ReplayVerdict::Deferred => return Ok(()),
         };

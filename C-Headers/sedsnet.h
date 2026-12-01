@@ -697,14 +697,26 @@ typedef struct SedsTimeSyncStatus {
  * @brief Mix board entropy into the boot epoch of routers created afterwards
  * (SEDSnet 9).
  *
- * Every reliable frame a router originates carries its boot epoch and an
- * origin sequence; receivers suppress duplicates per source with them and
- * treat a new epoch as a restart of that source. Host builds draw the epoch
- * from the OS; embedded boards should call this before creating routers with
- * a hardware RNG value, ADC noise or a boot counter kept in flash, so a
- * reboot always gets a new epoch.
+ * Every application frame a router originates (best-effort and reliable,
+ * SEDSnet 10) carries its boot epoch and an origin sequence; receivers
+ * suppress duplicates per source with them and treat a new epoch as a
+ * restart of that source. Host builds draw the epoch from the OS; embedded
+ * boards should call this before creating routers with a hardware RNG value,
+ * ADC noise or a boot counter kept in flash, so a reboot always gets a new
+ * epoch (a restart with the previous epoch is only recognised once the
+ * board's frame timestamps pass its previous run's newest).
  */
 void seds_set_boot_entropy(uint32_t entropy);
+
+/**
+ * @brief Give routers created afterwards exactly @p epoch as their boot epoch
+ * (0: draw one from the entropy above) (SEDSnet 10).
+ *
+ * For a board that keeps a boot counter in flash or backup RAM: pass
+ * (counter % 65535) + 1 and every boot gets a different epoch than the one
+ * before. Also makes frames reproducible (test vectors).
+ */
+void seds_set_boot_epoch(uint16_t epoch);
 
 /**
  * @brief Install a microsecond clock for all C-created routers (SEDSnet 5).

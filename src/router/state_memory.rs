@@ -564,9 +564,10 @@ impl RouterInner {
                 });
                 let mut scan = None;
                 let victim = *fair_victim.get_or_insert_with(|| {
-                    let (loads, single) = self.bulk_loads_scan(incoming_priority.min(199));
+                    let (victim, single) =
+                        self.bulk_scan_victim(incoming_priority.min(199), incoming);
                     scan = single;
-                    loads.queue_victim(incoming)
+                    victim
                 });
                 let incoming_stream = (incoming == victim && victim.is_some())
                     .then(|| _incoming.and_then(Self::bulk_stream))

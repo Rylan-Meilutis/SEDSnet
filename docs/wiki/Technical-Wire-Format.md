@@ -170,29 +170,46 @@ declares it. Decoding does not infer header presence from receiver schema state.
     bit1: reliable but unordered
     bit2: SEQ varint present
     bit3: ACK varint present
-    bit4: origin present (SEDSnet 9)
     bit7: unsequenced best-effort reliable wrapper
 [VARINT(seq)]                    // only when bit2 is set
 [VARINT(ack)]                    // only when bit3 is set
-[origin epoch: u16 LE]           // only when bit4 is set, nonzero
-[origin seq: u16 LE]             // only when bit4 is set, 1..=65535 then 1 again
 ```
 
 A zero sequence is never written (the decoder reads an absent field as zero), so an unsequenced
 wrapper is the single byte `REL_WIRE_FLAGS`; an ACK-only frame always carries its ACK. Other bits
-are malformed. `RELIABLE_HEADER_BYTES` (9) remains as the size of the former fixed form.
+are malformed (bit4, SEDSnet 9's "origin present", included: the origin has its own field since
+SEDSnet 10). `RELIABLE_HEADER_BYTES` (9) remains as the size of the former fixed form.
 
-The origin (`wire_format::ReliableOrigin`) identifies a reliable application frame (reliable
-type, not an internal control type) by where it was first sent: the originating router's boot
-epoch and its origin sequence number, one counter per router across every type and destination
-(1..=65535, then 1 again). The originating router stamps it once (`tx`, `log`, `tx_packed` of
-its own frames, prepared P2P and managed sends); hop sequencing, retransmits, end-to-end replays,
-relays, re-sealing and bundles keep it unchanged, and it is not part of the packet ID. Receivers
-use it for duplicate suppression (see Router Details, "Duplicate suppression"). It costs 4
-bytes per reliable application frame (fixed width, so the many header parses on a frame's way
-skip it without decoding varints). Frames
-an application packs itself under another sender's name carry none and fall back to the
-packet-ID caches.
+## Origin
+
+Every application frame (every type but the built-in control types 1..=18: reliable receipts,
+time sync, discovery, managed variables, P2P; `TelemetryError`, ID 0, is an application type)
+carries an origin field right after the reliable header (or the per-packet fields when there is
+none) and before the payload. ACK-only frames never carry one. Presence follows from the type ID
+alone, so no flag bit is spent and every node parses it the same way whatever its schema.
+
+```text
+[origin epoch: u16 LE]           // 0: no origin (a frame no router has stamped)
+[origin seq: u16 LE]             // only when the epoch is nonzero; 1..=65535, then 1 again
+```
+
+The origin (`wire_format::ReliableOrigin`, also named `FrameOrigin`) identifies a frame by where
+it was first sent: the originating router's boot epoch and its origin sequence number, one
+counter per router across every type, destination and reliability class. The originating router
+stamps it once (`tx`, `log`, `tx_packed` of its own unsealed frames); hop sequencing,
+retransmits, end-to-end replays, relays, re-sealing, bundles, side-transport templates, FEC
+recovery and multipath copies keep it unchanged, and it is not part of the packet ID. Receivers
+use it for exact duplicate suppression of best-effort and reliable frames alike (see Router
+Details, "Duplicate suppression"). It costs 4 bytes per frame (fixed width, so the many header
+parses on a frame's way read it without decoding varints); a frame an application packs itself
+under another sender's name, or seals before handing it over, carries the 2-byte unstamped form
+and falls back to the packet-ID caches. In a compact bundle a record whose origin has the
+previous record's epoch carries only the zigzag sequence delta (one byte for a source's
+consecutive frames); side-transport COMPACT frames carry the 4 bytes with the payload.
+
+SEDSnet 9 carried the origin in the reliable header of reliable frames only (bit4); SEDSnet 10
+moves it to its own field for every application frame. The formats do not interoperate: update
+every node together.
 
 Reliable control traffic primarily uses built-in internal packet types such as:
 

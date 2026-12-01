@@ -41,6 +41,13 @@ pub fn set_boot_entropy_py(entropy: u32) {
     crate::router::set_boot_entropy(entropy);
 }
 
+/// Give routers created afterwards exactly `epoch` as their boot epoch (0:
+/// draw one).
+#[pyfunction(name = "set_boot_epoch")]
+pub fn set_boot_epoch_py(epoch: u16) {
+    crate::router::set_boot_epoch(epoch);
+}
+
 #[pyfunction(name = "runtime_tuning_config")]
 pub fn runtime_tuning_config_py(py: Python<'_>) -> PyResult<Py<PyDict>> {
     runtime_tuning_to_pydict(py, runtime_tuning_config())

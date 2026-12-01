@@ -360,7 +360,8 @@ fn best_effort_telemetry_keeps_small_frames_and_does_not_fill_receipt_window() {
     // Exercise four times the normal retained-receipt window.
     for timestamp in 1..=64 {
         let packet = Packet::new(ty, &[ep], "FC", timestamp, Arc::from([0u8; 24])).unwrap();
-        let plain_size = sedsnet::wire_format::pack_packet(&packet).len();
+        // The router stamps an origin: 2 bytes more than the unstamped field.
+        let plain_size = sedsnet::wire_format::pack_packet(&packet).len() + 2;
         router.tx(packet).unwrap();
         assert_eq!(
             router

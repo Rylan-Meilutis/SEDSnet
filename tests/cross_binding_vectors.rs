@@ -75,6 +75,9 @@ fn router(handlers: Vec<EndpointHandler>, key_id: u32) -> Router {
     Router::new_with_clock(cfg, Box::new(|| CLOCK_MS))
 }
 
+/// Boot epoch every binding's vector routers use (see the fixture).
+const VECTOR_BOOT_EPOCH: u16 = 0x5EED;
+
 fn sender_router(key_id: u32) -> (Router, Frames) {
     let frames: Frames = Arc::default();
     let r = router(Vec::new(), key_id);
@@ -213,6 +216,8 @@ fn cross_binding_vectors() {
     // Output column per row index, filled in during generation.
     let mut outputs: BTreeMap<usize, Vec<(usize, String)>> = BTreeMap::new();
 
+    // A fixed boot epoch: frame origins are part of the vectors.
+    sedsnet::router::set_boot_epoch(VECTOR_BOOT_EPOCH);
     crypto::clear_c_cryptography_provider();
     crypto::clear_rust_cryptography_provider();
     crypto::clear_software_keys();
