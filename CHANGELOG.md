@@ -1,20 +1,19 @@
 # Changelog
 
-## Unreleased (planned 10.0.0)
+## 10.0.0
 
-Exactly-once delivery for every application frame. SEDSnet 9 suppressed
-duplicates of reliable frames by origin; best-effort frames (telemetry,
-urgent commands, their multipath and relay copies) still relied on a
-128-entry recent-ID cache, which a busy stream outran, so telemetry could be
-received twice. Now every application frame carries an origin and one
-per-source anti-replay window judges all of a source's frames, replacing the
-recent-ID cache for them.
+Major release: exactly-once delivery for every application frame. SEDSnet 9
+suppressed duplicates of reliable frames by origin; best-effort frames
+(telemetry, urgent commands, their multipath and relay copies) still relied
+on a 128-entry recent-ID cache, which a busy stream outran, so telemetry
+could be received twice. Now every application frame carries an origin and
+one per-source anti-replay window judges all of a source's frames, replacing
+the recent-ID cache for them.
 
-**Version: 10.0.0 (major).** The canonical frame layout changes for every
-application frame (a new origin field; the reliable header's origin bit is
-gone), so 9.x and 10.0 nodes cannot exchange data frames, and public items
-change (see Breaking changes). Under semver a wire-incompatible, API-breaking
-change is a major release; the whole stack updates together.
+The canonical frame layout changes for every application frame (a new origin
+field; the reliable header's origin bit is gone), so 9.x and 10.0 nodes
+cannot exchange data frames, and public items change (see Breaking changes).
+The whole stack updates together.
 
 ### Breaking changes
 
@@ -47,6 +46,47 @@ change is a major release; the whole stack updates together.
 - Defaults (embedded): `MAX_RECENT_RX_IDS` 128 -> 32, `E2E_RX_SEEN_SLOTS` 32
   -> 8, `RX_REPLAY_PEERS` 8 -> 12 (every data source now has a window;
   allocated exactly as sources appear). Host defaults are unchanged.
+
+### Migration
+
+- Update every node (boards, ground station, relays) to 10.0 together; a
+  9.x node cannot read a 10.0 data frame or the reverse.
+- Embedded boards: before creating any router, give the node a boot epoch.
+  With a boot counter kept in flash or backup RAM, call
+  `seds_set_boot_epoch((uint16_t)(boot_counter % 65535u + 1u))` (Rust
+  `sedsnet::router::set_boot_epoch`): every boot is guaranteed an epoch
+  different from the previous one. Otherwise call
+  `seds_set_boot_entropy(value)` (Rust `set_boot_entropy`) with a hardware
+  RNG value, or the MCU unique ID mixed with ADC noise. Without either, a
+  rebooted board that draws its previous epoch has its frames dropped as
+  copies until their timestamps pass its previous run's newest stamp
+  (immediately for a board whose clock is network time once it
+  re-synchronises). Both calls share one word of RAM that already existed.
+- Ground station and other hosts: nothing to call (host builds draw the
+  epoch from the operating system), and the host defaults (4096-sequence
+  windows for 64 sources, about 680 frames/s per source) are unchanged.
+- Size `RX_REPLAY_WINDOW` per embedded build for the fastest source the node
+  receives or relays (that source's combined best-effort and reliable rate x
+  about 6 s, plus 64), set with `build.py --env RX_REPLAY_WINDOW=<n>`, CMake
+  `SEDSNET_ENV_RX_REPLAY_WINDOW=<n>` or the `RX_REPLAY_WINDOW` environment
+  variable at build time. Each tracked source costs `RX_REPLAY_WINDOW / 8 +
+  40` bytes of heap.
+  - Leaf boards (one path, nothing relayed) may build with
+    `RX_REPLAY_WINDOW=256`: 72 B per tracked source, below 9.0's 88 B, so
+    with the recent-ID cache (-768 B) and `E2E_RX_SEEN_SLOTS` (-384 B)
+    reductions their RAM stays flat or falls. 256 covers about 32 frames/s
+    per source for 6 s; frames arriving in order on a single path are
+    unaffected by a faster source, only copies lagging more than 192 of
+    that source's frames would be dropped as stale.
+  - The default 512 (104 B per source) covers about 75 frames/s.
+  - The gateway, which receives and relays the DAQ's 100 frames/s, builds
+    with `RX_REPLAY_WINDOW=1024` (168 B per source, about 160 frames/s).
+- Application-level ingress duplicate filters (for example a radio-ingress
+  CRC filter or a handler's packet-ID ring) are no longer needed for frames
+  routers originate; keep them only for frames an application packs under
+  another sender's name.
+- Rust code that builds or exhaustively destructures `AntiReplayStats` adds
+  `epoch_reuses` and `echoes`.
 
 ### Added
 
@@ -94,24 +134,6 @@ change is a major release; the whole stack updates together.
   hot path (no instructions added to logging or receive).
 - `tools/wire_v9_to_v10.py` re-encodes captured canonical frames (test
   fixtures) in the SEDSnet 10 layout.
-
-### Migration
-
-- Update every node (boards, station, relays) to 10.0 together.
-- Embedded boards: call `seds_set_boot_epoch(boot_counter % 65535 + 1)`
-  (a counter kept in flash or backup RAM) or `seds_set_boot_entropy()` (a
-  hardware RNG value) before creating routers. Without it a
-  rebooted board's frames are only recognised once their timestamps pass
-  its previous run's newest stamp (immediately for a board whose clock is
-  network time once it re-synchronises).
-- Size `RX_REPLAY_WINDOW` on embedded nodes for the fastest source they hear
-  or relay (combined best-effort and reliable rate x about 6 s): the default
-  512 covers 75 frames/s; a node hearing a 100 frame/s DAQ should use 1024.
-- Application-level ingress duplicate filters (for example a radio-ingress
-  CRC filter or a handler's packet-ID ring) are no longer needed for frames
-  routers originate; keep them only for frames an application packs under
-  another sender's name.
-- Code that matched `AntiReplayStats` exhaustively must be updated.
 
 ### Measurements
 

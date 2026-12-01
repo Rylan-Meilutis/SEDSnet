@@ -220,6 +220,26 @@ frame rather than a fatal link error, so loss of the initial template frame heal
 
 ## Recent changelog milestones
 
+### Version 10.0.0 highlights
+
+- Breaking: every application frame, best-effort as well as reliable,
+  carries an origin (the router's boot epoch and a per-router sequence;
+  4 bytes, reliable frames keep their size), so receivers and relays drop
+  every later copy of a frame they accepted: telemetry and urgent commands
+  are delivered once, whichever path, relay or re-transmission they come
+  from. 9.x and 10.0 nodes cannot exchange data frames.
+- Boards call `set_boot_epoch` (`seds_set_boot_epoch`, with a boot counter)
+  or `set_boot_entropy` before creating routers, and size
+  `RX_REPLAY_WINDOW` for the fastest source they hear (256 on leaf boards,
+  default 512, 1024 on a node relaying a 100 frame/s source).
+- Embedded defaults: `MAX_RECENT_RX_IDS` 32, `E2E_RX_SEEN_SLOTS` 8,
+  `RX_REPLAY_PEERS` 12; a new router uses 768 B less heap. Logging,
+  receive and forwarding take 6-10 % fewer instructions than 9.0.0, the
+  image is about 450 B smaller, and the worst-case eviction stack is
+  1.5 KB smaller.
+- `AntiReplayStats` gains `epoch_reuses` and `echoes` (Rust, C JSON,
+  Python).
+
 ### Version 9.0.0 highlights
 
 - Breaking: packet FEC joins the wire standard. A side can send repair
