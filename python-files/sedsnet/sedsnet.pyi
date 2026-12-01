@@ -32,7 +32,15 @@ FEC_REPAIR_PIECE_MARKER: int
 FEC_MAX_K: int
 FEC_WIRE_MAX_R: int
 FEC_MAX_WINDOW: int
+FEC_PROBE_BLOCKS: int
+FEC_PROBE_INTERVAL_MS: int
 LINK_CAPABILITY_FEC: int
+LINK_CAPABILITY_FEC_DECODE: int
+# Side parameter sets for `set_side_fec(side, **FEC_PARAMS_...)`; every side
+# starts on FEC_PARAMS_AUTO (adaptive, sized for the link, off until loss).
+FEC_PARAMS_OFF: Dict[str, Any]
+FEC_PARAMS_AUTO: Dict[str, Any]
+FEC_PARAMS_RADIO: Dict[str, Any]
 
 class DataType(IntEnum):
     """Registered data types; members (also module attributes) come from the runtime schema."""
@@ -213,8 +221,12 @@ class Router:
         window: int = 0,
         adaptive: bool = False,
     ) -> None:
-        """Repairs a side sends after every block of k frames; r = 0 turns them off."""
+        """Repairs a side sends after every block of k frames; r = 0 turns them off,
+        `**FEC_PARAMS_AUTO` (k = 0, r = 1, adaptive) restores the default."""
     def side_fec(self, side_id: int) -> Dict[str, Any]: ...
+    def set_fec_enabled(self, enabled: bool) -> None:
+        """Router-wide off switch for sending repairs (on by default); receiving is unaffected."""
+    def fec_enabled(self) -> bool: ...
     def fec_side_stats(self, side_id: int) -> Dict[str, Any]:
         """Counters; `loss_permille` is None until measured."""
     def set_side_fec_loss_hint(self, side_id: int, loss_permille: Optional[int] = None) -> None: ...
@@ -415,8 +427,12 @@ class Relay:
         window: int = 0,
         adaptive: bool = False,
     ) -> None:
-        """Repairs a side sends after every block of k frames; r = 0 turns them off."""
+        """Repairs a side sends after every block of k frames; r = 0 turns them off,
+        `**FEC_PARAMS_AUTO` (k = 0, r = 1, adaptive) restores the default."""
     def side_fec(self, side_id: int) -> Dict[str, Any]: ...
+    def set_fec_enabled(self, enabled: bool) -> None:
+        """Router-wide off switch for sending repairs (on by default); receiving is unaffected."""
+    def fec_enabled(self) -> bool: ...
     def fec_side_stats(self, side_id: int) -> Dict[str, Any]:
         """Counters; `loss_permille` is None until measured."""
     def set_side_fec_loss_hint(self, side_id: int, loss_permille: Optional[int] = None) -> None: ...
@@ -502,6 +518,8 @@ class FecDecoder:
 def fec_is_repair(frame: bytes) -> bool: ...
 def fec_adapt_repairs(base: int, current: int, loss_permille: Optional[int] = None) -> int: ...
 def fec_max_repairs() -> int: ...
+def fec_params_for_link(max_frame_bytes: int, compact_bundle: bool = False) -> Dict[str, Any]:
+    """The AUTO parameters of a link (0 = no frame limit; compact_bundle = a radio)."""
 
 # --- runtime schema ---
 def endpoint_identity(name: str) -> int: ...

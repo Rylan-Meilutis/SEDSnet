@@ -77,10 +77,14 @@ Cargo.toml ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/Cargo.t
   (`set_side_link_estimate`), probe samples and the modelled driver backlog only, and the
   per-frame cost and flash stay below the previous adaptive balancer.
 - `fec` (in `default` and `python`; opt-in on `embedded`): packet FEC, Reed-Solomon repairs
-  up to 4 per block (see [Packet-FEC](Packet-FEC)). Without it a node sends no repairs, drops
-  received ones and `SideOptions` has no `fec` field.
+  up to 4 per block (see [Packet-FEC](Packet-FEC)). Every side then defaults to
+  `FecParams::AUTO`: adaptive repairs sized for the link, off until the measured loss reaches
+  3 %. Without it a node sends no repairs, drops received ones and `SideOptions` has no `fec`
+  field: leaving the feature out is the build-level off switch.
 - `fec-xor` (implies `fec`): FEC limited to one XOR repair per block, without the GF(2^8)
   tables; for boards with a lossy side and little flash (the RF board).
+- `fec-decode-xor`: receive-only FEC. Rebuilds one lost frame per block from any peer's
+  repairs, never sends; about 3.9 KB of flash on the Cortex-M4 image.
 
 Discovery, payload compression (implemented with `zstd-safe`) and end-to-end cryptography
 (Rust provider helpers plus C callback registration APIs) are always built in; they are not
@@ -338,7 +342,9 @@ Common CMake variables:
 - `SEDSNET_ENABLE_CPP_WRAPPER` (ON/OFF, exposes `sedsnet::cpp_wrapper`)
 - `SEDSNET_ENV_<KEY>` for any config env var
 - `SEDSNET_FEC` / `SEDSNET_FEC_XOR` (ON/OFF, embedded builds): packet FEC (host builds always
-  have it); defines `SEDS_ENABLE_FEC` for the header
+  have it); defines `SEDS_ENABLE_FEC` and `SEDS_ENABLE_FEC_DECODE` for the header
+- `SEDSNET_FEC_DECODE_XOR` (ON/OFF, embedded builds): receive-only FEC; defines
+  `SEDS_ENABLE_FEC_DECODE` only
 
 After `add_subdirectory`, link the target:
 
@@ -405,32 +411,43 @@ See [Usage-C-Cpp](Usage-C-Cpp) for an example stub implementation.
 
 ### Packet FEC profiles
 
-Packet FEC ([Packet-FEC](Packet-FEC)) is compiled out of the default `embedded` build. Boards
-choose:
+Packet FEC ([Packet-FEC](Packet-FEC)) is on by default (`FecParams::AUTO` on every side)
+wherever the `fec` feature is built, and compiled out of the default `embedded` build so
+every existing board image still fits. Boards choose:
 
 | Board | Build | Why |
 |---|---|---|
-| Flight computer, CAN-only boards | `embedded` (no FEC) | no lossy side; repairs received are dropped |
-| RF board | `embedded,fec-xor` (CMake `SEDSNET_FEC_XOR=ON`) | one XOR repair per block covers the radio default (k = 2, r = 1) |
-| Ground station, hosts | default / `python` (full `fec`) | Reed-Solomon, up to 4 repairs per block |
+| Flight computer | `embedded` (no FEC) | about 5.9 KB of flash free on the ground-test image: `fec-xor` (+11 KB) and `fec` (+13 KB) do not fit. `fec-decode-xor` (+3.9 KB) would fit but buys little: the RF board's AUTO side toward a decode-only board cannot measure the loss toward it (the board sends no repairs to measure), so it would need explicit parameters there, and the CAN link rarely loses frames |
+| Other CAN-only boards | `embedded` (no FEC); `fec-decode-xor` only with flash to spare | as above |
+| RF board | `embedded,fec-xor` (CMake `SEDSNET_FEC_XOR=ON`) | `FecParams::RADIO` on the radio (one XOR repair per block covers k = 2, r = 1); its other sides are AUTO and send probes only toward a peer that decodes repairs |
+| Ground station, hosts | default / `python` (full `fec`) | Reed-Solomon, up to 4 repairs per block; AUTO on every side |
 
 Measured on the perf-smoke Cortex-M4 image (QEMU icount, `opt-level = "z"`, fat LTO, Rust
-1.99.1, SEDSnet 9.0.0 with multipath scheduling, zstd's C sources built with GNU Tools for STM32
-14.3.rel1; CI's Arm GNU Toolchain 14.3.rel1 builds them 544 B smaller, and `baseline.json`
-holds the images on CI's toolchain). The default image is the gate every board starts from;
-`--mcu-features fec-xor` and `--mcu-features fec` are profiles with their own baseline sections:
+1.99.1, SEDSnet 9.0.0, zstd's C sources built with GNU Tools for STM32 14.3.rel1; CI's Arm
+GNU Toolchain 14.3.rel1 builds them 544 B smaller, and `baseline.json` holds the images on
+CI's toolchain; the flash column below is on the local toolchain). The default image is the
+gate every board starts from; `--mcu-features fec-xor` and `--mcu-features fec` are profiles
+with their own baseline sections, `--mcu-features fec-decode-xor` is compared with the default
+section:
 
-| | `embedded` (no FEC) | `+fec-xor` | `+fec` |
-|---|---|---|---|
-| Flash, perf image with the `fec.*` scenarios | 382,616 B | 392,336 B (+9.7 KB) | 393,960 B (+11.3 KB, 768 B GF tables) |
-| Static RAM | 708 B | 708 B | 708 B (FEC state is heap, per side, on first use) |
-| Stack high water | 9,872 B | 9,912 B | 9,912 B |
-| `leaf.log_immediate`, no side sending repairs | 25,594 insns | +47 (+0.18 %) | +171 (+0.67 %) |
-| `leaf.rx_deliver` | 27,575.5 | +32 | +92 |
-| `fec.leaf_log_k2r1` (radio default over a serial side) | - | 28,211 (+10.2 %) | 28,369 (+10.8 %) |
-| `fec.leaf_log_k8r2` (k = 8, r = 2, split to 64-byte frames) | - | 27,317 (k8 r1) | 28,490 (+11.3 %) |
-| `fec.encode48_r1` / `_r2`, per 48-byte frame | - | 864 / - | 901 / 1,784 |
-| `fec.rx48_k8_one_loss`, per frame | - | 1,574 | 1,630 |
+| | `embedded` (no FEC) | `+fec-decode-xor` | `+fec-xor` | `+fec` |
+|---|---|---|---|---|
+| Flash, perf image (with the `fec.*` scenarios for `fec-xor` / `fec`) | 382,616 B | 386,480 B (+3.9 KB) | 393,816 B (+11.2 KB) | 395,408 B (+12.8 KB, 768 B GF tables) |
+| Static RAM | 708 B | 708 B | 708 B | 708 B (FEC state is heap, per side, on first use) |
+| Stack high water | 9,872 B | 9,872 B | 9,912 B | 9,912 B |
+| `leaf.log_immediate`, no peer that decodes repairs | 25,594 insns | 25,593 | 25,637 | 25,761 |
+| `leaf.rx_deliver` | 27,575.5 | 27,592.5 | 27,605.3 | 27,665.6 |
+| `fec.leaf_log_k2r1` (radio default over a serial side) | - | - | 28,323.8 | 28,484.3 |
+| `fec.leaf_log_k8r2` (k = 8, r = 2, split to 64-byte frames) | - | - | 27,418.4 (k8 r1) | 28,591.9 |
+| `fec.encode48_r1` / `_r2`, per 48-byte frame | - | - | 864 / - | 899 / 1,780 |
+| `fec.rx48_k8_one_loss`, per frame | - | - | 1,585 | 1,646 |
+
+The AUTO default (with the probe schedule, the short-term loss estimate and the
+`LINK_CAPABILITY_FEC_DECODE` bit) costs about 1.5 KB of flash in the `fec-xor` / `fec`
+images over the earlier opt-in FEC and leaves the per-frame cost of a side without a decoding
+peer unchanged: an AUTO side calls the TX hook only once discovery has heard a peer that
+decodes repairs, and `periodic()` takes the router lock for FEC only while a block's repairs
+wait for their flush deadline.
 
 Without the feature `SideOptions::fec` does not exist and every FEC hook compiles to nothing, so
 the no-FEC build's instruction counts carry no FEC cost. With the feature, each repair the router

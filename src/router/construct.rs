@@ -73,7 +73,7 @@ impl Router {
                 destination_paths: Default::default(),
                 side_runtime_stats: Default::default(),
                 side_transport: Default::default(),
-                #[cfg(feature = "fec")]
+                #[cfg(sedsnet_fec_rx)]
                 fec: Default::default(),
                 local_services: local_services_enabled.then(|| {
                     Box::new(LocalServicesState {
@@ -183,7 +183,7 @@ impl Router {
             timesync_epoch,
             #[cfg(feature = "timesync")]
             timesync_heard: Default::default(),
-            #[cfg(feature = "fec")]
+            #[cfg(sedsnet_fec_rx)]
             fec_flags: Default::default(),
             origin_epoch,
             origin_seq: AtomicU32::new(0),

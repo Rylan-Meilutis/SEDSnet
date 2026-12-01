@@ -337,10 +337,13 @@ router.set_typed_route(None, DataType::named("GPS_DATA"), side_c, true)?;
 router.set_side_egress_enabled(side_c, false)?; // ingress only
 ```
 
-### Packet FEC on lossy sides
+### Packet FEC
 
-With the `fec` feature (default on hosts; `fec` or `fec-xor` opt-in on embedded) a side can send
-repair frames so its peer rebuilds lost frames without a retransmission:
+With the `fec` feature (default on hosts; `fec` or `fec-xor` opt-in on embedded, `fec-decode-xor`
+for receive only) every side sends repair frames so its peer rebuilds lost frames without a
+retransmission. The default, `FecParams::AUTO`, is adaptive and sized for the link: repairs stay
+off (one probe repair at most per 8 blocks and per second) until the measured loss reaches 3 %,
+and only a single hop-local peer that decodes repairs gets any.
 
 ```rust
 use sedsnet::fec::FecParams;
@@ -350,10 +353,16 @@ let radio = router.add_side_packed_with_options(
     tx_radio,
     RouterSideOptions::default().with_fec(FecParams::RADIO), // k = 2, r = 1, 400 ms, adaptive
 );
+let quiet = router.add_side_packed_with_options(
+    "TEST_RIG",
+    tx_rig,
+    RouterSideOptions::default().with_fec(FecParams::OFF), // this side never sends repairs
+);
+router.set_fec_enabled(false); // or: no side of this router sends repairs
 let stats = router.fec_side_stats(radio)?;
 ```
 
-Receiving needs no setting. Leave CAN, wired UART and TCP sides at the default (no repairs).
+Receiving needs no setting.
 Compact-bundle writers protect their bundles with `fec_protect_frame` / `fec_flush_side`. See
 [Packet-FEC](Packet-FEC) for defaults, the adaptive policy, the wire format and costs.
 

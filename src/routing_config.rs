@@ -84,8 +84,10 @@ pub struct SideOptions {
     /// one id are told apart only by the 3-bit template generation.
     pub point_to_point: bool,
     /// Packet-level FEC this side sends (see [`crate::fec`]): `k` frames per
-    /// block, `r` repair frames after each block. Off by default; receiving
-    /// repairs needs no setting.
+    /// block, `r` repair frames after each block. Defaults to
+    /// [`crate::fec::FecParams::AUTO`] (adaptive, sized for the link, repairs
+    /// off until loss is measured); [`crate::fec::FecParams::OFF`] turns it
+    /// off. Receiving repairs needs no setting.
     ///
     /// Present only with the `fec` feature (SEDSnet 9.0), so builds without
     /// FEC keep the smaller options struct; [`Self::with_fec`] exists in every
@@ -111,7 +113,7 @@ impl Default for SideOptions {
             compact_bundle: false,
             point_to_point: false,
             #[cfg(feature = "fec")]
-            fec: crate::fec::FecParams::OFF,
+            fec: crate::fec::FecParams::AUTO,
         }
     }
 }
@@ -154,8 +156,9 @@ impl SideOptions {
         self
     }
 
-    /// Send FEC repairs on this side (see [`crate::fec`]). Ignored in builds
-    /// without the `fec` feature, which send no repairs and drop received ones.
+    /// Send FEC repairs on this side (see [`crate::fec`]);
+    /// `with_fec(FecParams::OFF)` turns them off. Ignored in builds without
+    /// the `fec` feature, which send no repairs.
     #[inline]
     #[cfg_attr(not(feature = "fec"), allow(unused_mut))]
     pub fn with_fec(mut self, params: crate::fec::FecParams) -> Self {
@@ -230,9 +233,15 @@ impl SideOptions {
         {
             flags |= discovery::LINK_CAPABILITY_PAYLOAD_COMPRESSION;
         }
+        // An AUTO side starts with repairs off (a compact-bundle AUTO side is
+        // a radio and sends from the start, like `FecParams::RADIO`).
         #[cfg(feature = "fec")]
-        if self.fec.sends_repairs() {
+        if self.fec.sends_repairs() && (!self.fec.is_auto() || self.compact_bundle) {
             flags |= discovery::LINK_CAPABILITY_FEC;
+        }
+        #[cfg(sedsnet_fec_rx)]
+        {
+            flags |= discovery::LINK_CAPABILITY_FEC_DECODE;
         }
         discovery::LinkCapabilities {
             version: 1,

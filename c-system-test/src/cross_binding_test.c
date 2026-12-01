@@ -702,6 +702,41 @@ static void fec_vectors(void)
         }
     }
 }
+
+/* The FEC defaults match Rust and Python: AUTO on every side, the same link
+ * parameters, and the per-side and router-wide off switches. */
+static void fec_defaults(void)
+{
+    const SedsFecParams want_auto = SEDS_FEC_PARAMS_AUTO_INIT;
+    const SedsFecParams want_radio = SEDS_FEC_PARAMS_RADIO_INIT;
+    SedsFecParams got;
+    SedsRouter *router = seds_router_new_ex(fixed_clock, NULL, NULL, 0, SEDS_ROUTER_E2E_REQUIRED_ONLY, 0);
+    int32_t side = seds_router_add_side_packed_small_packets(router, "can", 3, drop_frame, NULL, false, 64);
+    if (seds_router_side_fec(router, (uint32_t)side, &got) != SEDS_OK
+        || memcmp(&got, &want_auto, sizeof got) != 0) {
+        FAIL("fec: side default is not AUTO");
+    }
+    if (seds_fec_params_for_link(64, false, &got) != SEDS_OK || got.k != 16 || got.r != 1
+        || got.flush_ms != 100 || !got.adaptive) {
+        FAIL("fec: CAN FD link parameters");
+    }
+    if (seds_fec_params_for_link(8, false, &got) != SEDS_OK || got.r != 0) {
+        FAIL("fec: classic CAN is not off");
+    }
+    if (seds_fec_params_for_link(0, true, &got) != SEDS_OK
+        || memcmp(&got, &want_radio, sizeof got) != 0) {
+        FAIL("fec: radio link parameters");
+    }
+    if (seds_router_set_side_fec(router, (uint32_t)side, NULL) != SEDS_OK
+        || seds_router_side_fec(router, (uint32_t)side, &got) != SEDS_OK || got.r != 0) {
+        FAIL("fec: per-side off");
+    }
+    if (seds_router_fec_enabled(router) != 1 || seds_router_set_fec_enabled(router, false) != SEDS_OK
+        || seds_router_fec_enabled(router) != 0) {
+        FAIL("fec: router-wide switch");
+    }
+    seds_router_free(router);
+}
 #endif
 
 int main(int argc, char **argv)
@@ -715,6 +750,7 @@ int main(int argc, char **argv)
     consume();
 #if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC
     fec_vectors();
+    fec_defaults();
 #endif
     seds_crypto_clear_software_keys();
     if (seds_crypto_available()) {

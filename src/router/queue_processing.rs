@@ -468,7 +468,7 @@ impl Router {
                 .as_ref()
                 .and_then(|queue| queue.pop_front().unwrap_or(None));
             // Frames the ISR queued raw get their FEC ingest here, in task context.
-            #[cfg(feature = "fec")]
+            #[cfg(sedsnet_fec_rx)]
             if isr_item.as_ref().is_some_and(|item| self.fec_isr_rx(item)) {
                 continue;
             }
@@ -502,7 +502,7 @@ impl Router {
             .as_ref()
             .and_then(|queue| queue.pop_front().unwrap_or(None));
         // Frames the ISR queued raw get their FEC ingest here, in task context.
-        #[cfg(feature = "fec")]
+        #[cfg(sedsnet_fec_rx)]
         if isr_item.as_ref().is_some_and(|item| self.fec_isr_rx(item)) {
             return Ok(true);
         }

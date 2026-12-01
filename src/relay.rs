@@ -394,9 +394,14 @@ impl Relay {
         self.core.side_fec(side)
     }
 
-    /// See [`Router::fec_side_stats`].
-    pub fn fec_side_stats(&self, side: RelaySideId) -> TelemetryResult<crate::fec::FecStats> {
-        self.core.fec_side_stats(side)
+    /// See [`Router::set_fec_enabled`].
+    pub fn set_fec_enabled(&self, enabled: bool) {
+        self.core.set_fec_enabled(enabled)
+    }
+
+    /// See [`Router::fec_enabled`].
+    pub fn fec_enabled(&self) -> bool {
+        self.core.fec_enabled()
     }
 
     /// See [`Router::set_side_fec_loss_hint`].
@@ -426,6 +431,16 @@ impl Relay {
         emit: impl FnMut(&[u8]) -> TelemetryResult<()>,
     ) -> TelemetryResult<()> {
         self.core.fec_flush_side(side, force, emit)
+    }
+}
+
+/// FEC counters on relay sides (every build that decodes repairs, including
+/// `fec-decode-xor`).
+#[cfg(sedsnet_fec_rx)]
+impl Relay {
+    /// See [`Router::fec_side_stats`].
+    pub fn fec_side_stats(&self, side: RelaySideId) -> TelemetryResult<crate::fec::FecStats> {
+        self.core.fec_side_stats(side)
     }
 }
 

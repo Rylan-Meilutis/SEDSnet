@@ -1,8 +1,12 @@
-//! Packet FEC (feature `fec`): side parameters and counters, and the
-//! standalone codec for application writers (radio bundle writers).
+//! Packet FEC: side parameters and counters, and the standalone codec for
+//! application writers (radio bundle writers). Builds with only
+//! `fec-decode-xor` have the counters, the decoder and the helpers
+//! (`SEDS_ENABLE_FEC_DECODE`); sending needs `fec` (`SEDS_ENABLE_FEC`).
 
 use super::*;
-use crate::fec::{FecDecoder, FecEncoder, FecParams, FecStats};
+#[cfg(feature = "fec")]
+use crate::fec::FecEncoder;
+use crate::fec::{FecDecoder, FecParams, FecStats};
 
 /// C mirror of [`FecParams`].
 #[repr(C)]
@@ -69,6 +73,7 @@ impl From<FecStats> for SedsFecStats {
 }
 
 /// Opaque standalone encoder.
+#[cfg(feature = "fec")]
 pub struct SedsFecEncoder {
     inner: FecEncoder,
 }
@@ -138,9 +143,49 @@ pub extern "C" fn seds_fec_adapt_repairs(base: u8, current: u8, loss_permille: i
     ))
 }
 
+/// The `FecParams::AUTO` parameters of a link (`fec::FecParams::for_link`):
+/// `max_frame_bytes` 0 = no frame limit; `compact_bundle` = a radio.
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_fec_params_for_link(
+    max_frame_bytes: usize,
+    compact_bundle: bool,
+    out: *mut SedsFecParams,
+) -> i32 {
+    if out.is_null() {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    unsafe { *out = FecParams::for_link(max_frame_bytes, compact_bundle).into() };
+    status_from_result_code(SedsResult::SedsOk)
+}
+
 // ---------------------------------------------------------------- router
 
-/// Set the FEC repairs a router side sends (`params == NULL` turns them off).
+/// Turn sending repairs on (default) or off for every side of the router;
+/// receiving is unaffected.
+#[cfg(feature = "fec")]
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_router_set_fec_enabled(r: *mut SedsRouter, enabled: bool) -> i32 {
+    if r.is_null() {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    unsafe { &(*r).inner }.set_fec_enabled(enabled);
+    status_from_result_code(SedsResult::SedsOk)
+}
+
+/// 1 when the router sends repairs (see `seds_router_set_fec_enabled`), 0
+/// when not, negative status.
+#[cfg(feature = "fec")]
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_router_fec_enabled(r: *const SedsRouter) -> i32 {
+    if r.is_null() {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    i32::from(unsafe { &(*r).inner }.fec_enabled())
+}
+
+/// Set the FEC repairs a router side sends (`params == NULL` turns them off;
+/// `SEDS_FEC_PARAMS_AUTO` restores the default).
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_router_set_side_fec(
     r: *mut SedsRouter,
@@ -159,6 +204,7 @@ pub extern "C" fn seds_router_set_side_fec(
 }
 
 /// The FEC repairs a router side sends.
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_router_side_fec(
     r: *mut SedsRouter,
@@ -192,6 +238,7 @@ pub extern "C" fn seds_router_fec_side_stats(
 
 /// Give an adaptive side a measured loss (per mille, 0..=1000); a negative
 /// value clears it (the receiver's own estimate is used again).
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_router_set_side_fec_loss_hint(
     r: *mut SedsRouter,
@@ -208,6 +255,7 @@ pub extern "C" fn seds_router_set_side_fec_loss_hint(
 
 /// Protect a frame the application wrote to the side itself (a compact
 /// bundle); repairs due now go to `emit` (send them right after `frame`).
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_router_fec_protect_frame(
     r: *mut SedsRouter,
@@ -232,6 +280,7 @@ pub extern "C" fn seds_router_fec_protect_frame(
 
 /// Close the side's open block when past `flush_ms` (or always with `force`)
 /// and hand its repairs to `emit` (call at the end of a radio turn).
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_router_fec_flush_side(
     r: *mut SedsRouter,
@@ -252,7 +301,29 @@ pub extern "C" fn seds_router_fec_flush_side(
 
 // ---------------------------------------------------------------- relay
 
+/// Relay counterpart of `seds_router_set_fec_enabled`.
+#[cfg(feature = "fec")]
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_relay_set_fec_enabled(r: *mut SedsRelay, enabled: bool) -> i32 {
+    if r.is_null() {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    unsafe { &(*r).inner }.set_fec_enabled(enabled);
+    status_from_result_code(SedsResult::SedsOk)
+}
+
+/// Relay counterpart of `seds_router_fec_enabled`.
+#[cfg(feature = "fec")]
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_relay_fec_enabled(r: *const SedsRelay) -> i32 {
+    if r.is_null() {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    i32::from(unsafe { &(*r).inner }.fec_enabled())
+}
+
 /// Relay counterpart of `seds_router_set_side_fec`.
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_relay_set_side_fec(
     r: *mut SedsRelay,
@@ -271,6 +342,7 @@ pub extern "C" fn seds_relay_set_side_fec(
 }
 
 /// Relay counterpart of `seds_router_side_fec`.
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_relay_side_fec(
     r: *mut SedsRelay,
@@ -303,6 +375,7 @@ pub extern "C" fn seds_relay_fec_side_stats(
 }
 
 /// Relay counterpart of `seds_router_set_side_fec_loss_hint`.
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_relay_set_side_fec_loss_hint(
     r: *mut SedsRelay,
@@ -318,6 +391,7 @@ pub extern "C" fn seds_relay_set_side_fec_loss_hint(
 }
 
 /// Relay counterpart of `seds_router_fec_protect_frame`.
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_relay_fec_protect_frame(
     r: *mut SedsRelay,
@@ -341,6 +415,7 @@ pub extern "C" fn seds_relay_fec_protect_frame(
 }
 
 /// Relay counterpart of `seds_router_fec_flush_side`.
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_relay_fec_flush_side(
     r: *mut SedsRelay,
@@ -362,6 +437,7 @@ pub extern "C" fn seds_relay_fec_flush_side(
 // ---------------------------------------------------------------- codec
 
 /// A standalone encoder (NULL for NULL or invalid parameters).
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_fec_encoder_new(params: *const SedsFecParams) -> *mut SedsFecEncoder {
     if params.is_null() {
@@ -376,6 +452,7 @@ pub extern "C" fn seds_fec_encoder_new(params: *const SedsFecParams) -> *mut Sed
     }))
 }
 
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_fec_encoder_free(enc: *mut SedsFecEncoder) {
     if !enc.is_null() {
@@ -385,6 +462,7 @@ pub extern "C" fn seds_fec_encoder_free(enc: *mut SedsFecEncoder) {
 
 /// Add a frame just sent: 1 when its block is full (call
 /// `seds_fec_encoder_emit_repairs` now), 0 when not, negative status.
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_fec_encoder_protect(
     enc: *mut SedsFecEncoder,
@@ -402,6 +480,7 @@ pub extern "C" fn seds_fec_encoder_protect(
 }
 
 /// 1 when a partly filled block is past its flush deadline, else 0.
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_fec_encoder_due(enc: *mut SedsFecEncoder, now_ms: u64) -> i32 {
     if enc.is_null() {
@@ -412,6 +491,7 @@ pub extern "C" fn seds_fec_encoder_due(enc: *mut SedsFecEncoder, now_ms: u64) ->
 
 /// Close the open block and hand each repair (split into 0x69 pieces of at
 /// most `max_frame` bytes; 0 = whole) to `emit`. Returns the frames emitted.
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_fec_encoder_emit_repairs(
     enc: *mut SedsFecEncoder,
@@ -434,6 +514,7 @@ pub extern "C" fn seds_fec_encoder_emit_repairs(
 }
 
 /// Repairs per block from the next block on (adaptive writers).
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_fec_encoder_set_active_repairs(enc: *mut SedsFecEncoder, r: u8) -> i32 {
     if enc.is_null() {
@@ -443,6 +524,7 @@ pub extern "C" fn seds_fec_encoder_set_active_repairs(enc: *mut SedsFecEncoder, 
     status_from_result_code(SedsResult::SedsOk)
 }
 
+#[cfg(feature = "fec")]
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_fec_encoder_stats(
     enc: *const SedsFecEncoder,
@@ -522,7 +604,7 @@ pub extern "C" fn seds_fec_decoder_stats(
     write_stats(out, Ok(unsafe { &(*dec).inner }.stats()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "fec"))]
 mod tests {
     use super::*;
     use std::sync::Mutex;
@@ -648,7 +730,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "fec"))]
 mod isr_tests {
     use super::*;
     use crate::config::DataEndpoint;

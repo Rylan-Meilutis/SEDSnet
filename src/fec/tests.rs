@@ -67,12 +67,13 @@ fn xor_parity_recovers_one_loss_of_variable_length_frames() {
 
 #[test]
 fn too_many_losses_recover_nothing_wrong() {
-    let frames: Vec<_> = (0..6).map(|s| frame(7 + s, 40)).collect();
+    // Two losses in the second block (the first one primes the receiver).
+    let frames: Vec<_> = (0..12).map(|s| frame(7 + s, 40)).collect();
     let wire = encode(FecParams::new(6, 1, 0), &frames);
-    let (got, dec) = decode(8, &wire, &[0, 1]);
+    let (got, dec) = decode(8, &wire, &[7, 8]);
     assert_eq!(dec.recovered(), 0);
     assert_eq!(dec.unrecoverable(), 1);
-    assert_eq!(got.len(), 4);
+    assert_eq!(got.len(), 10);
 }
 
 #[test]
@@ -191,13 +192,14 @@ fn adaptive_policy_has_hysteresis() {
     }
 }
 
-#[test]
-fn adaptive_sender_probes_while_off() {
-    let mut enc = FecEncoder::new(FecParams::new(2, 1, 0).with_adaptive(true));
+/// Probe repairs an adaptive sender with repairs off sends over `frames`
+/// frames, `gap_ms` apart, `k` frames per block.
+fn probes(k: u8, frames: u32, gap_ms: u64) -> u32 {
+    let mut enc = FecEncoder::new(FecParams::new(k, 1, 0).with_adaptive(true));
     enc.set_active_repairs(0);
     let mut repairs = 0;
-    for i in 0..(2 * 2 * u32::from(FEC_PROBE_BLOCKS)) {
-        if enc.protect(&frame(i, 30), 0) {
+    for i in 0..frames {
+        if enc.protect(&frame(i, 30), u64::from(i) * gap_ms) {
             enc.emit_repairs(|_| {
                 repairs += 1;
                 Ok::<(), ()>(())
@@ -205,7 +207,26 @@ fn adaptive_sender_probes_while_off() {
             .unwrap();
         }
     }
-    assert_eq!(repairs, 2, "one probe every FEC_PROBE_BLOCKS blocks");
+    repairs
+}
+
+#[test]
+fn adaptive_sender_probes_while_off() {
+    let blocks = 4 * u32::from(FEC_PROBE_BLOCKS);
+    // A slow link (radio, k = 2, 200 ms per frame: 8 blocks take 3.2 s):
+    // one probe every FEC_PROBE_BLOCKS blocks, none in the first ones.
+    assert_eq!(probes(2, 2 * blocks, 200), 3);
+    // A fast link (CAN FD, k = 16, 1 ms per frame): at most one probe per
+    // FEC_PROBE_INTERVAL_MS however many blocks go by.
+    let frames = 20_000u32;
+    let got = probes(16, frames, 1);
+    let bound = (u64::from(frames) / FEC_PROBE_INTERVAL_MS) as u32;
+    assert!(
+        (bound - 1..=bound).contains(&got),
+        "{got} probes in {frames} ms"
+    );
+    // Without a clock (now = 0) a stopped sender does not probe.
+    assert_eq!(probes(2, 2 * blocks, 0), 0);
     // A non-adaptive sender set to 0 sends nothing.
     let mut enc = FecEncoder::new(FecParams::new(2, 1, 0));
     enc.set_active_repairs(0);
@@ -406,4 +427,87 @@ mod reed_solomon {
         }
         assert_eq!(n, 2);
     }
+}
+
+#[test]
+fn auto_parameters_fit_the_link() {
+    assert_eq!(FecParams::default(), FecParams::AUTO);
+    assert!(FecParams::AUTO.is_auto() && FecParams::AUTO.validate());
+    assert!(!FecParams::OFF.sends_repairs() && !FecParams::RADIO.is_auto());
+    assert_eq!(FecParams::for_link(0, true), FecParams::RADIO);
+    let ip = FecParams::for_link(0, false);
+    assert_eq!(
+        (ip.k, ip.r, ip.flush_ms, ip.adaptive),
+        (FEC_LINK_MAX_K, 1, FEC_LINK_FLUSH_MS, true)
+    );
+    assert_eq!(FecParams::for_link(64, false).k, 16);
+    assert_eq!(FecParams::for_link(48, false).k, 13);
+    assert_eq!(FecParams::for_link(32, false).k, 5);
+    assert_eq!(FecParams::for_link(29, false).k, FEC_LINK_MIN_K);
+    assert_eq!(FecParams::for_link(28, false), FecParams::OFF);
+    assert_eq!(FecParams::for_link(8, false), FecParams::OFF, "classic CAN");
+    // A full block's repair is at most two frames of the link.
+    for mtu in [29usize, 32, 48, 52, 53, 64, 128] {
+        let p = FecParams::for_link(mtu, false);
+        let frames: Vec<_> = (0..p.k)
+            .map(|s| frame(900 + u32::from(s), mtu - 4))
+            .collect();
+        let wire = encode_split(p, mtu, &frames);
+        let pieces = wire.iter().filter(|f| is_repair(f)).count();
+        assert!(pieces <= 2, "mtu {mtu}: {pieces} pieces");
+        assert!(wire.iter().all(|f| f.len() <= mtu), "mtu {mtu}");
+    }
+    // AUTO's own flush and window override the link default's.
+    let p = FecParams {
+        flush_ms: 30,
+        window: 24,
+        ..FecParams::AUTO
+    }
+    .resolve(64, false);
+    assert_eq!((p.k, p.r, p.flush_ms, p.window), (16, 1, 30, 24));
+    assert_eq!(FecParams::AUTO.resolve(8, false), FecParams::OFF);
+    let fixed = FecParams::new(4, 1, 0);
+    assert_eq!(fixed.resolve(8, false), fixed);
+}
+
+#[test]
+fn block_that_started_before_the_receiver_is_not_a_loss_sample() {
+    let frames: Vec<_> = (0..200).map(|s| frame(7000 + s, 30)).collect();
+    let wire = encode(FecParams::new(4, 1, 0), &frames);
+    // The receiver starts mid-block: it never saw frames 0 and 1.
+    let mut dec = FecDecoder::new(0);
+    for f in &wire[2..] {
+        if is_repair(f) {
+            dec.accept_repair(f, |_| {});
+        } else {
+            dec.accept_source(f);
+        }
+    }
+    assert_eq!(dec.loss_permille(), Some(0));
+    assert_eq!(dec.recent_loss_permille(), Some(0));
+}
+
+#[test]
+fn recent_loss_estimate_rises_within_a_few_blocks() {
+    // 400 clean frames, then three blocks with every fifth frame lost: the
+    // long estimate is still below the 3 % turn-on level when the short one
+    // is well above.
+    let frames: Vec<_> = (0..448).map(|s| frame(8000 + s, 30)).collect();
+    let wire = encode(FecParams::new(16, 1, 0), &frames);
+    let mut dec = FecDecoder::new(0);
+    let mut sources = 0;
+    for f in &wire {
+        if is_repair(f) {
+            dec.accept_repair(f, |_| {});
+        } else {
+            sources += 1;
+            if sources <= 400 || sources % 5 != 0 {
+                dec.accept_source(f);
+            }
+        }
+    }
+    let long = dec.loss_permille().unwrap();
+    let recent = dec.recent_loss_permille().unwrap();
+    assert!(long < FEC_ADAPT_ON_PERMILLE, "{long}");
+    assert!(recent >= 100, "{recent}");
 }

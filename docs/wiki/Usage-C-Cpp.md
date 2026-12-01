@@ -673,13 +673,18 @@ Stream callbacks receive `SedsP2pStreamEventView`, whose `kind` is one of
 ## Packet FEC
 
 With the `fec` feature (host builds; `SEDSNET_FEC=ON` or `SEDSNET_FEC_XOR=ON` in embedded CMake
-builds, which defines `SEDS_ENABLE_FEC`) a side can send repair frames so its peer rebuilds lost
-frames without a retransmission:
+builds, which defines `SEDS_ENABLE_FEC`) every side sends repair frames so its peer rebuilds lost
+frames without a retransmission. Every side starts on `SEDS_FEC_PARAMS_AUTO_INIT`: adaptive,
+sized for the link (`seds_fec_params_for_link`), repairs off until the measured loss reaches 3 %,
+and sent only to a single hop-local peer that decodes them. `SEDSNET_FEC_DECODE_XOR=ON` builds
+receive only (`SEDS_ENABLE_FEC_DECODE`: counters, decoder, helpers).
 
 ```c
 #if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC
-SedsFecParams radio = {.k = 2, .r = 1, .window = 0, .adaptive = true, .flush_ms = 400};
+SedsFecParams radio = SEDS_FEC_PARAMS_RADIO_INIT;  /* k 2, r 1, 400 ms, adaptive */
 seds_router_set_side_fec(router, radio_side, &radio);
+seds_router_set_side_fec(router, rig_side, NULL);   /* this side never sends repairs */
+seds_router_set_fec_enabled(router, false);          /* or: no side of this router does */
 #endif
 ```
 

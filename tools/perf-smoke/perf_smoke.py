@@ -39,6 +39,12 @@ Usage:
       # mcu profiles with packet FEC (RF board / GS-class builds): their own
       # baseline sections ("mcu[fec-xor]", "mcu[fec]") gate the image and the
       # fec.* scenarios; --update with --mcu-features rewrites only that section
+  python3 tools/perf-smoke/perf_smoke.py --mcu-features fec-decode-xor
+      # receive-only FEC (boards that only rebuild a peer's repairs); no
+      # baseline section: scenarios against the default one, image reported
+  python3 tools/perf-smoke/perf_smoke.py --platform host --update
+      # rewrite only the host section (the mcu image depends on the C
+      # toolchain; see the workflow)
 
 Profiles: the default mcu image is the `embedded` build every board starts
 from (FEC compiled out, as on the flight computer and CAN-only boards). A

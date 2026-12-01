@@ -87,7 +87,7 @@ impl Router {
             return self.rx_packed_queue_from_side_frame(bytes, side, crc_verified);
         }
         self.ensure_side_ingress_enabled(side)?;
-        #[cfg(feature = "fec")]
+        #[cfg(sedsnet_fec_rx)]
         if !crc_verified && self.fec_rx(side, bytes, false) {
             return Ok(());
         }

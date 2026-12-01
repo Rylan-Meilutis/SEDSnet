@@ -35,51 +35,130 @@ when a block has one repair.
 | Feature | What it builds | Used by |
 |---|---|---|
 | (none) | no FEC code; repairs received are dropped as unknown frame kinds | flight computer, CAN-only boards (`embedded` default) |
+| `fec-decode-xor` | receive only: rebuilds one lost frame per block (row 0 of any sender's repairs), never sends, advertises `LINK_CAPABILITY_FEC_DECODE` | boards that want repairs from a peer but cannot afford the sender |
 | `fec-xor` | one XOR repair per block, no GF(2^8) tables; decodes row 0 of any sender's repairs | RF board |
 | `fec` | Reed-Solomon, up to 4 repairs per block | ground station, hosts (in `default` and `python`) |
 
-`fec-xor` implies `fec`. CMake: `SEDSNET_FEC=ON` or `SEDSNET_FEC_XOR=ON` for
-embedded builds (host builds use the default features, which include `fec`);
-the header declarations are under `SEDS_ENABLE_FEC`, which the CMake interface
-defines whenever the library has the feature.
+`fec-xor` implies `fec`; `fec` or `fec-xor` supersede `fec-decode-xor`.
+CMake: `SEDSNET_FEC=ON`, `SEDSNET_FEC_XOR=ON` or `SEDSNET_FEC_DECODE_XOR=ON`
+for embedded builds (host builds use the default features, which include
+`fec`). The C header declares the receive side (counters, decoder, helpers)
+under `SEDS_ENABLE_FEC_DECODE` and the sending API under `SEDS_ENABLE_FEC`;
+the CMake interface defines them from the options.
 
 `SideOptions::fec` (alias `RouterSideOptions` / `RelaySideOptions`) exists
-only with the feature, so builds without FEC keep the smaller options struct
-and pay nothing per frame. `SideOptions::with_fec` exists in every build and is
-ignored without the feature. Code that builds `SideOptions` with an exhaustive
-struct literal adds `#[cfg(feature = "fec")] fec: FecParams::OFF` (or uses
-`..Default::default()`).
+only with `fec`, so builds without the sender keep the smaller options
+struct and pay nothing per frame. `SideOptions::with_fec` exists in every
+build and is ignored without the feature. Code that builds `SideOptions`
+with an exhaustive struct literal adds `#[cfg(feature = "fec")] fec:
+FecParams::AUTO` (or uses `..Default::default()`).
 
-## Defaults per link
+Board selection and flash cost: [Build-and-Configure](Build-and-Configure#packet-fec-profiles).
 
-| Link | Default | Why |
+## Defaults: on everywhere, adaptive
+
+**Every side defaults to `FecParams::AUTO`** (`k = 0, r = 1`, adaptive), on
+every link type, in Rust, C (`SEDS_FEC_PARAMS_AUTO_INIT`) and Python
+(`sedsnet.FEC_PARAMS_AUTO`). A side resolves AUTO when it is used, from its
+`max_frame_bytes` and whether it carries compact bundles
+(`FecParams::for_link`, C `seds_fec_params_for_link`, Python
+`fec_params_for_link`):
+
+| Link | AUTO parameters | Repair of a full block |
 |---|---|---|
-| CAN / CAN FD | `r = 0` (off) | the controller retransmits; CRC-15/17/21 leave a 4.7e-11 residual; repairs would add 14-23 % bytes on a bus whose real loss is congestion |
-| Wired UART / USB CDC | `r = 0` | SEDSnet CRC32 plus hop ARQ cover the rare error |
-| TCP / Pico-Fi TCP | `r = 0` | TCP is reliable |
-| UDP / IP over Wi-Fi | `r = 0`; optional `k = 16, r = 1, flush 100 ms` on long lossy Wi-Fi | bursty drops, low telemetry rate |
-| RFD900x radio (ASYNC) | `FecParams::RADIO`: `k = 2, r = 1, flush_ms = 400`, adaptive | best measured trade-off; see the simulation below |
+| RFD900x radio (compact bundles) | `FecParams::RADIO`: `k = 2, r = 1, flush_ms = 400`, adaptive, repairs on from the start | one frame |
+| UART / USB CDC / TCP / UDP (`max_frame_bytes = 0`) | `k = 16, r = 1, flush_ms = 100`, adaptive | one frame, `2k + longest + 12` bytes |
+| CAN FD 64 B (and any limit of 53 B and up) | `k = 16, r = 1, flush_ms = 100`, adaptive | two 64-byte pieces |
+| CAN FD 32 / 48 B (limits 29-52 B) | `k = (max_frame_bytes - 21) / 2` (5 / 13) | two pieces |
+| classic CAN 8 B (limits under 29 B) | `FecParams::OFF` | a repair cannot be split that small |
 
-Every side's default is `FecParams::OFF`. A side with `r = 0` sends nothing
-extra and still decodes repairs it receives.
+`flush_ms = 100` keeps a partial block's repair inside the default hop
+retransmit timeout (200 ms). An application's own `flush_ms` or `window` on
+top of AUTO overrides the link default's.
 
-**Adaptive** (`FecParams::adaptive`, on in `RADIO`): before each block the
-sender picks its repairs with `fec::adapt_repairs(base_r, current_r, loss)`:
+An AUTO side (other than a radio) differs from an explicit adaptive setting
+in two ways:
+
+- **It starts with repairs off** and turns them on only when the measured
+  loss reaches 3 %. An explicit setting (`RADIO`, `FecParams::new(..)
+  .with_adaptive(true)`) starts with its configured repairs until loss is
+  measured, as before.
+- **It sends (repairs or probes) only to a decoding point-to-point peer:**
+  discovery shows exactly one live hop-local peer on the side and that peer
+  advertises `LINK_CAPABILITY_FEC_DECODE` (every FEC build, decode-only
+  included). A shared bus (interleaved producers' blocks cannot be told
+  apart), a peer without FEC, or a side before discovery has heard its peer
+  carries no repairs at all.
+
+**Off switches.**
+
+| Scope | Rust | C | Python |
+|---|---|---|---|
+| one side | `with_fec(FecParams::OFF)`, `set_side_fec(side, FecParams::OFF)` | `seds_router_set_side_fec(r, side, NULL)` | `set_side_fec(side, **sedsnet.FEC_PARAMS_OFF)` |
+| a router or relay (repairs and probes on every side; receiving continues) | `set_fec_enabled(false)` | `seds_router_set_fec_enabled(r, false)` | `set_fec_enabled(False)` |
+| the build | no `fec` feature (`embedded` default) | `SEDSNET_FEC*` options OFF | - (Python always has FEC) |
+
+A side with `r = 0` sends nothing extra and still decodes repairs it
+receives.
+
+### Adaptive policy
+
+Before each block an adaptive sender picks its repairs with
+`fec::adapt_repairs(base_r, current_r, loss)`:
 
 | Measured loss | Repairs per block |
 |---|---|
-| unknown (fewer than 64 frames measured) | the configured `r` |
-| below 2 % (resume at 3 %) | 0, plus one probe repair every 8 blocks |
+| unknown (fewer than 64 frames measured) | the configured `r` (AUTO: none) |
+| below 2 % (resume at 3 %) | 0, plus probe repairs (below) |
 | 2 % to 15 % | the configured `r` |
 | 15 % to 35 % (keep it down to 12 %) | `r + 1` (full `fec` builds only) |
 | 35 % and above (resume below 30 %) | 0 plus probes: no affordable code recovers enough, and the airtime only starves retransmissions |
 
-The loss is the side's own receiver estimate: the frames of the peer's blocks
-that were missing when the block's first repair arrived, over about the last
-512 such frames (a half-duplex radio link loses roughly the same in both
-directions; the probes keep it measured while repairs are off). An application
-with a better measure (the modem's own error counters, sequence gaps) sets it
-with `set_side_fec_loss_hint(side, Some(permille))`.
+The loss is the side's own receiver estimate: the frames of the peer's
+blocks that were missing when the block's first repair arrived, over about
+the last 512 such frames (a link loses roughly the same in both directions;
+the probes keep it measured while repairs are off). AUTO sides also read a
+short-term estimate over about the last 64 such frames
+(`FecDecoder::recent_loss_permille`) and use the larger, so loss that appears
+on a clean link is seen within a few probes. Blocks that began before the
+receiver kept frames, or were longer than its window at the time, are not
+counted. An application with a better measure (the modem's own error
+counters, sequence gaps) sets it with `set_side_fec_loss_hint(side,
+Some(permille))`.
+
+**Probes.** While its repairs are off, an adaptive sender still sends one
+repair for a *probe block* so the peer keeps measuring, at most once every
+`FEC_PROBE_BLOCKS` (8) blocks **and** `FEC_PROBE_INTERVAL_MS` (1 s): a slow
+radio probes every 8 blocks as before, a fast CAN bus about once a second
+whatever its frame rate. A probe block of a side with a flush deadline stays
+open at least 500 ms (or until full), so a slow link's probe still samples
+several frames. Probing needs a clock: a standalone encoder fed `now_ms = 0`
+never probes.
+
+**Clean-link overhead and loss response** of the default, from
+`cargo test --release --lib fec_tests::auto_report -- --ignored --nocapture`
+(two routers with discovery, one frame each way per period, 60 s clean,
+then iid loss on both directions):
+
+| Link, frames/s each way | Clean: repair frames / all frames, bytes/s | Repairs on after loss appears (5 / 10 / 20 %) | Steady repair frames at 0.5 % / 1 % loss |
+|---|---|---|---|
+| CAN FD 64 B, 1000 | 0.20 %, 94 B/s | 4.9 / 4.7 / 0.9 s | 0.5 % / 0.8 % |
+| CAN FD 64 B, 200 | 0.96 %, 93 B/s | 0.9 / 0.9 / 1.1 s | 1.0 % / 1.2 % |
+| CAN FD 64 B, 10 | 8.1 %, 54 B/s | 7.5 / 3.9 / 4.8 s | 8.0 % / 14.9 % |
+| UART / IP, 200 | 0.48 %, 82 B/s | 4.0 / 6.7 / 1.1 s | 0.5 % / 0.6 % |
+| UART / IP, 10 | 7.6 %, 53 B/s | 10.3 / 14.4 / 6.7 s | 7.5 % / 19.4 % |
+
+The clean-link cost is about one probe per second whatever the rate (under 100 B/s; on a
+1 Mbit/s CAN FD arbitration phase that is under 0.1 % of the bus), so it is a larger share of
+a slow link's few frames. Loss is noticed from the probes alone, so a slow link (few frames
+per probe) needs longer; at 1 % loss the short-term estimate occasionally crosses 3 % on a
+slow link and turns repairs on for a while. Classic CAN (8 B) carries none.
+
+The probe bound is asserted by `fec_tests::auto_clean_link_sends_only_bounded_probes`
+(at most one probe per second, each at most two pieces on CAN FD, under 1 % of
+the frames at 200 frames/s), and `auto_lossy_link_turns_repairs_on` asserts
+repairs come back within 20 s of 10 % loss at 200 frames/s and switch off
+again once the link is clean.
 
 **Turns.** Repairs of a full block go out right after the block's last frame,
 inside the same send. `periodic()` closes a partial block after `flush_ms`.
@@ -87,6 +166,14 @@ Keep `flush_ms` below the hop RTO minus the ACK delay (RF 550 ms, GS 400 ms),
 or ARQ retransmits first. On a compact-bundle radio side the application's
 writer sends in turns, so it calls `fec_flush_side` at the end of its turn and
 repairs stay inside it (below).
+
+**Receive-only boards** (`fec-decode-xor`) rebuild what a peer's repairs
+cover but never send probes, so a peer's AUTO side cannot measure the loss
+toward them: an AUTO sender's repairs toward a decode-only board come on only
+if the reverse direction shows the loss too, which it cannot (the board
+sends nothing to measure). Give the peer's side explicit parameters
+(`FecParams::new(16, 1, 100).with_adaptive(true)` with a loss hint, or fixed)
+when that board should receive repairs.
 
 ## Using it
 
@@ -102,6 +189,9 @@ let radio = router.add_side_packed_with_options(
     move |frame: &[u8]| uart_write(frame),
     RouterSideOptions::default().with_fec(FecParams::RADIO),
 );
+// Every other side is on FecParams::AUTO; turn one off, or all of them:
+router.set_side_fec(umbilical, FecParams::OFF)?;
+router.set_fec_enabled(false); // router-wide; receiving continues
 // Later changes, counters and an external loss measure:
 router.set_side_fec(radio, FecParams::new(2, 2, 400))?;
 let stats = router.fec_side_stats(radio)?; // repairs sent/received, recovered, loss
@@ -149,8 +239,11 @@ cost for ordinary frames is unchanged. The side-less ISR entry
 
 ```c
 #if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC
-SedsFecParams radio = {.k = 2, .r = 1, .window = 0, .adaptive = true, .flush_ms = 400};
-seds_router_set_side_fec(router, side, &radio);           /* NULL turns repairs off */
+/* Every side starts on SEDS_FEC_PARAMS_AUTO_INIT. */
+SedsFecParams radio = SEDS_FEC_PARAMS_RADIO_INIT;      /* k 2, r 1, adaptive, 400 ms */
+seds_router_set_side_fec(router, side, &radio);
+seds_router_set_side_fec(router, can_side, NULL);         /* NULL turns repairs off */
+seds_router_set_fec_enabled(router, false);               /* router-wide off switch */
 SedsFecStats stats;
 seds_router_fec_side_stats(router, side, &stats);         /* loss_permille: SEDS_FEC_LOSS_UNKNOWN until measured */
 seds_router_set_side_fec_loss_hint(router, side, 80);     /* negative clears */
@@ -174,7 +267,10 @@ Relay: `seds_relay_set_side_fec`, `seds_relay_side_fec`,
 ### Python
 
 ```python
-router.set_side_fec(side, 2, 1, flush_ms=400, adaptive=True)
+router.side_fec(side) == sedsnet.FEC_PARAMS_AUTO   # every side's default
+router.set_side_fec(side, **sedsnet.FEC_PARAMS_RADIO)  # k 2, r 1, 400 ms, adaptive
+router.set_side_fec(can_side, **sedsnet.FEC_PARAMS_OFF)
+router.set_fec_enabled(False)     # router-wide off switch
 router.fec_side_stats(side)       # dict; loss_permille is None until measured
 router.set_side_fec_loss_hint(side, 80)
 for repair in router.fec_protect_frame(side, bundle):
@@ -230,11 +326,15 @@ body         = tag[0] .. tag[k-1] (2 bytes each) | parity
 - Bytes per repair: `4 + 2k + (longest frame + 2) + 4`; split, plus a 1-3 byte
   offset per piece and the body length once.
 
-Discovery (wire change): `LINK_CAPABILITY_FEC = 0x0000_0080` in the link
-capability flags of `SEDSNET_DISCOVERY_ADDRESS` and
-`SEDSNET_DISCOVERY_LINK_CAPABILITIES` means "this side sends repairs". A
-receiver that hears it arms its decoder (8 frames until the first repair sizes
-the window to the sender's `k + 4`), so the first block is covered.
+Discovery (wire change): in the link capability flags of
+`SEDSNET_DISCOVERY_ADDRESS` and `SEDSNET_DISCOVERY_LINK_CAPABILITIES`,
+`LINK_CAPABILITY_FEC = 0x0000_0080` means "this side sends repairs from the
+start" (an explicit setting; AUTO sides start with repairs off and do not set
+it). A receiver that hears it arms its decoder (8 frames until the first
+repair sizes the window to the sender's `k + 4`), so the first block is
+covered; otherwise the first repair arms it. `LINK_CAPABILITY_FEC_DECODE =
+0x0000_0100` means "this side decodes repairs" (every FEC build, decode-only
+included); an AUTO side sends only to a single hop-local peer that sets it.
 
 Builds without the `fec` feature drop `0x68` and `0x69` frames as unknown side
 transport kinds. The whole stack updates to 9.0 together, so no 8.x

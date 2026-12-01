@@ -57,8 +57,20 @@ fn collect(
 
 #[pymethods]
 impl PyRouter {
+    /// Router-wide off switch for sending repairs (on by default); receiving
+    /// is unaffected (C `seds_router_set_fec_enabled`).
+    fn set_fec_enabled(&self, enabled: bool) {
+        self.inner.set_fec_enabled(enabled)
+    }
+
+    /// Whether the router sends repairs at all.
+    fn fec_enabled(&self) -> bool {
+        self.inner.fec_enabled()
+    }
+
     /// Set the FEC repairs a side sends (C `seds_router_set_side_fec`);
-    /// `k = 0` or `r = 0` turns them off.
+    /// `r = 0` turns them off, `k = 0, r = 1, adaptive = True`
+    /// (`**FEC_PARAMS_AUTO`) restores the default.
     #[pyo3(signature = (side_id, k, r, flush_ms=0, window=0, adaptive=false))]
     fn set_side_fec(
         &self,
@@ -128,6 +140,16 @@ impl PyRouter {
 
 #[pymethods]
 impl PyRelay {
+    /// See `Router.set_fec_enabled`.
+    fn set_fec_enabled(&self, enabled: bool) {
+        self.inner.set_fec_enabled(enabled)
+    }
+
+    /// See `Router.fec_enabled`.
+    fn fec_enabled(&self) -> bool {
+        self.inner.fec_enabled()
+    }
+
     /// See `Router.set_side_fec`.
     #[pyo3(signature = (side_id, k, r, flush_ms=0, window=0, adaptive=false))]
     fn set_side_fec(
@@ -306,6 +328,18 @@ fn fec_adapt_repairs_py(base: u8, current: u8, loss_permille: Option<u16>) -> u8
     crate::fec::adapt_repairs(base, current, loss_permille)
 }
 
+/// The AUTO parameters of a link (C `seds_fec_params_for_link`):
+/// `max_frame_bytes` 0 = no frame limit, `compact_bundle` = a radio.
+#[pyfunction(name = "fec_params_for_link")]
+#[pyo3(signature = (max_frame_bytes, compact_bundle=false))]
+fn fec_params_for_link_py(
+    py: Python<'_>,
+    max_frame_bytes: usize,
+    compact_bundle: bool,
+) -> PyResult<Bound<'_, PyDict>> {
+    params_dict(py, FecParams::for_link(max_frame_bytes, compact_bundle))
+}
+
 #[pyfunction(name = "fec_max_repairs")]
 fn fec_max_repairs_py() -> u8 {
     crate::fec::FEC_MAX_R
@@ -317,6 +351,13 @@ pub(super) fn add_fec_api(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fec_is_repair_py, m)?)?;
     m.add_function(wrap_pyfunction!(fec_adapt_repairs_py, m)?)?;
     m.add_function(wrap_pyfunction!(fec_max_repairs_py, m)?)?;
+    m.add_function(wrap_pyfunction!(fec_params_for_link_py, m)?)?;
+    let py = m.py();
+    m.add("FEC_PARAMS_OFF", params_dict(py, FecParams::OFF)?)?;
+    m.add("FEC_PARAMS_AUTO", params_dict(py, FecParams::AUTO)?)?;
+    m.add("FEC_PARAMS_RADIO", params_dict(py, FecParams::RADIO)?)?;
+    m.add("FEC_PROBE_BLOCKS", crate::fec::FEC_PROBE_BLOCKS)?;
+    m.add("FEC_PROBE_INTERVAL_MS", crate::fec::FEC_PROBE_INTERVAL_MS)?;
     m.add("FEC_REPAIR_MARKER", crate::fec::FEC_REPAIR_MARKER)?;
     m.add(
         "FEC_REPAIR_PIECE_MARKER",
@@ -326,5 +367,9 @@ pub(super) fn add_fec_api(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("FEC_WIRE_MAX_R", crate::fec::FEC_WIRE_MAX_R)?;
     m.add("FEC_MAX_WINDOW", crate::fec::FEC_MAX_WINDOW)?;
     m.add("LINK_CAPABILITY_FEC", crate::discovery::LINK_CAPABILITY_FEC)?;
+    m.add(
+        "LINK_CAPABILITY_FEC_DECODE",
+        crate::discovery::LINK_CAPABILITY_FEC_DECODE,
+    )?;
     Ok(())
 }

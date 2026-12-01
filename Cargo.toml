@@ -37,11 +37,17 @@ latest-value-egress = []
 ingress-target-filter = []
 # Stateless compact bundles on negotiated links (radio). Opt-in on embedded.
 compact-bundle = []
-# Hop-by-hop packet FEC (repair frames, src/fec.rs). Opt-in on embedded:
-# only nodes with a lossy side need it.
+# Hop-by-hop packet FEC (repair frames, src/fec.rs). In `default` and
+# `python`, where every side sends adaptive repairs by default
+# (`FecParams::AUTO`). Opt-in on embedded, where it costs about 10-11 KB of
+# flash: leaving it out is the build-level off switch.
 fec = []
 # FEC limited to one XOR repair per block: no GF(2^8) tables or solver.
 fec-xor = ["fec"]
+# Receive-only FEC for boards that cannot afford the sender: rebuilds one
+# lost frame per block from any peer's repairs (row 0, XOR), never sends
+# repairs. Superseded by `fec` / `fec-xor` when either is also enabled.
+fec-decode-xor = []
 compact-packet-store = []
 compact-packet-compression = ["compact-packet-store", "zstd-safe/experimental"]
 

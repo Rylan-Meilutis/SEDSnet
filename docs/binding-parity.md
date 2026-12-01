@@ -133,13 +133,17 @@ non-zero.
 
 | Feature | Rust | C (`SEDS_ENABLE_FEC`) | Python |
 |---|---|---|---|
+| Default on every side | `FecParams::AUTO` (`SideOptions::default()`, `FecParams::default()`) | `SEDS_FEC_PARAMS_AUTO_INIT` (every side) | `FEC_PARAMS_AUTO` (every side) |
+| Presets | `FecParams::OFF`, `FecParams::RADIO`, `FecParams::for_link` | `SEDS_FEC_PARAMS_{OFF,RADIO}_INIT`, `seds_fec_params_for_link` **added** | `FEC_PARAMS_OFF`, `FEC_PARAMS_RADIO`, `fec_params_for_link` **added** |
+| Router-wide off switch | `set_fec_enabled`, `fec_enabled` (Router and Relay) | `seds_{router,relay}_set_fec_enabled`, `_fec_enabled` **added** | `set_fec_enabled`, `fec_enabled` **added** |
 | Side parameters | `SideOptions::with_fec`, `set_side_fec`, `side_fec` (Router and Relay) | `SedsFecParams`, `seds_{router,relay}_set_side_fec`, `seds_{router,relay}_side_fec` **added** | `set_side_fec(side, k, r, flush_ms, window, adaptive)`, `side_fec` -> dict **added** |
 | Counters | `fec_side_stats` -> `FecStats` | `SedsFecStats`, `seds_{router,relay}_fec_side_stats` **added** | `fec_side_stats` -> dict (`loss_permille` `None` until measured) **added** |
 | Loss hint for adaptive sides | `set_side_fec_loss_hint(side, Option<u16>)` | `seds_{router,relay}_set_side_fec_loss_hint` (negative clears) **added** | `set_side_fec_loss_hint(side, None)` **added** |
 | Bundle-writer hooks | `fec_protect_frame`, `fec_flush_side` (emit callback) | `seds_{router,relay}_fec_protect_frame`, `seds_{router,relay}_fec_flush_side` (`SedsTransmitFn`) **added** | return `list[bytes]` **added** |
 | Standalone encoder | `fec::FecEncoder` | `seds_fec_encoder_new/protect/due/emit_repairs/set_active_repairs/stats/free` **added** | `FecEncoder` **added** |
 | Standalone decoder | `fec::FecDecoder` | `seds_fec_decoder_new/accept_source/accept_repair/stats/free` **added** | `FecDecoder` **added** |
-| Helpers and constants | `is_repair`, `adapt_repairs`, `FEC_MAX_R`, `FEC_*`, `discovery::LINK_CAPABILITY_FEC` | `seds_fec_is_repair`, `seds_fec_adapt_repairs`, `seds_fec_max_repairs`, `SEDS_FEC_*`, `SEDS_LINK_CAPABILITY_FEC` **added** | `fec_is_repair`, `fec_adapt_repairs`, `fec_max_repairs`, `FEC_*`, `LINK_CAPABILITY_FEC` **added** |
+| Helpers and constants | `is_repair`, `adapt_repairs`, `FEC_MAX_R`, `FEC_*`, `discovery::LINK_CAPABILITY_FEC`, `LINK_CAPABILITY_FEC_DECODE` | `seds_fec_is_repair`, `seds_fec_adapt_repairs`, `seds_fec_max_repairs`, `SEDS_FEC_*`, `SEDS_LINK_CAPABILITY_FEC`, `SEDS_LINK_CAPABILITY_FEC_DECODE` **added** | `fec_is_repair`, `fec_adapt_repairs`, `fec_max_repairs`, `FEC_*`, `LINK_CAPABILITY_FEC`, `LINK_CAPABILITY_FEC_DECODE` **added** |
+| Receive-only build (`fec-decode-xor`) | `fec_side_stats`, `FecDecoder`, helpers | `SEDS_ENABLE_FEC_DECODE`: counters, decoder, helpers | - (Python always has full FEC) |
 | Wire vectors | `fec <k> <r> <max frame> <sources> <repairs>` rows in `tests/fixtures/cross_binding_vectors.txt`: each binding regenerates the repairs (whole `0x68` and split `0x69`, XOR and Reed-Solomon) byte for byte and rebuilds every single loss (and every pair when r >= 2) | same | same |
 
 ### Not in every binding, on purpose

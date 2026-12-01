@@ -265,7 +265,7 @@ pub struct Router {
     #[cfg(feature = "timesync")]
     timesync_heard: timesync_v2::HeardStamp,
     /// Sides sending FEC repairs and sides receiving them.
-    #[cfg(feature = "fec")]
+    #[cfg(sedsnet_fec_rx)]
     fec_flags: fec_side::FecSideFlags,
     /// Boot epoch stamped on every reliable frame this router originates.
     origin_epoch: u16,

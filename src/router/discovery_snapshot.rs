@@ -212,7 +212,7 @@ impl Router {
                         Some(DataType::DiscoveryTopology),
                         side_id,
                     );
-                let capabilities = opts.link_capabilities();
+                let capabilities = self.side_link_capabilities(&opts);
                 if level == DiscoveryAdvertiseLevel::MinimalPing {
                     per_side = Some((
                         side_id,

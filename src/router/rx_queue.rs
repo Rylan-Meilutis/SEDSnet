@@ -190,7 +190,7 @@ impl Router {
         side: RouterSideId,
         crc_verified: bool,
     ) -> TelemetryResult<()> {
-        #[cfg(feature = "fec")]
+        #[cfg(sedsnet_fec_rx)]
         if !crc_verified && self.fec_rx(side, bytes, true) {
             return Ok(());
         }
@@ -231,11 +231,11 @@ impl Router {
         wire_format::verify_frame_crc(bytes)?;
         crate::memory_admission::check_receive(bytes)?;
         let data = RouterItem::Packed(crate::shared_bytes::convert(Arc::<[u8]>::from(bytes)));
-        #[cfg(not(feature = "fec"))]
+        #[cfg(not(sedsnet_fec_rx))]
         let priority = Self::router_item_priority(&data)?;
         // FEC repairs are not canonical frames: queue them last (after the
         // block's frames) and leave all FEC work to the task-context drain.
-        #[cfg(feature = "fec")]
+        #[cfg(sedsnet_fec_rx)]
         let priority = match Self::router_item_priority(&data) {
             Ok(priority) => priority,
             Err(_) if crate::fec::is_repair(bytes) => 0,

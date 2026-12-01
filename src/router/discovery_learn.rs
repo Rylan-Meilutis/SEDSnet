@@ -535,7 +535,7 @@ impl Router {
         }
         if pkt.data_type() == DataType::DiscoveryLinkCapabilities {
             let _caps = discovery::decode_discovery_link_capabilities(pkt)?;
-            #[cfg(feature = "fec")]
+            #[cfg(sedsnet_fec_rx)]
             self.fec_note_peer_capabilities(&mut self.state.lock(), side, _caps.flags);
             self.note_payload_codec_packet(side, pkt, true);
             return Ok(true);

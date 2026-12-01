@@ -36,14 +36,19 @@
 //! sealing: it codes whatever bytes the side emits and gives back exactly
 //! those bytes. Wire limits: `1 <= k <= 32`, `1 <= r <= 4`, `j < r`.
 //!
-//! Build features: `fec` (Reed-Solomon, up to 4 repairs per block) and
-//! `fec-xor` (one XOR repair per block, no GF(2^8) tables). An XOR-only
-//! receiver still uses row 0 of a Reed-Solomon sender's repairs, so it
-//! recovers one loss per block from any sender.
+//! Build features: `fec` (Reed-Solomon, up to 4 repairs per block),
+//! `fec-xor` (one XOR repair per block, no GF(2^8) tables) and
+//! `fec-decode-xor` (receive only: rebuilds one lost frame per block, never
+//! sends). An XOR-only receiver still uses row 0 of a Reed-Solomon sender's
+//! repairs, so it recovers one loss per block from any sender.
+//!
+//! Every side defaults to [`FecParams::AUTO`]: adaptive repairs sized for
+//! the link, which start off and come on only when the measured loss
+//! reaches [`FEC_ADAPT_ON_PERMILLE`] (see [`FecParams::for_link`]).
 
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 use crate::crc32::crc32;
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 use alloc::vec::Vec;
 
 /// First byte of a repair frame (a marker byte no other SEDSnet frame uses).
@@ -55,12 +60,12 @@ pub const FEC_MAX_K: u8 = 32;
 /// Largest number of repair frames per block on the wire (the standard).
 pub const FEC_WIRE_MAX_R: u8 = 4;
 /// Largest number of repair frames per block this build sends and solves
-/// (1 with `fec-xor`).
-#[cfg(not(feature = "fec-xor"))]
+/// (1 with `fec-xor` and `fec-decode-xor`).
+#[cfg(not(sedsnet_fec_xor))]
 pub const FEC_MAX_R: u8 = 4;
 /// Largest number of repair frames per block this build sends and solves
-/// (1 with `fec-xor`).
-#[cfg(feature = "fec-xor")]
+/// (1 with `fec-xor` and `fec-decode-xor`).
+#[cfg(sedsnet_fec_xor)]
 pub const FEC_MAX_R: u8 = 1;
 /// Frames a receiver keeps before it has seen a repair (armed by discovery).
 pub const FEC_DEFAULT_WINDOW: u8 = 8;
@@ -70,7 +75,7 @@ pub const FEC_MAX_WINDOW: u8 = 48;
 /// whole repairs (and should not send any).
 pub const FEC_MIN_SPLIT_FRAME: usize = 16;
 /// Adaptive FEC: below this measured loss (per mille) a side sends no repairs
-/// (except one probe repair every [`FEC_PROBE_BLOCKS`] blocks).
+/// (except probe repairs, see [`FEC_PROBE_BLOCKS`]).
 pub const FEC_ADAPT_OFF_PERMILLE: u16 = 20;
 /// Adaptive FEC: a side that stopped sending repairs resumes at this loss.
 pub const FEC_ADAPT_ON_PERMILLE: u16 = 30;
@@ -85,33 +90,64 @@ pub const FEC_ADAPT_HIGH_EXIT_PERMILLE: u16 = 120;
 pub const FEC_ADAPT_SATURATED_PERMILLE: u16 = 350;
 /// Adaptive FEC: a side stopped by saturation resumes below this loss.
 pub const FEC_ADAPT_SATURATED_EXIT_PERMILLE: u16 = 300;
-/// Adaptive FEC: blocks between probe repairs while repairs are off.
+/// Adaptive FEC: while repairs are off a sender still sends one probe repair
+/// so the peer keeps measuring the loss, at most once every this many blocks
+/// and [`FEC_PROBE_INTERVAL_MS`]. A slow link probes every 8 blocks, a fast
+/// one about once a second, whatever its frame rate.
 pub const FEC_PROBE_BLOCKS: u8 = 8;
+/// Adaptive FEC: smallest time between probe repairs (see
+/// [`FEC_PROBE_BLOCKS`]).
+pub const FEC_PROBE_INTERVAL_MS: u64 = 1_000;
+/// Adaptive FEC: a probe block of a side with a flush deadline stays open at
+/// least this long (or until full), so a slow link's probe still samples
+/// several frames.
+pub const FEC_PROBE_FLUSH_MS: u32 = 500;
+/// [`FecParams::AUTO`] on a link without a frame limit (UART, USB, IP) or
+/// with frames of 53 bytes and up: source frames per block.
+pub const FEC_LINK_MAX_K: u8 = 16;
+/// [`FecParams::AUTO`] on a link with a frame limit: the block size whose
+/// repair still fits two frames is below this, so the link gets no repairs
+/// (frames under 29 bytes, classic CAN included).
+pub const FEC_LINK_MIN_K: u8 = 4;
+/// [`FecParams::AUTO`]: a partial block closes after this long, well inside
+/// the default hop retransmit timeout (200 ms).
+pub const FEC_LINK_FLUSH_MS: u32 = 100;
 /// Source frames (of blocks whose repair arrived) a receiver must see before
 /// its loss estimate counts.
 pub const FEC_LOSS_MIN_FRAMES: u32 = 64;
 /// The loss estimate covers about the last this many such frames (its counts
 /// halve when they reach it).
 pub const FEC_LOSS_MEMORY_FRAMES: u32 = 512;
+/// The short-term loss estimate ([`FecDecoder::recent_loss_permille`])
+/// covers about the last this many frames and counts from half of it.
+/// [`FecParams::AUTO`] turns repairs on when either estimate reaches
+/// [`FEC_ADAPT_ON_PERMILLE`], so loss that appears on a link with repairs off
+/// is seen within a few dozen probed frames.
+pub const FEC_LOSS_RECENT_FRAMES: u16 = 64;
 /// `FecStats::loss_permille` when no loss has been measured yet.
 pub const FEC_LOSS_UNKNOWN: u16 = u16::MAX;
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 const TAG_BYTES: usize = 2;
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 const LEN_BYTES: usize = 2;
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 const HEAD_BYTES: usize = 4;
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 const CRC_BYTES: usize = 4;
 
-/// Per-side FEC parameters. `r == 0` sends no repairs (receive only).
+/// Per-side FEC parameters. `r == 0` sends no repairs (receive only);
+/// `k == 0` with `r > 0` is [`FecParams::AUTO`], the link default.
 ///
-/// Receiving needs no parameters: any build with the `fec` feature decodes
-/// repairs. `window` only raises the number of recent frames a receiver keeps
-/// (0 = automatic, `k + 4` of the sender's block).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Receiving needs no parameters: any build with FEC (`fec`, `fec-xor`,
+/// `fec-decode-xor`) decodes repairs. `window` only raises the number of
+/// recent frames a receiver keeps (0 = automatic, `k + 4` of the sender's
+/// block).
+///
+/// The default is [`FecParams::AUTO`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FecParams {
-    /// Source frames per block (1..=32).
+    /// Source frames per block (1..=32); 0 with `r > 0` chooses it for the
+    /// link ([`FecParams::AUTO`]).
     pub k: u8,
     /// Repair frames per block (0..=[`FEC_MAX_R`]).
     pub r: u8,
@@ -123,8 +159,15 @@ pub struct FecParams {
     pub adaptive: bool,
 }
 
+impl Default for FecParams {
+    fn default() -> Self {
+        Self::AUTO
+    }
+}
+
 impl FecParams {
-    /// No repairs (the default on every side).
+    /// No repairs: the explicit per-side off switch. The side still decodes
+    /// repairs it receives.
     pub const OFF: Self = Self {
         k: 0,
         r: 0,
@@ -139,6 +182,27 @@ impl FecParams {
         k: 2,
         r: 1,
         flush_ms: 400,
+        window: 0,
+        adaptive: true,
+    };
+
+    /// The default on every side: adaptive repairs chosen per link when the
+    /// side is used ([`Self::for_link`]). Unlike an explicit adaptive setting
+    /// it starts with repairs off and turns them on only when the measured
+    /// loss reaches [`FEC_ADAPT_ON_PERMILLE`], and it sends (repairs or
+    /// probes) only on a side where discovery shows exactly one live
+    /// hop-local peer and that peer decodes repairs
+    /// ([`crate::discovery::LINK_CAPABILITY_FEC_DECODE`]). A clean link
+    /// therefore carries at most one probe repair per [`FEC_PROBE_BLOCKS`]
+    /// blocks and [`FEC_PROBE_INTERVAL_MS`], and a shared bus or a peer
+    /// without FEC carries none.
+    ///
+    /// A non-zero `flush_ms` or `window` set on top of `AUTO` overrides the
+    /// link default's; `r` is the repairs per block once loss is measured.
+    pub const AUTO: Self = Self {
+        k: 0,
+        r: 1,
+        flush_ms: 0,
         window: 0,
         adaptive: true,
     };
@@ -167,18 +231,88 @@ impl FecParams {
         self
     }
 
-    /// Whether a side with these parameters sends repairs.
+    /// Whether these are [`Self::AUTO`] (`k == 0`, `r > 0`): the link
+    /// default, resolved per side with [`Self::resolve`].
+    #[inline]
+    pub const fn is_auto(&self) -> bool {
+        self.k == 0 && self.r > 0
+    }
+
+    /// Whether a side with these parameters may send repairs (`r > 0`;
+    /// [`Self::AUTO`] included).
     #[inline]
     pub const fn sends_repairs(&self) -> bool {
-        self.k > 0 && self.r > 0
+        self.r > 0
     }
 
     /// Whether this build can send with these parameters.
     pub const fn validate(&self) -> bool {
-        self.k <= FEC_MAX_K
-            && self.r <= FEC_MAX_R
-            && (self.r == 0 || self.k > 0)
-            && self.window <= FEC_MAX_WINDOW
+        self.k <= FEC_MAX_K && self.r <= FEC_MAX_R && self.window <= FEC_MAX_WINDOW
+    }
+
+    /// The [`Self::AUTO`] parameters of a link, from the side's
+    /// `max_frame_bytes` (0 = no limit) and whether it carries compact
+    /// bundles (a radio):
+    ///
+    /// | Link | Parameters |
+    /// |---|---|
+    /// | compact bundles (RFD900x radio) | [`Self::RADIO`] |
+    /// | no frame limit (UART, USB CDC, TCP/UDP) or frames of 53 B and up | `k = 16, r = 1, flush 100 ms`, adaptive |
+    /// | frames of 29..=52 B | `k = (max_frame_bytes - 21) / 2` (CAN FD 32 B: 5, 48 B: 13), so a repair is two frames |
+    /// | frames under 29 B (classic CAN 8 B) | [`Self::OFF`]: a repair cannot be split that small |
+    ///
+    /// CAN FD 64 B gets `k = 16`: a repair of a full block is two 64-byte
+    /// pieces.
+    pub const fn for_link(max_frame_bytes: usize, compact_bundle: bool) -> Self {
+        if compact_bundle {
+            return Self::RADIO;
+        }
+        let k = if max_frame_bytes == 0 {
+            FEC_LINK_MAX_K as usize
+        } else {
+            // Two pieces carry 2 * max_frame - 19 bytes of a body that is
+            // 2k tags plus the longest frame and its 2-byte length.
+            let fit = max_frame_bytes.saturating_sub(21) / 2;
+            if fit < FEC_LINK_MAX_K as usize {
+                fit
+            } else {
+                FEC_LINK_MAX_K as usize
+            }
+        };
+        if k < FEC_LINK_MIN_K as usize {
+            return Self::OFF;
+        }
+        Self {
+            k: k as u8,
+            r: 1,
+            flush_ms: FEC_LINK_FLUSH_MS,
+            window: 0,
+            adaptive: true,
+        }
+    }
+
+    /// The parameters a side uses: [`Self::for_link`] for [`Self::AUTO`]
+    /// (with its `r`, and its `flush_ms` and `window` when non-zero), else
+    /// `self` unchanged.
+    pub const fn resolve(self, max_frame_bytes: usize, compact_bundle: bool) -> Self {
+        if !self.is_auto() {
+            return self;
+        }
+        let mut p = Self::for_link(max_frame_bytes, compact_bundle);
+        if p.sends_repairs() {
+            p.r = if self.r < FEC_MAX_R {
+                self.r
+            } else {
+                FEC_MAX_R
+            };
+            if self.flush_ms > 0 {
+                p.flush_ms = self.flush_ms;
+            }
+            if self.window > p.window {
+                p.window = self.window;
+            }
+        }
+        p
     }
 }
 
@@ -227,8 +361,9 @@ impl Default for FecStats {
 /// [`FEC_ADAPT_ON_PERMILLE`]); above [`FEC_ADAPT_HIGH_PERMILLE`] it sends one
 /// more repair (dropping it again below [`FEC_ADAPT_HIGH_EXIT_PERMILLE`]); at
 /// [`FEC_ADAPT_SATURATED_PERMILLE`] and above it stops again (resuming below
-/// [`FEC_ADAPT_SATURATED_EXIT_PERMILLE`]). A stopped sender still sends one
-/// probe repair every [`FEC_PROBE_BLOCKS`] blocks so the peer keeps measuring.
+/// [`FEC_ADAPT_SATURATED_EXIT_PERMILLE`]). A stopped sender still sends a
+/// probe repair now and then (see [`FEC_PROBE_BLOCKS`]) so the peer keeps
+/// measuring.
 pub const fn adapt_repairs(base: u8, current: u8, loss: Option<u16>) -> u8 {
     let Some(loss) = loss else {
         return base;
@@ -265,7 +400,7 @@ pub fn is_repair(bytes: &[u8]) -> bool {
 }
 
 /// Does `frame` end in a CRC32 of its prior bytes (every SEDSnet frame does)?
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 #[inline]
 pub fn frame_crc_ok(frame: &[u8]) -> bool {
     frame.len() > CRC_BYTES && {
@@ -276,7 +411,7 @@ pub fn frame_crc_ok(frame: &[u8]) -> bool {
 
 // ---------------------------------------------------------------- GF(2^8)
 
-#[cfg(all(feature = "fec", not(feature = "fec-xor")))]
+#[cfg(all(sedsnet_fec_rx, not(sedsnet_fec_xor)))]
 const fn gf_tables() -> ([u8; 512], [u8; 256]) {
     let mut exp = [0u8; 512];
     let mut log = [0u8; 256];
@@ -297,10 +432,10 @@ const fn gf_tables() -> ([u8; 512], [u8; 256]) {
     }
     (exp, log)
 }
-#[cfg(all(feature = "fec", not(feature = "fec-xor")))]
+#[cfg(all(sedsnet_fec_rx, not(sedsnet_fec_xor)))]
 static GF: ([u8; 512], [u8; 256]) = gf_tables();
 
-#[cfg(all(feature = "fec", not(feature = "fec-xor")))]
+#[cfg(all(sedsnet_fec_rx, not(sedsnet_fec_xor)))]
 #[inline(always)]
 fn gf_mul(a: u8, b: u8) -> u8 {
     if a == 0 || b == 0 {
@@ -309,7 +444,7 @@ fn gf_mul(a: u8, b: u8) -> u8 {
         GF.0[GF.1[a as usize] as usize + GF.1[b as usize] as usize]
     }
 }
-#[cfg(all(feature = "fec", not(feature = "fec-xor")))]
+#[cfg(all(sedsnet_fec_rx, not(sedsnet_fec_xor)))]
 #[inline]
 fn gf_inv(a: u8) -> u8 {
     GF.0[255 - GF.1[a as usize] as usize]
@@ -317,7 +452,7 @@ fn gf_inv(a: u8) -> u8 {
 
 /// Coefficient of source `i` in repair row `j`: Cauchy `1/(x_j + y_i)` with
 /// `x_j = 255 - j`, `y_i = i`, columns scaled so row 0 is all ones.
-#[cfg(all(feature = "fec", not(feature = "fec-xor")))]
+#[cfg(all(sedsnet_fec_rx, not(sedsnet_fec_xor)))]
 #[inline]
 fn coeff(j: u8, i: u8) -> u8 {
     if j == 0 {
@@ -329,29 +464,29 @@ fn coeff(j: u8, i: u8) -> u8 {
 }
 
 // XOR-only build: only row 0 (all ones) is used.
-#[cfg(feature = "fec-xor")]
+#[cfg(sedsnet_fec_xor)]
 #[inline(always)]
 fn gf_mul(a: u8, _b: u8) -> u8 {
     a
 }
-#[cfg(feature = "fec-xor")]
+#[cfg(sedsnet_fec_xor)]
 #[inline(always)]
 fn gf_inv(_a: u8) -> u8 {
     1
 }
-#[cfg(feature = "fec-xor")]
+#[cfg(sedsnet_fec_xor)]
 #[inline(always)]
 fn coeff(_j: u8, _i: u8) -> u8 {
     1
 }
 
 /// `acc[..] ^= c * src[..]` (acc at least as long as src).
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 #[inline(never)]
 fn mul_add(acc: &mut [u8], src: &[u8], c: u8) {
-    #[cfg(feature = "fec-xor")]
+    #[cfg(sedsnet_fec_xor)]
     let _ = c;
-    #[cfg(not(feature = "fec-xor"))]
+    #[cfg(not(sedsnet_fec_xor))]
     if c != 1 {
         let lc = GF.1[c as usize] as usize;
         for (a, s) in acc.iter_mut().zip(src) {
@@ -367,7 +502,7 @@ fn mul_add(acc: &mut [u8], src: &[u8], c: u8) {
 }
 
 /// `buf[..] = c * buf[..]`.
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 fn scale(buf: &mut [u8], c: u8) {
     if c != 1 {
         for b in buf.iter_mut() {
@@ -376,7 +511,7 @@ fn scale(buf: &mut [u8], c: u8) {
     }
 }
 
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 #[inline]
 fn tag_of(frame: &[u8]) -> [u8; 2] {
     let n = frame.len();
@@ -400,7 +535,7 @@ fn put_uleb(out: &mut Vec<u8>, mut v: usize) {
     }
 }
 
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 fn get_uleb(buf: &[u8], off: &mut usize) -> Option<usize> {
     let mut v = 0usize;
     let mut shift = 0u32;
@@ -436,6 +571,12 @@ pub struct FecEncoder {
     block: u8,
     count: u8,
     opened_ms: u64,
+    /// Blocks closed since the last block with repairs (saturating).
+    since_probe: u8,
+    /// When the last block with repairs opened (or the first frame came).
+    probe_ms: Option<u64>,
+    /// Send no repairs and no probes from the next block on.
+    muted: bool,
     tags: Vec<u8>,
     acc: Vec<Vec<u8>>,
     stats: FecStats,
@@ -454,6 +595,9 @@ impl FecEncoder {
             block: 0,
             count: 0,
             opened_ms: 0,
+            since_probe: 0,
+            probe_ms: None,
+            muted: false,
             tags: Vec::new(),
             acc: Vec::new(),
             stats: FecStats::default(),
@@ -481,6 +625,24 @@ impl FecEncoder {
         self.active_r
     }
 
+    /// Whether an adaptive encoder with repairs off would send a probe
+    /// repair with a block opened at `now_ms`: at least [`FEC_PROBE_BLOCKS`]
+    /// blocks and [`FEC_PROBE_INTERVAL_MS`] after the last block with
+    /// repairs (or after the first frame).
+    pub fn probe_due(&self, now_ms: u64) -> bool {
+        self.params.adaptive
+            && self.since_probe >= FEC_PROBE_BLOCKS
+            && self
+                .probe_ms
+                .is_none_or(|at| now_ms.saturating_sub(at) >= FEC_PROBE_INTERVAL_MS)
+    }
+
+    /// Send no repairs (and no probes) from the next block on, while
+    /// `muted`; blocks are still counted.
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+    }
+
     /// Sender counters (the receive fields are zero).
     pub fn stats(&self) -> FecStats {
         FecStats {
@@ -498,16 +660,22 @@ impl FecEncoder {
         }
         if self.count == 0 {
             self.opened_ms = now_ms;
+            if self.probe_ms.is_none() {
+                self.probe_ms = Some(now_ms);
+            }
             // An adaptive sender with repairs off still probes, so the
             // peer keeps measuring the loss.
-            self.block_r = if self.active_r == 0
-                && self.params.adaptive
-                && self.block.is_multiple_of(FEC_PROBE_BLOCKS)
-            {
-                1
+            self.block_r = if self.muted {
+                0
+            } else if self.active_r == 0 {
+                u8::from(self.probe_due(now_ms))
             } else {
                 self.active_r
             };
+            if self.block_r > 0 {
+                self.since_probe = 0;
+                self.probe_ms = Some(now_ms);
+            }
             if self.acc.len() != usize::from(self.block_r) {
                 self.acc.resize_with(usize::from(self.block_r), Vec::new);
             }
@@ -531,11 +699,22 @@ impl FecEncoder {
         self.count >= self.params.k
     }
 
-    /// Is a partly filled block past its flush deadline?
+    /// Whether the open block has repairs that wait for its flush deadline
+    /// (a block without repairs simply closes with the next frame).
+    pub fn awaits_flush(&self) -> bool {
+        self.count > 0 && self.block_r > 0 && self.params.flush_ms > 0
+    }
+
+    /// Is a partly filled block past its flush deadline? A probe block
+    /// (repairs off) stays open at least [`FEC_PROBE_FLUSH_MS`].
     pub fn due(&self, now_ms: u64) -> bool {
+        let mut flush = self.params.flush_ms;
+        if self.active_r == 0 && self.block_r > 0 {
+            flush = flush.max(FEC_PROBE_FLUSH_MS);
+        }
         self.count > 0
             && self.params.flush_ms > 0
-            && now_ms.saturating_sub(self.opened_ms) >= u64::from(self.params.flush_ms)
+            && now_ms.saturating_sub(self.opened_ms) >= u64::from(flush)
     }
 
     /// Close the open block (full or not) and hand each repair frame to `send`.
@@ -602,13 +781,14 @@ impl FecEncoder {
         self.tags.clear();
         self.count = 0;
         self.block = self.block.wrapping_add(1);
+        self.since_probe = self.since_probe.saturating_add(1);
         result
     }
 }
 
 // ---------------------------------------------------------------- decoder
 
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 #[derive(Debug)]
 struct Repair {
     row: u8,
@@ -616,7 +796,7 @@ struct Repair {
 }
 
 /// Reassembly of one split repair (pieces arrive in order).
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 #[derive(Debug)]
 struct Pieces {
     head: [u8; 3],
@@ -625,7 +805,7 @@ struct Pieces {
 }
 
 /// Receiver half: keeps recent frames and the open block's repairs.
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 #[derive(Debug)]
 pub struct FecDecoder {
     min_window: usize,
@@ -637,16 +817,26 @@ pub struct FecDecoder {
     /// Block key (block, k, first tag) of `repairs` and of the loss sample.
     block_key: u32,
     block_tags: Vec<u8>,
+    /// The open block could be seen whole: it counts as a loss sample and,
+    /// when it cannot be rebuilt, as unrecoverable.
+    block_sampled: bool,
     repairs: Vec<Repair>,
     pieces: Option<Pieces>,
     /// Loss estimate: frames missing when their block's first repair
     /// arrived, out of `expected` (both halve at FEC_LOSS_MEMORY_FRAMES).
     lost: u32,
     expected: u32,
+    /// Frames recorded since this decoder started (saturating): a block
+    /// with more frames than this may have started before it, so its
+    /// missing frames are not a loss sample.
+    recorded: u8,
+    /// Short-term loss estimate (halves at FEC_LOSS_RECENT_FRAMES).
+    recent_lost: u16,
+    recent_expected: u16,
     stats: FecStats,
 }
 
-#[cfg(feature = "fec")]
+#[cfg(sedsnet_fec_rx)]
 impl FecDecoder {
     /// A decoder keeping at least `window` recent frames (0 =
     /// [`FEC_DEFAULT_WINDOW`] until the first repair sizes it to `k + 4`).
@@ -663,10 +853,14 @@ impl FecDecoder {
             recent: Vec::new(),
             block_key: u32::MAX,
             block_tags: Vec::new(),
+            block_sampled: false,
             repairs: Vec::new(),
             pieces: None,
             lost: 0,
             expected: 0,
+            recorded: 0,
+            recent_lost: 0,
+            recent_expected: 0,
             stats: FecStats::default(),
         }
     }
@@ -694,6 +888,15 @@ impl FecDecoder {
             .then(|| (self.lost.saturating_mul(1000) / self.expected).min(1000) as u16)
     }
 
+    /// Measured loss (per mille) over about the last
+    /// [`FEC_LOSS_RECENT_FRAMES`] frames of repaired blocks, once half as
+    /// many were seen: quick to rise when loss appears, noisy.
+    pub fn recent_loss_permille(&self) -> Option<u16> {
+        (self.recent_expected >= FEC_LOSS_RECENT_FRAMES / 2).then(|| {
+            (u32::from(self.recent_lost) * 1000 / u32::from(self.recent_expected)).min(1000) as u16
+        })
+    }
+
     /// Receiver counters (the send fields are zero).
     pub fn stats(&self) -> FecStats {
         FecStats {
@@ -713,6 +916,7 @@ impl FecDecoder {
         {
             return;
         }
+        self.recorded = self.recorded.saturating_add(1);
         if self.recent.len() < self.window {
             self.recent.push(frame.to_vec());
         } else {
@@ -791,6 +995,8 @@ impl FecDecoder {
         {
             return;
         }
+        // The window the block's frames arrived in.
+        let held = self.window;
         self.max_k = self.max_k.max(k);
         let window = usize::from(self.max_k)
             .saturating_add(4)
@@ -819,16 +1025,29 @@ impl FecDecoder {
         let key = u32::from_le_bytes([block, k, tags[0], tags[1]]);
         let last_row = row + 1 == r;
         if key != self.block_key || self.block_tags != tags {
-            // The first repair of a block: one loss sample.
+            // The first repair of a block: one loss sample, unless the
+            // block may have started before this decoder recorded frames
+            // (it was started by this very repair) or is longer than the
+            // window its frames arrived in (a sender's first larger block):
+            // its frames may be missing without being lost.
             self.block_key = key;
             self.block_tags.clear();
             self.block_tags.extend_from_slice(tags);
             self.repairs.clear();
-            self.lost += lost;
-            self.expected += u32::from(k);
-            if self.expected >= FEC_LOSS_MEMORY_FRAMES {
-                self.lost /= 2;
-                self.expected /= 2;
+            self.block_sampled = self.recorded >= k && usize::from(k) <= held;
+            if self.block_sampled {
+                self.lost += lost;
+                self.expected += u32::from(k);
+                if self.expected >= FEC_LOSS_MEMORY_FRAMES {
+                    self.lost /= 2;
+                    self.expected /= 2;
+                }
+                self.recent_lost += lost as u16;
+                self.recent_expected += u16::from(k);
+                if self.recent_expected >= FEC_LOSS_RECENT_FRAMES {
+                    self.recent_lost /= 2;
+                    self.recent_expected /= 2;
+                }
             }
         }
         if m == 0 {
@@ -928,6 +1147,9 @@ impl FecDecoder {
     }
 
     fn note_unrecoverable(&mut self) {
+        if !self.block_sampled {
+            return;
+        }
         self.stats.unrecoverable_blocks = self.stats.unrecoverable_blocks.wrapping_add(1);
     }
 }

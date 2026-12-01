@@ -41,9 +41,10 @@ MINIMAL_STD_FEATURE_SETS = (
     "std,zstd-lean",
     "std,fec",
     "std,fec-xor",
+    "std,fec-decode-xor",
 )
 
-FEATURE_OPTIONS = ("embedded", "python", "timesync", "fair-admission", "ingress-target-filter", "compact-packet-store", "compact-packet-compression", "latest-value-egress", "compact-bundle", "zstd-lean", "path-estimation", "fec", "fec-xor")
+FEATURE_OPTIONS = ("embedded", "python", "timesync", "fair-admission", "ingress-target-filter", "compact-packet-store", "compact-packet-compression", "latest-value-egress", "compact-bundle", "zstd-lean", "path-estimation", "fec", "fec-xor", "fec-decode-xor")
 
 def qualification_profiles(features: list[str]) -> list[list[str]]:
     """Exercise feature-OFF normal storage and feature-ON compact/fair storage.

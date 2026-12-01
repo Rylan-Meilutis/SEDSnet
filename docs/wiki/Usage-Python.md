@@ -240,11 +240,15 @@ Use `None` for `src_side_id` when controlling locally-originated traffic.
 
 ## Packet FEC
 
-Python builds include FEC. A side sends repairs with `set_side_fec(side, k, r, flush_ms=0,
-window=0, adaptive=False)`; receiving needs no setting:
+Python builds include FEC, on by default: every side starts on `sedsnet.FEC_PARAMS_AUTO`
+(adaptive, sized for the link, repairs off until the measured loss reaches 3 %, sent only to a
+single hop-local peer that decodes them). Change a side with `set_side_fec(side, k, r,
+flush_ms=0, window=0, adaptive=False)`; receiving needs no setting:
 
 ```python
-router.set_side_fec(radio, 2, 1, flush_ms=400, adaptive=True)   # the radio default
+router.set_side_fec(radio, **sedsnet.FEC_PARAMS_RADIO)   # k 2, r 1, 400 ms, adaptive
+router.set_side_fec(rig, **sedsnet.FEC_PARAMS_OFF)       # this side never sends repairs
+router.set_fec_enabled(False)                            # or: no side of this router does
 print(router.fec_side_stats(radio))
 ```
 

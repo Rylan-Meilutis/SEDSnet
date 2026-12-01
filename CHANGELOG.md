@@ -10,9 +10,15 @@ interoperate with 9.0 nodes on a side that uses FEC.
 ### Breaking changes
 
 - Wire: new side-transport frame kinds `0x68` (FEC repair) and `0x69`
-  (repair piece), and discovery link capability bit `LINK_CAPABILITY_FEC`
-  (`0x0000_0080`). Protected frames themselves are unchanged. A build
-  without the `fec` feature drops repair frames as unknown kinds.
+  (repair piece), and discovery link capability bits `LINK_CAPABILITY_FEC`
+  (`0x0000_0080`, sends repairs from the start) and
+  `LINK_CAPABILITY_FEC_DECODE` (`0x0000_0100`, decodes repairs; every FEC
+  build sets it). Protected frames themselves are unchanged. A build
+  without FEC drops repair frames as unknown kinds.
+- Behaviour: packet FEC is on by default on every side of every build with
+  the `fec` feature (`default`, `python`, and embedded builds that enable
+  it): `SideOptions::fec` defaults to `FecParams::AUTO` (adaptive, sized for
+  the link, repairs off until the measured loss reaches 3 %; see Added).
 - Rust: `SideOptions` (`RouterSideOptions`, `RelaySideOptions`) has a new
   public field `fec: FecParams` when the `fec` feature is built (it is in
   `default` and `python`). Exhaustive struct literals must add it.
@@ -21,11 +27,12 @@ interoperate with 9.0 nodes on a side that uses FEC.
   `backlog_us`, `rx_gap_ms`, `last_rx_ms`, `health`); code that builds or
   exhaustively destructures it must add them.
 - New Cargo features: `fec` (in `default` and `python`, opt-in on
-  `embedded`), `fec-xor` (implies `fec`) and `path-estimation` (implied by
-  `std`, opt-in on `embedded`). CMake: `SEDSNET_FEC`, `SEDSNET_FEC_XOR`,
+  `embedded`), `fec-xor` (implies `fec`), `fec-decode-xor` (receive only)
+  and `path-estimation` (implied by `std`, opt-in on `embedded`). CMake:
+  `SEDSNET_FEC`, `SEDSNET_FEC_XOR`, `SEDSNET_FEC_DECODE_XOR`,
   `SEDSNET_PATH_ESTIMATION`.
-- C: `SEDS_LINK_CAPABILITY_PAYLOAD_COMPRESSION` and `SEDS_LINK_CAPABILITY_FEC`
-  join `SedsLinkCapabilityFlags`; the runtime stats JSON gains per-side
+- C: `SEDS_LINK_CAPABILITY_PAYLOAD_COMPRESSION`, `SEDS_LINK_CAPABILITY_FEC`
+  and `SEDS_LINK_CAPABILITY_FEC_DECODE` join `SedsLinkCapabilityFlags`; the runtime stats JSON gains per-side
   link-estimate fields.
 - Wire: the reliable header of every reliable application frame a router
   originates carries its origin (reliable-header flag `0x10`, then the
@@ -47,10 +54,11 @@ interoperate with 9.0 nodes on a side that uses FEC.
 
 ### Migration
 
-- Rust: add `#[cfg(feature = "fec")] fec: sedsnet::fec::FecParams::OFF,` to
-  `SideOptions { .. }` literals (or end them with `..Default::default()`).
-  `SideOptions::with_fec` exists in every build and is ignored without the
-  feature, so it needs no `cfg`.
+- Rust: add `#[cfg(feature = "fec")] fec: sedsnet::fec::FecParams::AUTO,`
+  (the default) or `FecParams::OFF` to `SideOptions { .. }` literals (or end
+  them with `..Default::default()`). `SideOptions::with_fec` exists in every
+  build and is ignored without the feature, so it needs no `cfg`.
+  `FecParams::default()` is now `FecParams::AUTO` (it was all zeros, `OFF`).
 - Embedded boards reachable over more than one path (for example a wired
   link and a radio): enable `path-estimation` (CMake
   `SEDSNET_PATH_ESTIMATION=ON`, about 3.5 KB of flash) and declare each
@@ -62,19 +70,33 @@ interoperate with 9.0 nodes on a side that uses FEC.
   kept in flash. It seeds the boot epoch receivers use to tell a restarted
   board from late copies of its earlier frames; host builds draw it from the
   OS and need nothing.
-- FEC is per side and only on lossy links (radios): build the radio node
-  with `fec-xor` (CMake `SEDSNET_FEC_XOR=ON`, one XOR repair per block,
-  smallest) or `fec` (`SEDSNET_FEC=ON`, up to four Reed-Solomon repairs;
-  host builds always have it) and set `FecParams::RADIO` (C
-  `seds_router_set_side_fec`) on the radio side. CAN, wired UART and TCP
-  sides keep the default of no repairs, and nodes without a lossy side keep
-  FEC compiled out.
+- FEC is on by default (`FecParams::AUTO`) wherever the `fec` feature is
+  built; nothing needs setting. A clean link carries at most one probe
+  repair per 8 blocks and per second, and only to a single hop-local peer
+  that decodes repairs. To turn it off: per side `with_fec(FecParams::OFF)`
+  / `set_side_fec(side, FecParams::OFF)` (C `seds_router_set_side_fec(r,
+  side, NULL)`, Python `set_side_fec(side, **sedsnet.FEC_PARAMS_OFF)`); per
+  router `set_fec_enabled(false)` (C `seds_router_set_fec_enabled`, Python
+  `set_fec_enabled(False)`); per build, leave the feature out.
+- Embedded boards choose a build (see `docs/wiki/Build-and-Configure.md`,
+  Packet FEC profiles): the RF board `fec-xor` (CMake
+  `SEDSNET_FEC_XOR=ON`) and `FecParams::RADIO` on the radio side as before
+  (an AUTO compact-bundle side is `RADIO` too); boards that cannot afford
+  it keep the `embedded` default without FEC, or `fec-decode-xor` (CMake
+  `SEDSNET_FEC_DECODE_XOR=ON`) to rebuild one lost frame per block from a
+  peer's repairs without sending any. The flight computer stays without
+  FEC (it has about 5.9 KB of flash free).
+- Code that counts frames on a side's wire (tests, captures) sees probe
+  repairs (`0x68` / `0x69`) on a point-to-point side whose peer decodes
+  them; set that side `FecParams::OFF` if it must carry none.
 - A writer that sends its own air units (compact bundles) calls
   `fec_protect_frame` (`seds_router_fec_protect_frame`) after each frame it
   writes and `fec_flush_side` (`seds_router_fec_flush_side`) at the end of
   its turn; the router protects the frames it hands a packed side itself.
-- C code that uses the FEC API guards it with `SEDS_ENABLE_FEC`, which the
-  CMake interface defines when the library has the feature.
+- C code that uses the FEC API guards it with `SEDS_ENABLE_FEC` (sending:
+  `fec` / `fec-xor`) or `SEDS_ENABLE_FEC_DECODE` (counters, decoder and
+  helpers: any FEC build), which the CMake interface defines from the
+  options (host builds: both).
 
 ### Known limitations
 
@@ -121,11 +143,43 @@ interoperate with 9.0 nodes on a side that uses FEC.
   repairs. Abort keeps its sticky repetition and is never delayed. See
   `docs/wiki/Packet-FEC.md`.
   - Per-side parameters `FecParams { k, r, flush_ms, window, adaptive }`;
-    every side defaults to no repairs (CAN, wired UART and TCP stay that way);
     `FecParams::RADIO` is `k = 2, r = 1, flush_ms = 400`, adaptive.
+  - On by default on every link type: every side starts on `FecParams::AUTO`
+    (`k = 0, r = 1`, adaptive), resolved per side by
+    `FecParams::for_link(max_frame_bytes, compact_bundle)`: compact-bundle
+    radio sides `RADIO`; unlimited frames (UART, USB CDC, TCP/UDP) and
+    frames of 53 B and up (CAN FD 64 B) `k = 16, r = 1, flush 100 ms`; 29-52 B
+    frames a smaller `k` so a repair is two frames; under 29 B (classic CAN)
+    off. An AUTO side starts with repairs off and turns them on when the
+    measured loss reaches 3 % (back off below 2 %); it sends repairs or
+    probes only on a side where discovery shows exactly one live hop-local
+    peer that advertises `LINK_CAPABILITY_FEC_DECODE` (a shared bus or a
+    peer without FEC gets nothing). Explicit settings (`RADIO`,
+    `FecParams::new`) start with their configured repairs as before.
+  - Off switches: `FecParams::OFF` per side, `Router::set_fec_enabled(false)`
+    / `Relay::set_fec_enabled(false)` per router (C
+    `seds_{router,relay}_set_fec_enabled`, `_fec_enabled`; Python
+    `set_fec_enabled`, `fec_enabled`), and the build (no `fec` feature).
   - Adaptive repairs (`fec::adapt_repairs`): none below 2 % measured loss
     (probes only), one more above 15 % (full `fec`), none again at 35 % and
     above, from the receiver's own loss estimate or an application hint.
+    Probes while repairs are off: at most one per 8 blocks and per second
+    (`FEC_PROBE_BLOCKS`, `FEC_PROBE_INTERVAL_MS`), a probe block staying
+    open at least 500 ms so a slow link's probe samples several frames; a
+    clean CAN FD side carries about 2 probe pieces (under 100 B) per second
+    whatever its rate (0.2 % of the frames at 1000 frames/s, 1 % at 200).
+    AUTO also reads a short-term estimate over the last ~64 probed frames
+    (`FecDecoder::recent_loss_permille`), so repairs come back on within
+    about 1-7 s of 5-20 % loss appearing at 200-1000 frames/s (4-15 s at 10
+    frames/s); measured in `fec_tests::auto_report`, numbers in the docs.
+  - A receiver's loss estimate skips blocks that started before it kept
+    frames or were longer than its window at the time (they were neither
+    lost nor unrecoverable): a decoder armed by its first repair no longer
+    starts with a false 100 % loss sample.
+  - `fec-decode-xor` (CMake `SEDSNET_FEC_DECODE_XOR`, C header guard
+    `SEDS_ENABLE_FEC_DECODE`): receive-only FEC, rebuilds one lost frame per
+    block from any sender's repairs and never sends; `fec_side_stats`, the
+    standalone decoder and the helpers only.
   - Split repairs (`0x69`) for sides whose `max_frame_bytes` cannot hold a
     whole repair.
   - `LINK_CAPABILITY_FEC` in discovery arms the receiver before the first
@@ -141,13 +195,17 @@ interoperate with 9.0 nodes on a side that uses FEC.
     `FecEncoder`/`FecDecoder`.
   - C: `SedsFecParams`, `SedsFecStats`, `seds_{router,relay}_set_side_fec`,
     `_side_fec`, `_fec_side_stats`, `_set_side_fec_loss_hint`,
-    `_fec_protect_frame`, `_fec_flush_side`, `seds_fec_encoder_*`,
-    `seds_fec_decoder_*`, `seds_fec_is_repair`, `seds_fec_adapt_repairs`,
-    `seds_fec_max_repairs`, `SEDS_FEC_*`; CMake `SEDSNET_FEC`,
-    `SEDSNET_FEC_XOR`.
+    `_fec_protect_frame`, `_fec_flush_side`, `_set_fec_enabled`,
+    `_fec_enabled`, `seds_fec_encoder_*`, `seds_fec_decoder_*`,
+    `seds_fec_is_repair`, `seds_fec_adapt_repairs`, `seds_fec_max_repairs`,
+    `seds_fec_params_for_link`, `SEDS_FEC_*` (with
+    `SEDS_FEC_PARAMS_{OFF,AUTO,RADIO}_INIT`); CMake `SEDSNET_FEC`,
+    `SEDSNET_FEC_XOR`, `SEDSNET_FEC_DECODE_XOR`.
   - Python: the same `Router`/`Relay` methods, `FecEncoder`, `FecDecoder`,
-    `fec_is_repair`, `fec_adapt_repairs`, `fec_max_repairs`, `FEC_*`,
-    `LINK_CAPABILITY_FEC`.
+    `fec_is_repair`, `fec_adapt_repairs`, `fec_max_repairs`,
+    `fec_params_for_link`, `FEC_*` (with `FEC_PARAMS_{OFF,AUTO,RADIO}`
+    dicts for `set_side_fec(side, **...)`), `LINK_CAPABILITY_FEC`,
+    `LINK_CAPABILITY_FEC_DECODE`.
   - FEC rows in the cross-binding wire vectors (XOR and Reed-Solomon, whole
     and split), regenerated and decoded by Rust, C and Python.
   - `examples/fec_sim.rs` loss simulation of the radio link (numbers in the

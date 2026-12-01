@@ -149,8 +149,12 @@ typedef enum SedsLinkCapabilityFlags {
   SEDS_LINK_CAPABILITY_END_TO_END_RELIABILITY = 0x00000010U,
   SEDS_LINK_CAPABILITY_OMIT_UNCHANGED_TIMESTAMPS = 0x00000020U,
   SEDS_LINK_CAPABILITY_PAYLOAD_COMPRESSION = 0x00000040U,
-  /* The side sends FEC repair frames (SEDSnet 9.0); receivers arm early. */
+  /* The side sends FEC repair frames (SEDSnet 9.0); receivers arm early.
+   * Not set by a side on the AUTO default (repairs off until loss is seen). */
   SEDS_LINK_CAPABILITY_FEC = 0x00000080U,
+  /* The side decodes FEC repairs (any FEC build, decode-only included); an
+   * AUTO side sends repairs or probes only to a single peer that sets it. */
+  SEDS_LINK_CAPABILITY_FEC_DECODE = 0x00000100U,
 } SedsLinkCapabilityFlags;
 
 /* ======================================================================== */
@@ -1155,28 +1159,43 @@ int32_t seds_frame_priority(const uint8_t *frame, size_t len);
  * status for a malformed bundle. */
 int32_t seds_compact_bundle_unpack(const uint8_t *bundle, size_t len, SedsTransmitFn each, void *user);
 #endif
-/* Packet FEC (SEDSnet 9.0, Cargo feature `fec`; `fec-xor` limits it to one
- * XOR repair per block). A side sends r repair frames after every block of
- * k frames it sends; a receiver rebuilds up to r lost frames per block.
+/* Packet FEC (SEDSnet 9.0). A side sends r repair frames after every block
+ * of k frames it sends; a receiver rebuilds up to r lost frames per block.
  * Protected frames are unchanged; repairs are new frames (first byte 0x68,
  * or 0x69 for pieces of a repair split to the side's max_frame_bytes).
  * Receiving needs no setting. Hop by hop: a relay rebuilds on ingress and
  * re-protects on egress; repairs are never forwarded. Hop-reliable
- * retransmissions are not protected. Defined by the CMake interface when the
- * library is built with the feature (host builds always; embedded builds
- * with SEDSNET_FEC or SEDSNET_FEC_XOR). */
-#if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC
+ * retransmissions are not protected.
+ *
+ * Every side defaults to SEDS_FEC_PARAMS_AUTO_INIT: adaptive repairs sized
+ * for the link (seds_fec_params_for_link), off until the measured loss
+ * reaches 3 %, sent only to a single hop-local peer that decodes them; a
+ * clean link carries at most one probe repair per 8 blocks and per second.
+ * Off switches: per side seds_router_set_side_fec(r, side, NULL), per router
+ * seds_router_set_fec_enabled(r, false), per build: no FEC feature.
+ *
+ * SEDS_ENABLE_FEC_DECODE: the library decodes repairs (Cargo `fec`,
+ * `fec-xor` or `fec-decode-xor`; CMake SEDSNET_FEC, SEDSNET_FEC_XOR or
+ * SEDSNET_FEC_DECODE_XOR; host builds always). SEDS_ENABLE_FEC: it also
+ * sends them (not with SEDSNET_FEC_DECODE_XOR alone). The CMake interface
+ * defines both from the options. */
+#if (defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC) || \
+    (defined(SEDS_ENABLE_FEC_DECODE) && SEDS_ENABLE_FEC_DECODE)
 #define SEDS_FEC_REPAIR_MARKER 0x68U
 #define SEDS_FEC_REPAIR_PIECE_MARKER 0x69U
 #define SEDS_FEC_MAX_K 32U
 #define SEDS_FEC_WIRE_MAX_R 4U
 #define SEDS_FEC_MAX_WINDOW 48U
 #define SEDS_FEC_LOSS_UNKNOWN 0xFFFFU
-/* k: frames per block (1..32), r: repairs per block (0..seds_fec_max_repairs()),
- * window: smallest receive window (0 = automatic), adaptive: follow the
- * measured loss (none below 2 %, one more above 15 %), flush_ms: close a
- * partial block after this long (0 = only when full). Radio default:
- * {k = 2, r = 1, window = 0, adaptive = true, flush_ms = 400}. */
+/* Adaptive senders with repairs off probe at most once per this many blocks
+ * and this many milliseconds. */
+#define SEDS_FEC_PROBE_BLOCKS 8U
+#define SEDS_FEC_PROBE_INTERVAL_MS 1000U
+/* k: frames per block (1..32; 0 with r > 0 = AUTO, chosen for the link),
+ * r: repairs per block (0..seds_fec_max_repairs()), window: smallest
+ * receive window (0 = automatic), adaptive: follow the measured loss (none
+ * below 2 %, one more above 15 %), flush_ms: close a partial block after
+ * this long (0 = only when full). */
 typedef struct SedsFecParams {
   uint8_t k;
   uint8_t r;
@@ -1184,6 +1203,10 @@ typedef struct SedsFecParams {
   bool adaptive;
   uint32_t flush_ms;
 } SedsFecParams;
+/* Initialisers: `SedsFecParams p = SEDS_FEC_PARAMS_RADIO_INIT;`. */
+#define SEDS_FEC_PARAMS_OFF_INIT {0U, 0U, 0U, false, 0U}
+#define SEDS_FEC_PARAMS_AUTO_INIT {0U, 1U, 0U, true, 0U}
+#define SEDS_FEC_PARAMS_RADIO_INIT {2U, 1U, 0U, true, 400U}
 /* loss_permille is SEDS_FEC_LOSS_UNKNOWN until measured. */
 typedef struct SedsFecStats {
   uint32_t protected_frames;
@@ -1195,19 +1218,44 @@ typedef struct SedsFecStats {
   uint16_t loss_permille;
   uint8_t active_repairs;
 } SedsFecStats;
-typedef struct SedsFecEncoder SedsFecEncoder;
 typedef struct SedsFecDecoder SedsFecDecoder;
-/* Largest r this build sends and solves: 1 with fec-xor, else 4. */
+/* Largest r this build sends and solves: 1 with fec-xor or
+ * fec-decode-xor, else 4. */
 int32_t seds_fec_max_repairs(void);
 /* 1 when bytes is a repair frame or piece, else 0. */
 int32_t seds_fec_is_repair(const uint8_t *bytes, size_t len);
 /* Repairs an adaptive sender uses next; loss_permille < 0 = unknown. */
 int32_t seds_fec_adapt_repairs(uint8_t base, uint8_t current, int32_t loss_permille);
-/* Set the repairs a side sends (params NULL = off). SEDS_BAD_ARG for an
- * unknown side or parameters this build cannot send. */
+/* The AUTO parameters of a link: max_frame_bytes 0 = no limit (UART, IP):
+ * k = 16, r = 1, flush 100 ms, adaptive; CAN FD 64 B: the same (a repair is
+ * two frames); 29..52 B: smaller k; under 29 B (classic CAN): off;
+ * compact_bundle (radio): SEDS_FEC_PARAMS_RADIO_INIT. */
+int32_t seds_fec_params_for_link(size_t max_frame_bytes, bool compact_bundle, SedsFecParams *out);
+int32_t seds_router_fec_side_stats(SedsRouter *r, uint32_t side_id, SedsFecStats *out);
+int32_t seds_relay_fec_side_stats(SedsRelay *r, uint32_t side_id, SedsFecStats *out);
+/* Standalone decoder: record every source frame whose CRC checked, pass
+ * every repair; accept_repair returns how many frames it rebuilt (each
+ * CRC-checked, handed to out). */
+SedsFecDecoder *seds_fec_decoder_new(uint8_t window);
+void seds_fec_decoder_free(SedsFecDecoder *dec);
+int32_t seds_fec_decoder_accept_source(SedsFecDecoder *dec, const uint8_t *frame, size_t len);
+int32_t seds_fec_decoder_accept_repair(SedsFecDecoder *dec, const uint8_t *bytes, size_t len,
+                                       SedsTransmitFn out, void *user);
+int32_t seds_fec_decoder_stats(const SedsFecDecoder *dec, SedsFecStats *out);
+#endif
+#if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC
+typedef struct SedsFecEncoder SedsFecEncoder;
+/* Router-wide off switch for sending repairs (on by default); receiving is
+ * unaffected. seds_router_fec_enabled returns 1 or 0. */
+int32_t seds_router_set_fec_enabled(SedsRouter *r, bool enabled);
+int32_t seds_router_fec_enabled(const SedsRouter *r);
+int32_t seds_relay_set_fec_enabled(SedsRelay *r, bool enabled);
+int32_t seds_relay_fec_enabled(const SedsRelay *r);
+/* Set the repairs a side sends (params NULL = off; AUTO restores the
+ * default). SEDS_BAD_ARG for an unknown side or parameters this build
+ * cannot send. side_fec reports the parameters set (AUTO unless changed). */
 int32_t seds_router_set_side_fec(SedsRouter *r, uint32_t side_id, const SedsFecParams *params);
 int32_t seds_router_side_fec(SedsRouter *r, uint32_t side_id, SedsFecParams *out);
-int32_t seds_router_fec_side_stats(SedsRouter *r, uint32_t side_id, SedsFecStats *out);
 /* Measured loss for an adaptive side (per mille); negative clears it. */
 int32_t seds_router_set_side_fec_loss_hint(SedsRouter *r, uint32_t side_id, int32_t loss_permille);
 /* Compact-bundle writers: protect each frame written to the side (a bundle)
@@ -1219,15 +1267,15 @@ int32_t seds_router_fec_flush_side(SedsRouter *r, uint32_t side_id, bool force,
                                    SedsTransmitFn emit, void *user);
 int32_t seds_relay_set_side_fec(SedsRelay *r, uint32_t side_id, const SedsFecParams *params);
 int32_t seds_relay_side_fec(SedsRelay *r, uint32_t side_id, SedsFecParams *out);
-int32_t seds_relay_fec_side_stats(SedsRelay *r, uint32_t side_id, SedsFecStats *out);
 int32_t seds_relay_set_side_fec_loss_hint(SedsRelay *r, uint32_t side_id, int32_t loss_permille);
 int32_t seds_relay_fec_protect_frame(SedsRelay *r, uint32_t side_id, const uint8_t *frame,
                                      size_t len, SedsTransmitFn emit, void *user);
 int32_t seds_relay_fec_flush_side(SedsRelay *r, uint32_t side_id, bool force,
                                   SedsTransmitFn emit, void *user);
-/* Standalone codec. Encoder: NULL for invalid params. protect returns 1 when
- * the block is full (emit now), 0 otherwise; emit_repairs splits repairs into
- * pieces of at most max_frame bytes (0 = whole) and returns the frames sent. */
+/* Standalone encoder: NULL for invalid params. protect returns 1 when the
+ * block is full (emit now), 0 otherwise; emit_repairs splits repairs into
+ * pieces of at most max_frame bytes (0 = whole) and returns the frames sent.
+ * An adaptive encoder with repairs off probes only when now_ms advances. */
 SedsFecEncoder *seds_fec_encoder_new(const SedsFecParams *params);
 void seds_fec_encoder_free(SedsFecEncoder *enc);
 int32_t seds_fec_encoder_protect(SedsFecEncoder *enc, const uint8_t *frame, size_t len, uint64_t now_ms);
@@ -1235,15 +1283,6 @@ int32_t seds_fec_encoder_due(SedsFecEncoder *enc, uint64_t now_ms);
 int32_t seds_fec_encoder_emit_repairs(SedsFecEncoder *enc, size_t max_frame, SedsTransmitFn emit, void *user);
 int32_t seds_fec_encoder_set_active_repairs(SedsFecEncoder *enc, uint8_t r);
 int32_t seds_fec_encoder_stats(const SedsFecEncoder *enc, SedsFecStats *out);
-/* Decoder: record every source frame whose CRC checked, pass every repair;
- * accept_repair returns how many frames it rebuilt (each CRC-checked, handed
- * to out). */
-SedsFecDecoder *seds_fec_decoder_new(uint8_t window);
-void seds_fec_decoder_free(SedsFecDecoder *dec);
-int32_t seds_fec_decoder_accept_source(SedsFecDecoder *dec, const uint8_t *frame, size_t len);
-int32_t seds_fec_decoder_accept_repair(SedsFecDecoder *dec, const uint8_t *bytes, size_t len,
-                                       SedsTransmitFn out, void *user);
-int32_t seds_fec_decoder_stats(const SedsFecDecoder *dec, SedsFecStats *out);
 #endif
 /* Allocation-free versioned queue accounting; required word count is16. */
 int32_t seds_router_copy_queue_counters(SedsRouter *r, uint32_t *words, size_t capacity);

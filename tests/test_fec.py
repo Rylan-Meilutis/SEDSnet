@@ -91,6 +91,41 @@ class FecTests(unittest.TestCase):
         self.assertEqual(relay.fec_flush_side(side), [])
         self.assertEqual(len(relay.fec_protect_frame(side, frame(1, 20))), 0)
 
+    def test_auto_default_and_off_switches(self) -> None:
+        # Every side starts on AUTO, the same default as Rust and C.
+        router = seds.Router(now_ms=lambda: 0)
+        side = router.add_side_packed("can", lambda b: None)
+        self.assertEqual(router.side_fec(side), seds.FEC_PARAMS_AUTO)
+        self.assertEqual(seds.FEC_PARAMS_AUTO,
+                         {"k": 0, "r": 1, "flush_ms": 0, "window": 0, "adaptive": True})
+        self.assertEqual(router.fec_side_stats(side)["active_repairs"], 0)
+        # Explicit per-side off, and back to the default.
+        router.set_side_fec(side, **seds.FEC_PARAMS_OFF)
+        self.assertEqual(router.side_fec(side)["r"], 0)
+        router.set_side_fec(side, **seds.FEC_PARAMS_AUTO)
+        self.assertEqual(router.side_fec(side), seds.FEC_PARAMS_AUTO)
+        # Router-wide switch.
+        self.assertTrue(router.fec_enabled())
+        router.set_fec_enabled(False)
+        self.assertFalse(router.fec_enabled())
+        router.set_side_fec(side, **seds.FEC_PARAMS_RADIO)
+        self.assertEqual(router.fec_protect_frame(side, frame(1, 30)), [])
+        self.assertEqual(router.fec_protect_frame(side, frame(2, 30)), [])
+        router.set_fec_enabled(True)
+        relay = seds.Relay(now_ms=lambda: 0)
+        relay.set_fec_enabled(False)
+        self.assertFalse(relay.fec_enabled())
+
+    def test_link_defaults(self) -> None:
+        self.assertEqual(seds.fec_params_for_link(0, True), seds.FEC_PARAMS_RADIO)
+        self.assertEqual(seds.fec_params_for_link(0),
+                         {"k": 16, "r": 1, "flush_ms": 100, "window": 0, "adaptive": True})
+        self.assertEqual(seds.fec_params_for_link(64)["k"], 16)
+        self.assertEqual(seds.fec_params_for_link(8), seds.FEC_PARAMS_OFF)
+        self.assertEqual(seds.FEC_PROBE_BLOCKS, 8)
+        self.assertEqual(seds.FEC_PROBE_INTERVAL_MS, 1000)
+        self.assertEqual(seds.LINK_CAPABILITY_FEC_DECODE, 0x100)
+
 
 if __name__ == "__main__":
     unittest.main()
