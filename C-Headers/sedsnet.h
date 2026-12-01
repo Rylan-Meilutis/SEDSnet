@@ -1062,6 +1062,11 @@ int32_t seds_router_export_runtime_stats_len(SedsRouter * r);
  * This includes per-side traffic, retry/failure counters, adaptive link estimates,
  * route policy state, queue usage, and discovery runtime state.
  * Use `seds_router_export_runtime_stats_len()` to size the destination buffer.
+ * The stats are live (rates, deadlines and link health are read from the
+ * clock), so they can be longer than the length call reported: if `buf_len`
+ * is too small the call writes a truncated, NUL-terminated string and returns
+ * the required size (positive, including the NUL) instead of `SEDS_OK`; size
+ * the buffer again and retry (or allocate some slack up front).
  */
 SedsResult seds_router_export_runtime_stats(SedsRouter * r, char * buf, size_t buf_len);
 
@@ -1976,6 +1981,11 @@ int32_t seds_relay_export_runtime_stats_len(SedsRelay * r);
  * This includes per-side traffic, retry/failure counters, adaptive link estimates,
  * route policy state, queue usage, and discovery runtime state.
  * Use `seds_relay_export_runtime_stats_len()` to size the destination buffer.
+ * The stats are live (rates, deadlines and link health are read from the
+ * clock), so they can be longer than the length call reported: if `buf_len`
+ * is too small the call writes a truncated, NUL-terminated string and returns
+ * the required size (positive, including the NUL) instead of `SEDS_OK`; size
+ * the buffer again and retry (or allocate some slack up front).
  */
 SedsResult seds_relay_export_runtime_stats(SedsRelay * r, char * buf, size_t buf_len);
 

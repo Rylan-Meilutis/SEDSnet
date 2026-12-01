@@ -53,42 +53,52 @@ static uint64_t gen_random_us(void)
     return (uint64_t) ms * 1000ULL;
 }
 
+// Live JSON (runtime stats) can be longer on the export call than on the
+// length call: rates, deadlines and liveness are read from the clock each
+// time. A short buffer gets a positive required size back; size again and
+// retry, as sedsnet.h documents.
 static char *export_router_json(
     SedsRouter *router,
     int32_t (*len_fn)(SedsRouter *),
     SedsResult (*export_fn)(SedsRouter *, char *, size_t))
 {
-    const int32_t json_len = len_fn(router);
-    if (json_len <= 0) return NULL;
-
-    char *json = (char *) malloc((size_t) json_len);
-    if (!json) return NULL;
-
-    if (export_fn(router, json, (size_t) json_len) != SEDS_OK)
+    int32_t need = len_fn(router);
+    for (int attempt = 0; attempt < 8 && need > 0; ++attempt)
     {
+        const size_t cap = (size_t) need + 64;
+        char *json = (char *) malloc(cap);
+        if (!json) return NULL;
+        const int32_t rc = (int32_t) export_fn(router, json, cap);
+        if (rc == SEDS_OK) return json;
         free(json);
-        return NULL;
+        if (rc < 0) return NULL;
+        need = rc;
     }
-    return json;
+    return NULL;
 }
 
+// Live JSON (runtime stats) can be longer on the export call than on the
+// length call: rates, deadlines and liveness are read from the clock each
+// time. A short buffer gets a positive required size back; size again and
+// retry, as sedsnet.h documents.
 static char *export_relay_json(
     SedsRelay *relay,
     int32_t (*len_fn)(SedsRelay *),
     SedsResult (*export_fn)(SedsRelay *, char *, size_t))
 {
-    const int32_t json_len = len_fn(relay);
-    if (json_len <= 0) return NULL;
-
-    char *json = (char *) malloc((size_t) json_len);
-    if (!json) return NULL;
-
-    if (export_fn(relay, json, (size_t) json_len) != SEDS_OK)
+    int32_t need = len_fn(relay);
+    for (int attempt = 0; attempt < 8 && need > 0; ++attempt)
     {
+        const size_t cap = (size_t) need + 64;
+        char *json = (char *) malloc(cap);
+        if (!json) return NULL;
+        const int32_t rc = (int32_t) export_fn(relay, json, cap);
+        if (rc == SEDS_OK) return json;
         free(json);
-        return NULL;
+        if (rc < 0) return NULL;
+        need = rc;
     }
-    return json;
+    return NULL;
 }
 
 static void print_router_diagnostics(const char *label, SedsRouter *router)
@@ -128,7 +138,8 @@ static void print_relay_diagnostics(const char *label, SedsRelay *relay)
     printf("[%s] runtime stats:\n%s\n", label, runtime ? runtime : "<unavailable>");
     printf("[%s] destination paths:\n%s\n", label, paths ? paths : "<unavailable>");
     assert(paths && paths[0] == '[');
-    assert(runtime && strstr(runtime, "\"latency_us\":") != NULL);
+    assert(runtime != NULL);
+    assert(strstr(runtime, "\"latency_us\":") != NULL);
 
     free(topology);
     free(runtime);
@@ -260,6 +271,8 @@ static void * sender_D(void * arg)
 
 int main(void)
 {
+    // Line-buffered: diagnostics printed before a failed assert reach the log.
+    setvbuf(stdout, NULL, _IOLBF, 0);
     // 1) Bus + nodes
     SimBus bus1;
     bus_init(&bus1);
