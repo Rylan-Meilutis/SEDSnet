@@ -451,8 +451,13 @@ impl Router {
         matches: Vec<DiscoveryCandidateMatch>,
     ) -> Vec<RouterSideId> {
         let (data, ty) = packet;
+        // A frame naming several destinations fans out to every candidate
+        // side (each may lead to a different one). Every candidate reaches a
+        // single named destination: they are redundant paths and the
+        // scheduler picks (receipts and replays recover a loss; a copy per
+        // path saturates the slower one).
         let discovered_origin = if Self::has_typed_route_overrides_locked(st, exclude, ty)
-            || !target_senders.is_empty()
+            || !target_senders.skip(1).is_empty()
             || (!self.cfg.role.local_services() && is_reliable_type(ty))
         {
             RouteSelectionOrigin::Flood

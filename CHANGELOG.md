@@ -22,8 +22,9 @@ Wire format unchanged. Rust API, C ABI and Python additions only; nothing is rem
   the lowest side id. A burst fills the low-latency path and spills only the frames that
   arrive no later over a slower one, so in-order consumers are not held behind the slow
   path; light traffic stays on the lowest-latency path; sustained load uses both paths.
-  Urgent-class types go on every live path, fastest first. Reliable types with an
-  end-to-end receipt contract keep fanning out to every candidate path.
+  Urgent-class types go on every path, live ones fastest first, then any judged down.
+  Frames whose end-to-end receipt contract names a single destination are scheduled the
+  same way; contracts naming several destinations still fan out to every candidate path.
 - With `path-estimation` (implied by `std`; opt-in on embedded): one-way latency from
   hop ACK and time-sync round trips (windowed minimum), drain rate clocked from driver
   refusals, loss from hop timeouts, router-held pinned frames counted as backlog, and RX
@@ -36,6 +37,45 @@ Wire format unchanged. Rust API, C ABI and Python additions only; nothing is rem
   instructions per transmit-path operation, receive and idle paths unchanged, image
   424 bytes smaller; each side's link record grows 8 bytes). Enabling
   `path-estimation` on embedded costs about 2.5 KB of flash.
+
+### Fixed
+
+Reliable delivery over redundant paths (umbilical plus radio to the same board). Before/after in
+the two-path simulation (`multipath_sim::report`, declared links unless noted):
+
+| case | before | after |
+| --- | --- | --- |
+| Ordered, 4-frame bursts | 13/160 delivered, p50 2.7 s | 160/160, p50 24 ms, p95 54 ms, all on the umbilical |
+| Ordered, saturating | 12/334 | 334/334 (stop-and-wait over the umbilical) |
+| Ordered, umbilical out 3 s | 61/180, 40 duplicate deliveries | 180/180 in order, none twice |
+| Ordered, same, learned links | 68/180, 40 duplicates | 180/180, none twice |
+| Unordered, umbilical out 3 s | p95 3384 ms, head-of-line mean 816 ms, 125 duplicates | p95 794 ms, mean 38 ms, none |
+| Unordered, 4-frame bursts | 226 radio copies, 87 duplicates | 1 radio copy, none |
+
+- End-to-end replays, and the first send of an Ordered frame released by its predecessor's
+  receipt, followed the side the destination was first recorded on (the last discovered one,
+  typically the radio) instead of the scheduler: an Ordered stream sent every frame after its
+  first over the radio, with radio round trips per frame, and a replay could stay on a dead path
+  until its retries ran out and failed the stream's queued tail. A single-destination frame's
+  replays and released successors now take that destination's route plan when sent (the
+  earliest expected delivery, with a backup copy while the path is suspect); an Ordered replay
+  also keeps the recorded side, a second path whenever the plan picks another.
+- Frames with a single-destination end-to-end receipt contract went to every candidate path,
+  so the radio carried a copy (and hop retransmits of it) of every frame and was already
+  backlogged when the umbilical failed.
+- A frame whose contract names only the receiving router was forwarded back toward the sender
+  over the other path (the peer reaches this router through it); it looped between the paths
+  until the duplicate filter had forgotten it and was delivered again seconds later. It is now
+  never forwarded.
+- With `path-estimation`, hop retransmit timers and hop round-trip samples start at the frame's
+  modelled departure instead of its handoff to the driver (at most 5 s later). A 1.7 KB schema
+  frame behind a backlog on a 2.4 kB/s radio was re-sent every 200 ms while still queued, keeping
+  the radio saturated through start-up and holding later traffic behind a stale backlog.
+- With `path-estimation`, loss evidence halves every 5 s without new evidence (an idle link got
+  no ACKs to clear an old timeout); a suspect path's backup copy goes on the best healthy path,
+  else the best other live one, but not onto a path already backlogged more than 50 ms.
+- Urgent-class frames also go on paths judged down (a backup radio whose peer is merely quiet
+  looks down), so an urgent frame is never left only on a failed path.
 
 ### Added
 
@@ -53,8 +93,10 @@ Wire format unchanged. Rust API, C ABI and Python additions only; nothing is rem
 - Cargo feature `path-estimation` (CMake `SEDSNET_PATH_ESTIMATION`, build.py
   `--features path-estimation`).
 - `src/tests/multipath_sim.rs`: a two-router umbilical-plus-radio simulation reporting path
-  use, latency percentiles, head-of-line stall, throughput and failover gap
-  (`cargo test --lib multipath_sim::report -- --ignored --nocapture`).
+  use, latency percentiles, head-of-line stall, throughput, failover gap and duplicate
+  deliveries (`cargo test --lib multipath_sim::report -- --ignored --nocapture`), with
+  regression tests for Ordered bursts and failover, Unordered failover, and urgent frames under
+  Ordered failover load.
 
 ## 8.1.0
 

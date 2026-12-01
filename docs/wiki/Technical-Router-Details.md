@@ -184,12 +184,22 @@ per-frame division or queue scan, and less flash than the previous adaptive bala
   frames the router holds pinned to the side after a refusal are added at selection.
 - **One-way latency** (declared, or with estimation measured): half the round trip of hop ACKs (frames acknowledged on their first offer),
   time-sync exchanges answered over the side, or the declared value. Samples are min-biased (fall
-  fast, rise slowly) so queueing does not inflate the propagation estimate.
+  fast, rise slowly) so queueing does not inflate the propagation estimate. With estimation a hop
+  round trip is timed from the frame's modelled departure (the end of the backlog ahead of it plus
+  its own serialization, at most 5 s after the handoff), not from the handoff.
+- **Hop retry timer** (estimation): a hop-reliable frame's retransmit interval also starts at its
+  modelled departure. A large frame behind a backlog on a slow link (a 1.7 KB schema frame takes
+  0.7 s on a 2.4 kB/s radio) is no longer re-sent while it is still waiting to go out, which used to
+  saturate the radio with copies for many seconds.
 - **Loss** (estimation): hop retransmit timeouts that are not explained by modelled queueing; each 1/1024 of
-  loss adds about 1 ms of expected-delivery cost.
+  loss adds about 1 ms of expected-delivery cost. The estimate halves every 5 s without new evidence,
+  so a link that stops carrying reliable traffic (and so gets no ACKs to clear it) is not penalised
+  for an old timeout forever.
 - **Liveness** (estimation): the smoothed gap between frames from known peers on the side. A chatty link
   (gap under 1 s) that goes quiet for 4 gaps (at least 250 ms), or two hop timeouts in a row,
-  is *suspect*: it keeps its traffic but each frame is also offered on the best healthy path. Quiet
+  is *suspect*: it keeps its traffic but each frame is also offered on the best healthy path (else
+  the best other live one), unless that path's modelled backlog exceeds 50 ms: an idle path's
+  peer is quiet too, and copies would only delay the backup path's own frames. Quiet
   for 16 gaps (at least 1.5 s) it is *down*: traffic moves off it and one probe copy per second
   goes over it. When it is heard again it keeps backup copies for 500 ms before carrying traffic
   alone. Links whose peers rarely talk are judged by discovery leases only.
@@ -199,13 +209,43 @@ arrivals: a burst fills the fast path first and only spills the frames that arri
 slow path, so a receiver consuming in order is not stalled behind the slow path. Light traffic stays
 on the lowest-latency path.
 
-- Urgent-class types (`set_type_scheduling_class(ty, -1)`) go on every live path, fastest first;
-  the receiver's duplicate filter keeps the first copy.
+- Urgent-class types (`set_type_scheduling_class(ty, -1)`) go on every path, live ones fastest
+  first, then any judged down (a path judged down may only be idle; an urgent frame never depends
+  on that judgement). The receiver's duplicate filter keeps the first copy; a copy arriving after
+  the filter has forgotten the ID (a slow path's backlog) is delivered again, so urgent handlers
+  must be idempotent, as ABORT is.
 - Ordered types keep one path while frames are in flight on it (hop reliable history or modelled
   backlog), since receivers order per link; they move once the old path has drained
   (estimation; otherwise the monotonic expected arrivals keep their order in the model).
-- Reliable types whose end-to-end receipt contract names their destinations keep the existing
-  policy of sending to every candidate path.
+- Frames whose end-to-end receipt contract names a single destination are scheduled like any
+  other over the sides reaching it (redundant paths to the same board); a contract naming several
+  destinations still goes to every candidate side, since the sides may lead to different boards.
+  Receipts and replays recover a loss; a copy of every frame on every path used to saturate the
+  slow path (with hop retransmits of the copies) and leave it backlogged when the fast path failed.
+- End-to-end replays of a single-destination frame, and the first send of an Ordered frame released
+  by its predecessor's receipt, take that destination's route plan at the time of sending: over
+  redundant paths the one the scheduler expects to deliver first *now* (with a backup copy while
+  it is suspect), not the side the destination was first recorded on. (They used to follow that
+  recorded side, which was simply the last discovered one: an Ordered stream over an umbilical and
+  a radio sent everything after its first frame over the radio, delivering 28 of 160 frames.) An
+  Ordered replay (no receipt within the retry interval) also keeps the recorded side, a second
+  path whenever the plan picks another, so the head of the stream does not spend its whole retry
+  budget on one dead path and fail the queued tail. Replays of a frame with several destinations
+  still go only toward those yet to confirm.
+- Ordered end-to-end delivery stays stop-and-wait (one frame of each Ordered type in flight from the
+  originating router, see the README): over redundant paths every frame now takes the fast path,
+  so its throughput is one frame per fast-path round trip, and during an outage one per round trip
+  of the surviving path.
+- The router orders its own queue (receipts and urgent frames first), not a driver's: a frame
+  handed to a side waits behind whatever that side's driver already holds. Declare slow links
+  (`set_side_link_estimate`): with an undeclared radio's rate unknown at start-up, the discovery
+  schema exchange can fill its driver for seconds, and with learned estimates the far router may
+  route its own traffic over the radio. Receipts then queue behind it there, and an Ordered head
+  can exhaust its retries during a failover.
+- A frame whose contract names only this router, which delivers it locally, is never forwarded. A
+  side "reaching" this router does so through another router on a redundant path, and forwarding
+  used to loop frames between the two paths until the duplicate filter had forgotten them, so the
+  receiver delivered them again seconds later.
 - `RouteSelectionMode::Failover` skips a side judged down (estimation) before its discovery lease
   expires.
   `Fanout` and `Weighted` are unchanged.

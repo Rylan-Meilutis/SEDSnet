@@ -190,8 +190,12 @@ impl Router {
                 let had_local_delivery =
                     had_local_handler || self.is_managed_variable_type(pkt.data_type());
 
-                let has_remote = self.should_route_remote(&item.data, item.src)?;
                 let targets_local = self.item_targets_local_sender(&item.data)?;
+                // A frame addressed to this router alone, which handles it,
+                // has arrived (see the packed branch below).
+                let has_remote =
+                    !(targets_local && had_local_handler && pkt.wire_target_senders().len() == 1)
+                        && self.should_route_remote(&item.data, item.src)?;
 
                 let has_packed_local = eps
                     .iter()
@@ -405,8 +409,15 @@ impl Router {
                 });
                 let had_local_delivery = had_local_handler || self.is_managed_variable_type(env.ty);
 
-                let has_remote = self.should_route_remote(&item.data, item.src)?;
                 let targets_local = self.item_targets_local_sender(&item.data)?;
+                // A frame addressed to this router alone, which handles it,
+                // has arrived. A side that "reaches" this router does so
+                // through another router on a redundant path: forwarding it
+                // there loops it between the paths until the duplicate filter
+                // has forgotten it, and it is delivered again.
+                let has_remote =
+                    !(targets_local && had_local_handler && env.target_senders.len() == 1)
+                        && self.should_route_remote(&item.data, item.src)?;
 
                 let mut local_delivery_error = None;
                 if targets_local {

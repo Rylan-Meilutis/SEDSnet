@@ -4,6 +4,10 @@ use super::*;
 
 /// Redundant paths whose router-held backlog selection counts.
 const MAX_SCHEDULED_SIDES: usize = 8;
+/// A suspect path's frames get no backup copy on a path whose modelled
+/// backlog is longer than this.
+#[cfg(feature = "path-estimation")]
+const MAX_BACKUP_BACKLOG_US: u64 = 50_000;
 /// Queued frames a scheduling decision inspects for router-held backlog.
 #[cfg(feature = "path-estimation")]
 const MAX_PINNED_SCAN: usize = 128;
@@ -441,23 +445,30 @@ impl Router {
         }
         sides.clear();
         let live = |row: &(u64, RouterSideId, LinkHealth)| row.2 != LinkHealth::Down;
-        let Some(best) = rows.iter().find(|row| live(row)) else {
-            // Every path looks down: keep the frame moving on the fastest.
-            sides.push(rows[0].1);
-            return sides;
-        };
         if hint.urgent() {
+            // Every path, live ones fastest first: a path judged down may
+            // only be idle, and an urgent frame must never depend on that.
+            #[cfg(feature = "path-estimation")]
+            for row in rows.iter().filter(|row| live(row)) {
+                sides.push(row.1);
+            }
             for row in rows.iter() {
-                if live(row) || Some(row.1) == probe {
+                if !cfg!(feature = "path-estimation") || !live(row) {
                     sides.push(row.1);
                 }
             }
             return sides;
         }
+        // Without estimation every side is live: the fastest.
         #[cfg(not(feature = "path-estimation"))]
-        sides.push(best.1);
+        sides.push(rows[0].1);
         #[cfg(feature = "path-estimation")]
         {
+            let Some(best) = rows.iter().find(|row| live(row)) else {
+                // Every path looks down: keep the frame moving on the fastest.
+                sides.push(rows[0].1);
+                return sides;
+            };
             let ordered = hint.ordered();
             let chosen = match ordered {
                 Some(ty) => self.sticky_ordered_path_locked(st, ty, best.1, rows, now_ms),
@@ -465,9 +476,22 @@ impl Router {
             };
             sides.push(chosen);
             let chosen_health = rows.iter().find(|row| row.1 == chosen).map(|row| row.2);
+            // The backup is the best healthy other path, else the best other
+            // live one: a path whose peer is merely quiet looks suspect too,
+            // and it still beats leaving the frame on a failing path alone.
+            // A backup path already backlogged is not loaded further: a
+            // quiet (idle) chosen path is usually fine, and copies there
+            // would only delay the backup path's own frames.
             if chosen_health != Some(LinkHealth::Healthy)
-                && let Some(backup) = rows.iter().find(|row| row.2 == LinkHealth::Healthy)
+                && let Some(backup) = rows
+                    .iter()
+                    .find(|row| row.2 == LinkHealth::Healthy)
+                    .or_else(|| rows.iter().find(|row| row.1 != chosen && live(row)))
                 && backup.1 != chosen
+                && st
+                    .adaptive_route_stats
+                    .get(&backup.1)
+                    .is_none_or(|stats| stats.backlog_us(now_ms) <= MAX_BACKUP_BACKLOG_US)
             {
                 sides.push(backup.1);
             }

@@ -49,12 +49,24 @@ struct PathEstimate {
     latency_samples: u32,
     /// Smoothed gap between received frames, ms (0: unknown).
     rx_gap_ms: u32,
-    /// Loss estimate, 1/1024 units.
+    /// Loss estimate, 1/1024 units, as of `loss_at_ms` (it halves every
+    /// `LOSS_HALF_LIFE_MS` without new evidence).
     loss: u16,
+    loss_at_ms: u64,
     /// Smoothed handed-over frame size, bytes.
     frame_bytes: u16,
     /// Consecutive hop retransmit timeouts without an ACK.
     hop_timeouts: u8,
+}
+
+#[cfg(feature = "path-estimation")]
+impl PathEstimate {
+    /// The loss estimate at `now_ms`, decayed since its last evidence.
+    #[inline]
+    fn loss_at(&self, now_ms: u64) -> u16 {
+        let halvings = now_ms.saturating_sub(self.loss_at_ms) / LOSS_HALF_LIFE_MS;
+        self.loss >> halvings.min(15)
+    }
 }
 
 /// Link health for selection. `Suspect` sides still carry traffic but each
@@ -90,6 +102,15 @@ const RECOVERY_HOLD_MS: u64 = 500;
 pub(super) const DOWN_PROBE_INTERVAL_MS: u64 = 1_000;
 /// Backlog beyond this is not modelled (a driver that never refuses).
 const MAX_BACKLOG_US: u64 = 30_000_000;
+/// A hop retry timer starts at most this long after the handoff, however
+/// deep the modelled backlog (a rate estimated too low cannot hold a lost
+/// frame's retransmit for long).
+#[cfg(feature = "path-estimation")]
+const MAX_DEPARTURE_WAIT_MS: u64 = 5_000;
+/// Loss evidence halves this often without new evidence: a link that stops
+/// carrying reliable traffic gets no ACKs to clear an old estimate with.
+#[cfg(feature = "path-estimation")]
+const LOSS_HALF_LIFE_MS: u64 = 5_000;
 /// Refusals further apart than this end a saturation episode.
 #[cfg(feature = "path-estimation")]
 const REFUSAL_CLOCK_MS: u64 = 500;
@@ -302,7 +323,9 @@ impl AdaptiveRouteStats {
         }
         est.latency_samples = est.latency_samples.saturating_add(1);
         est.hop_timeouts = 0;
+        est.loss = est.loss_at(now_ms);
         est.loss -= est.loss / 16;
+        est.loss_at_ms = now_ms;
     }
 
     /// A hop retransmit timeout on this side. While modelled frames are
@@ -313,7 +336,9 @@ impl AdaptiveRouteStats {
             return;
         }
         let est = &mut self.est;
+        est.loss = est.loss_at(now_ms);
         est.loss += (1024 - est.loss) / 16;
+        est.loss_at_ms = now_ms;
         est.hop_timeouts = est.hop_timeouts.saturating_add(1);
     }
 
@@ -364,6 +389,24 @@ impl AdaptiveRouteStats {
         LinkHealth::Healthy
     }
 
+    /// When a `bytes` frame handed over now finishes serializing, ms: after
+    /// the modelled backlog (bounded to `MAX_DEPARTURE_WAIT_MS`).
+    #[cfg(feature = "path-estimation")]
+    pub(super) fn departure_ms(&self, bytes: u64, now_ms: u64) -> u64 {
+        let now_us = now_ms.wrapping_mul(1_000);
+        let done_us = self
+            .free_at_us
+            .max(now_us)
+            .wrapping_add(self.serialization_us(bytes));
+        now_ms + (done_us.wrapping_sub(now_us) / 1_000).min(MAX_DEPARTURE_WAIT_MS)
+    }
+
+    /// How long frames already handed to the side take to serialize, us.
+    #[cfg(feature = "path-estimation")]
+    pub(super) fn backlog_us(&self, now_ms: u64) -> u64 {
+        self.free_at_us.saturating_sub(now_ms.saturating_mul(1_000))
+    }
+
     /// Frames handed to the side may still be on their way.
     #[cfg(feature = "path-estimation")]
     pub(super) fn in_flight(&self, now_ms: u64) -> bool {
@@ -387,9 +430,9 @@ impl AdaptiveRouteStats {
     }
 
     #[inline]
-    fn loss(&self) -> u16 {
+    fn loss(&self, _now_ms: u64) -> u16 {
         #[cfg(feature = "path-estimation")]
-        return self.est.loss;
+        return self.est.loss_at(_now_ms);
         #[cfg(not(feature = "path-estimation"))]
         0
     }
@@ -406,7 +449,7 @@ impl AdaptiveRouteStats {
             .max(now_us)
             .wrapping_add(self.serialization_us(bytes.wrapping_add(pinned)))
             .wrapping_add(u64::from(self.latency_us));
-        eta.wrapping_add((u64::from(self.loss()) * 1_000_000) >> 10)
+        eta.wrapping_add((u64::from(self.loss(now_ms)) * 1_000_000) >> 10)
     }
 
     #[inline]
@@ -445,7 +488,7 @@ impl AdaptiveRouteStats {
             capacity_source: self.rate_source,
             latency_us: u64::from(self.latency_us),
             latency_samples,
-            loss_per_1024: self.loss(),
+            loss_per_1024: self.loss(now_ms),
             backlog_us: self.free_at_us.saturating_sub(now_ms.saturating_mul(1_000)),
             rx_gap_ms,
             last_rx_ms,

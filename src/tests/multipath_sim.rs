@@ -756,6 +756,89 @@ report_cases! {
     decl_urgent_ord_failover: "urgent-ord-failover", Ordered, true;
 }
 
+/// Regressions over the two-path simulation, each in its own process (see
+/// `isolated`).
+mod regressions {
+    use super::*;
+
+    /// Ordered bursts over an umbilical and a radio: every frame arrives, in
+    /// order, once, over the fast path (the stream used to pin its released
+    /// frames and replays to the radio and deliver 28 of 160).
+    #[test]
+    fn ordered_bursts_over_two_paths_arrive_in_order_at_fast_path_latency() {
+        isolated(
+            "regressions::ordered_bursts_over_two_paths_arrive_in_order_at_fast_path_latency",
+            || {
+                for declare in [false, true] {
+                    let tag = format!("REG_ORD_BURST_{declare}");
+                    let m = scenario_burst4(crate::ReliableMode::Ordered, &tag, declare);
+                    assert_eq!(m.delivered, m.published, "{m:?}");
+                    assert_eq!((m.out_of_order, m.duplicates), (0, 0), "{m:?}");
+                    assert!(m.p95_ms <= 100, "{m:?}");
+                    assert_eq!(m.slow_frames, 0, "{m:?}");
+                }
+            },
+        );
+    }
+
+    /// The fast path dies for 3 s under an Ordered stream (declared links):
+    /// nothing is lost (the stream used to exhaust its retries on the dead
+    /// path and drop its queued tail), nothing is reordered, and nothing is
+    /// delivered twice (a frame addressed to the receiver used to be
+    /// forwarded back over the other path and return after the duplicate
+    /// filter forgot it).
+    #[test]
+    fn ordered_failover_delivers_everything_once_in_order() {
+        isolated(
+            "regressions::ordered_failover_delivers_everything_once_in_order",
+            || {
+                let (all, after) =
+                    scenario_failover(crate::ReliableMode::Ordered, "REG_ORD_FAIL", true);
+                assert_eq!(all.delivered, all.published, "{all:?}");
+                assert_eq!((all.out_of_order, all.duplicates), (0, 0), "{all:?}");
+                // Back on the fast path once it has drained the backlog.
+                assert!(after.p50_ms <= 20, "{after:?}");
+            },
+        );
+    }
+
+    /// Unordered failover with declared links: the radio is not saturated by
+    /// copies of every frame or by stale backlog, so the stream recovers fast
+    /// (p95 used to be 3.4 s with an 816 ms mean head-of-line stall).
+    #[test]
+    fn unordered_failover_with_declared_links_recovers_quickly() {
+        isolated(
+            "regressions::unordered_failover_with_declared_links_recovers_quickly",
+            || {
+                let (all, _) =
+                    scenario_failover(crate::ReliableMode::Unordered, "REG_UNORD_FAIL", true);
+                assert_eq!(all.delivered, all.published, "{all:?}");
+                assert!(all.p95_ms <= 2_000, "{all:?}");
+                assert!(all.hol_mean_ms <= 200.0, "{all:?}");
+            },
+        );
+    }
+
+    /// Urgent commands keep the lowest latency while an Ordered stream bursts
+    /// and the fast path fails and returns (declared links).
+    #[test]
+    fn urgent_frames_stay_fast_under_ordered_failover_load() {
+        isolated(
+            "regressions::urgent_frames_stay_fast_under_ordered_failover_load",
+            || {
+                let (urgent, stream) = scenario_urgent_ordered_failover("REG_URGENT_ORD", true);
+                assert_eq!(urgent.delivered, urgent.published, "{urgent:?}");
+                // Radio: 60 ms propagation plus one frame of serialization and
+                // a little driver backlog; the umbilical: a few ms.
+                assert!(urgent.max_ms <= 150, "{urgent:?}");
+                assert!(urgent.p50_ms <= 20, "{urgent:?}");
+                assert_eq!(stream.delivered, stream.published, "{stream:?}");
+                assert_eq!((stream.out_of_order, stream.duplicates), (0, 0));
+            },
+        );
+    }
+}
+
 /// Reliable traffic over both links teaches the sender each link's one-way
 /// latency from hop ACKs and the far board's latency from its receipts.
 #[test]

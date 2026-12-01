@@ -49,6 +49,18 @@ impl Router {
         let ordered = matches!(reliable_mode(ty), crate::ReliableMode::Ordered);
         let completed_at = result.is_ok().then(|| self.clock.now_ms());
         let mut state = self.state.lock();
+        // The retry timer and the round-trip sample start when the frame is
+        // expected to leave the wire, not when the driver queued it: behind
+        // a modelled backlog on a slow link, a handoff-based timer re-sends
+        // frames still waiting to go out (a retransmit storm) and counts the
+        // queueing as latency.
+        #[cfg(feature = "path-estimation")]
+        let completed_at = completed_at.map(|now| {
+            state
+                .adaptive_route_stats
+                .get(&side)
+                .map_or(now, |stats| stats.departure_ms(bytes.len() as u64, now))
+        });
         let Some(stream) = state.reliable_tx.get_mut(&Self::reliable_key(side, ty)) else {
             return Ok(());
         };

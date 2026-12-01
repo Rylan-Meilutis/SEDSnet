@@ -483,9 +483,9 @@ impl Router {
     pub(super) fn end_to_end_retransmit_sides(
         &self,
         packet_id: u64,
-    ) -> Option<(RouterItem, Vec<RouterSideId>)> {
+    ) -> Option<(RouterItem, Vec<RouterSideId>, bool)> {
         let mut st = self.state.lock();
-        let (data, tracked_destinations, mut sides) = {
+        let (data, tracked_destinations, mut sides, stuck_head) = {
             let sent = st.end_to_end_reliable_tx.get_mut(&packet_id)?;
             #[cfg(feature = "std")]
             if reliable_trace_enabled() {
@@ -500,14 +500,34 @@ impl Router {
             let data = sent.data.clone();
             let tracked_destinations = sent.tracked_destinations;
             let sides: Vec<RouterSideId> = sent.pending_destinations.values().copied().collect();
-            (data, tracked_destinations, sides)
+            // An Ordered frame re-sent for want of a receipt holds its stream.
+            let stuck_head = sent.retries != 0 && sent.ordered_type.is_some();
+            (data, tracked_destinations, sides, stuck_head)
         };
         if tracked_destinations && sides.is_empty() {
             st.end_to_end_reliable_tx.remove(&packet_id);
             return None;
         }
-        crate::small_sort::sort(&mut sides);
-        sides.dedup();
-        Some((data, sides))
+        // A frame frozen to one destination takes that destination's route
+        // plan now (`plan`): over redundant paths, the one the scheduler
+        // expects to deliver first, not the side the destination was first
+        // recorded on (the last discovered one, which a replay or a released
+        // Ordered successor used to be pinned to however slow or dead it
+        // was). An Ordered replay keeps the recorded side too: a second path
+        // when the plan picks another, so the head of the stream does not
+        // spend its retry budget on one dead path and fail the queued tail.
+        let plan = if let [_] = sides[..]
+            && Self::frozen_owner_count(&data) == 1
+        {
+            if !stuck_head {
+                sides.clear();
+            }
+            true
+        } else {
+            crate::small_sort::sort(&mut sides);
+            sides.dedup();
+            sides.is_empty()
+        };
+        Some((data, sides, plan))
     }
 }
