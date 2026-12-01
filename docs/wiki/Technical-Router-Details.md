@@ -190,7 +190,9 @@ per-frame division or queue scan, and less flash than the previous adaptive bala
 - **Hop retry timer** (estimation): a hop-reliable frame's retransmit interval also starts at its
   modelled departure. A large frame behind a backlog on a slow link (a 1.7 KB schema frame takes
   0.7 s on a 2.4 kB/s radio) is no longer re-sent while it is still waiting to go out, which used to
-  saturate the radio with copies for many seconds.
+  saturate the radio with copies for many seconds. The retry window (8 retries) grows by the same
+  amount per attempt, so an Ordered hop stream gives up and resynchronises only after an outage
+  that long (about 3 s rather than 2 s for a 2.8 KB schema frame on a 16 kB/s link).
 - **Loss** (estimation): hop retransmit timeouts that are not explained by modelled queueing; each 1/1024 of
   loss adds about 1 ms of expected-delivery cost. The estimate halves every 5 s without new evidence,
   so a link that stops carrying reliable traffic (and so gets no ACKs to clear it) is not penalised

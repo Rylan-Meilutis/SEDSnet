@@ -67,11 +67,15 @@ impl SoakLinkPolicy {
             self.planned_disconnects += 1;
         }
         // Only the Gateway's replies to the station are lost, for longer
-        // than the hop retry window (8 retries, about 2 s): the Gateway's
-        // Ordered Schema stream to the station gives up on its frames and
-        // must resynchronise once the link returns.
+        // than the hop retry window: the station's Ordered Schema frames
+        // reach the Gateway but their ACKs do not, so that stream gives up
+        // on its frames and must resynchronise once the link returns. The
+        // window is 8 retries 200 ms apart, each timer started when the
+        // frame is modelled to have left the wire (path-estimation): about
+        // 3 s for a 2.8 KB Schema frame, 4 s at this 250 ms tick. 6 s
+        // clears it with margin.
         if tick == SOAK_REPLY_OUTAGE_TICK {
-            self.down_until_tick[1] = tick + 15;
+            self.down_until_tick[1] = tick + 24;
             self.planned_disconnects += 1;
         }
         // Random outages last 3-11 ticks (0.75-2.75 s): some outlast the

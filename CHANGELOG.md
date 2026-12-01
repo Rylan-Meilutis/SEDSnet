@@ -220,6 +220,11 @@ the two-path simulation (`multipath_sim::report`, declared links unless noted):
   modelled departure instead of its handoff to the driver (at most 5 s later). A 1.7 KB schema
   frame behind a backlog on a 2.4 kB/s radio was re-sent every 200 ms while still queued, keeping
   the radio saturated through start-up and holding later traffic behind a stale backlog.
+  A hop's retry window (8 retries) therefore also grows by each attempt's modelled
+  serialization and backlog: about 3 s instead of 2 s for a 2.8 KB schema frame on a
+  16 kB/s link, so an Ordered hop stream gives up (and resynchronises) only after a
+  correspondingly longer outage. The churn soak's planned reply outage is 6 s (was 3.75 s)
+  so it still outlasts that window.
 - With `path-estimation`, loss evidence halves every 5 s without new evidence (an idle link got
   no ACKs to clear an old timeout); a suspect path's backup copy goes on the best healthy path,
   else the best other live one, but not onto a path already backlogged more than 50 ms.
