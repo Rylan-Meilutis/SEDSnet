@@ -193,6 +193,35 @@ def consume(rows, sink: int, types: dict[str, int], keys: dict[int, bytes], chec
     seds.crypto_register_software_key(key_id, keys[key_id])
 
 
+def fec_vectors(rows, check: Check) -> None:
+    """Regenerate each fec row's repairs with FecEncoder, then lose every source
+    (and every pair when r >= 2) and rebuild it with FecDecoder."""
+    from itertools import combinations
+    for row in rows:
+        if row[0] != "fec":
+            continue
+        k, r, mtu = int(row[1]), int(row[2]), int(row[3])
+        sources = [unhex(f) for f in row[4].split(",")]
+        enc = seds.FecEncoder(k, r)
+        for frame in sources:
+            enc.protect(frame)
+        repairs = enc.emit_repairs(mtu)
+        check.eq(f"fec {k} {r} {mtu}", ",".join(b.hex() for b in repairs), row[5])
+        patterns = [(i,) for i in range(len(sources))]
+        if r >= 2:
+            patterns += list(combinations(range(len(sources)), 2))
+        for lost in patterns:
+            dec = seds.FecDecoder()
+            for i, frame in enumerate(sources):
+                if i not in lost:
+                    dec.accept_source(frame)
+            rebuilt = []
+            for repair in repairs:
+                rebuilt += dec.accept_repair(repair)
+            check.eq(f"fec {k} {r} {mtu} lost {lost}", sorted(rebuilt),
+                     sorted(sources[i] for i in lost))
+
+
 def main(argv: list[str]) -> int:
     path = Path(argv[1]) if len(argv) > 1 else Path(__file__).resolve().parents[1] / "fixtures" / "cross_binding_vectors.txt"
     rows = load(path)
@@ -203,6 +232,7 @@ def main(argv: list[str]) -> int:
     keys = register_keys(rows)
     generate(rows, sink, types, check)
     consume(rows, sink, types, keys, check)
+    fec_vectors(rows, check)
     seds.crypto_clear_software_keys()
     for failure in check.failures:
         print(f"python cross-binding: {failure}", file=sys.stderr)

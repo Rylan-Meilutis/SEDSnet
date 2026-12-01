@@ -182,7 +182,25 @@ fn generate_embedded_schema(schema_path: &Path, output_path: &Path) {
     fs::write(output_path, generated).expect("write generated embedded schema");
 }
 
+/// Packet FEC build shape: `sedsnet_fec_rx` when the build decodes repairs
+/// (`fec`, `fec-xor` or `fec-decode-xor`), `sedsnet_fec_xor` when it solves
+/// only row 0 (`fec-xor`, or `fec-decode-xor` without `fec`). Sending stays
+/// `feature = "fec"`.
+fn emit_fec_cfgs() {
+    println!("cargo:rustc-check-cfg=cfg(sedsnet_fec_rx)");
+    println!("cargo:rustc-check-cfg=cfg(sedsnet_fec_xor)");
+    let on = |name: &str| std::env::var_os(format!("CARGO_FEATURE_{name}")).is_some();
+    let (full, xor, decode_xor) = (on("FEC"), on("FEC_XOR"), on("FEC_DECODE_XOR"));
+    if full || decode_xor {
+        println!("cargo:rustc-cfg=sedsnet_fec_rx");
+    }
+    if xor || (decode_xor && !full) {
+        println!("cargo:rustc-cfg=sedsnet_fec_xor");
+    }
+}
+
 fn main() {
+    emit_fec_cfgs();
     println!("cargo:rustc-check-cfg=cfg(sedsnet_has_telemetry_config_json)");
     println!("cargo:rerun-if-changed=telemetry_config.json");
     println!("cargo:rerun-if-changed=src/schema_identity.rs");

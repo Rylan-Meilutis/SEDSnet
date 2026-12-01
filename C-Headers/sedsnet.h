@@ -148,6 +148,13 @@ typedef enum SedsLinkCapabilityFlags {
   SEDS_LINK_CAPABILITY_CRYPTO = 0x00000008U,
   SEDS_LINK_CAPABILITY_END_TO_END_RELIABILITY = 0x00000010U,
   SEDS_LINK_CAPABILITY_OMIT_UNCHANGED_TIMESTAMPS = 0x00000020U,
+  SEDS_LINK_CAPABILITY_PAYLOAD_COMPRESSION = 0x00000040U,
+  /* The side sends FEC repair frames (SEDSnet 9.0); receivers arm early.
+   * Not set by a side on the AUTO default (repairs off until loss is seen). */
+  SEDS_LINK_CAPABILITY_FEC = 0x00000080U,
+  /* The side decodes FEC repairs (any FEC build, decode-only included); an
+   * AUTO side sends repairs or probes only to a single peer that sets it. */
+  SEDS_LINK_CAPABILITY_FEC_DECODE = 0x00000100U,
 } SedsLinkCapabilityFlags;
 
 /* ======================================================================== */
@@ -687,6 +694,19 @@ typedef struct SedsTimeSyncStatus {
 } SedsTimeSyncStatus;
 
 /**
+ * @brief Mix board entropy into the boot epoch of routers created afterwards
+ * (SEDSnet 9).
+ *
+ * Every reliable frame a router originates carries its boot epoch and an
+ * origin sequence; receivers suppress duplicates per source with them and
+ * treat a new epoch as a restart of that source. Host builds draw the epoch
+ * from the OS; embedded boards should call this before creating routers with
+ * a hardware RNG value, ADC noise or a boot counter kept in flash, so a
+ * reboot always gets a new epoch.
+ */
+void seds_set_boot_entropy(uint32_t entropy);
+
+/**
  * @brief Install a microsecond clock for all C-created routers (SEDSnet 5).
  *
  * Must use the same epoch as each router's millisecond now callback (e.g.
@@ -1042,8 +1062,26 @@ int32_t seds_router_export_runtime_stats_len(SedsRouter * r);
  * This includes per-side traffic, retry/failure counters, adaptive link estimates,
  * route policy state, queue usage, and discovery runtime state.
  * Use `seds_router_export_runtime_stats_len()` to size the destination buffer.
+ * The stats are live (rates, deadlines and link health are read from the
+ * clock), so they can be longer than the length call reported: if `buf_len`
+ * is too small the call writes a truncated, NUL-terminated string and returns
+ * the required size (positive, including the NUL) instead of `SEDS_OK`; size
+ * the buffer again and retry (or allocate some slack up front).
  */
 SedsResult seds_router_export_runtime_stats(SedsRouter * r, char * buf, size_t buf_len);
+
+/** @brief Required buffer length (with NUL) for the per-board path estimates JSON. */
+int32_t seds_router_export_destination_paths_len(SedsRouter * r);
+
+/**
+ * @brief Export per-board path estimates as a JSON array.
+ *
+ * Each row is one board (sender hash, sender id when known) over one first-hop
+ * side: one-way latency learned from end-to-end receipts and time-sync
+ * exchanges, sample count, and the first hop's capacity estimate. Hosted
+ * builds track these; embedded builds return `[]`.
+ */
+SedsResult seds_router_export_destination_paths(SedsRouter * r, char * buf, size_t buf_len);
 
 /** Allocation-free delivery summary. Flags: queued=1, waiting=2, proxy=4,
  * tracked owners=8. pending_count may exceed the four copied owner hashes. */
@@ -1125,6 +1163,131 @@ int32_t seds_frame_priority(const uint8_t *frame, size_t len);
  * return refuses that frame only. Returns how many frames `each` accepted, or a negative
  * status for a malformed bundle. */
 int32_t seds_compact_bundle_unpack(const uint8_t *bundle, size_t len, SedsTransmitFn each, void *user);
+#endif
+/* Packet FEC (SEDSnet 9.0). A side sends r repair frames after every block
+ * of k frames it sends; a receiver rebuilds up to r lost frames per block.
+ * Protected frames are unchanged; repairs are new frames (first byte 0x68,
+ * or 0x69 for pieces of a repair split to the side's max_frame_bytes).
+ * Receiving needs no setting. Hop by hop: a relay rebuilds on ingress and
+ * re-protects on egress; repairs are never forwarded. Hop-reliable
+ * retransmissions are not protected.
+ *
+ * Every side defaults to SEDS_FEC_PARAMS_AUTO_INIT: adaptive repairs sized
+ * for the link (seds_fec_params_for_link), off until the measured loss
+ * reaches 3 %, sent only to a single hop-local peer that decodes them; a
+ * clean link carries at most one probe repair per 8 blocks and per second.
+ * Off switches: per side seds_router_set_side_fec(r, side, NULL), per router
+ * seds_router_set_fec_enabled(r, false), per build: no FEC feature.
+ *
+ * SEDS_ENABLE_FEC_DECODE: the library decodes repairs (Cargo `fec`,
+ * `fec-xor` or `fec-decode-xor`; CMake SEDSNET_FEC, SEDSNET_FEC_XOR or
+ * SEDSNET_FEC_DECODE_XOR; host builds always). SEDS_ENABLE_FEC: it also
+ * sends them (not with SEDSNET_FEC_DECODE_XOR alone). The CMake interface
+ * defines both from the options. */
+#if (defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC) || \
+    (defined(SEDS_ENABLE_FEC_DECODE) && SEDS_ENABLE_FEC_DECODE)
+#define SEDS_FEC_REPAIR_MARKER 0x68U
+#define SEDS_FEC_REPAIR_PIECE_MARKER 0x69U
+#define SEDS_FEC_MAX_K 32U
+#define SEDS_FEC_WIRE_MAX_R 4U
+#define SEDS_FEC_MAX_WINDOW 48U
+#define SEDS_FEC_LOSS_UNKNOWN 0xFFFFU
+/* Adaptive senders with repairs off probe at most once per this many blocks
+ * and this many milliseconds. */
+#define SEDS_FEC_PROBE_BLOCKS 8U
+#define SEDS_FEC_PROBE_INTERVAL_MS 1000U
+/* k: frames per block (1..32; 0 with r > 0 = AUTO, chosen for the link),
+ * r: repairs per block (0..seds_fec_max_repairs()), window: smallest
+ * receive window (0 = automatic), adaptive: follow the measured loss (none
+ * below 2 %, one more above 15 %), flush_ms: close a partial block after
+ * this long (0 = only when full). */
+typedef struct SedsFecParams {
+  uint8_t k;
+  uint8_t r;
+  uint8_t window;
+  bool adaptive;
+  uint32_t flush_ms;
+} SedsFecParams;
+/* Initialisers: `SedsFecParams p = SEDS_FEC_PARAMS_RADIO_INIT;`. */
+#define SEDS_FEC_PARAMS_OFF_INIT {0U, 0U, 0U, false, 0U}
+#define SEDS_FEC_PARAMS_AUTO_INIT {0U, 1U, 0U, true, 0U}
+#define SEDS_FEC_PARAMS_RADIO_INIT {2U, 1U, 0U, true, 400U}
+/* loss_permille is SEDS_FEC_LOSS_UNKNOWN until measured. */
+typedef struct SedsFecStats {
+  uint32_t protected_frames;
+  uint32_t repair_frames_sent;
+  uint32_t repair_bytes_sent;
+  uint32_t repair_frames_received;
+  uint32_t recovered_frames;
+  uint32_t unrecoverable_blocks;
+  uint16_t loss_permille;
+  uint8_t active_repairs;
+} SedsFecStats;
+typedef struct SedsFecDecoder SedsFecDecoder;
+/* Largest r this build sends and solves: 1 with fec-xor or
+ * fec-decode-xor, else 4. */
+int32_t seds_fec_max_repairs(void);
+/* 1 when bytes is a repair frame or piece, else 0. */
+int32_t seds_fec_is_repair(const uint8_t *bytes, size_t len);
+/* Repairs an adaptive sender uses next; loss_permille < 0 = unknown. */
+int32_t seds_fec_adapt_repairs(uint8_t base, uint8_t current, int32_t loss_permille);
+/* The AUTO parameters of a link: max_frame_bytes 0 = no limit (UART, IP):
+ * k = 16, r = 1, flush 100 ms, adaptive; CAN FD 64 B: the same (a repair is
+ * two frames); 29..52 B: smaller k; under 29 B (classic CAN): off;
+ * compact_bundle (radio): SEDS_FEC_PARAMS_RADIO_INIT. */
+int32_t seds_fec_params_for_link(size_t max_frame_bytes, bool compact_bundle, SedsFecParams *out);
+int32_t seds_router_fec_side_stats(SedsRouter *r, uint32_t side_id, SedsFecStats *out);
+int32_t seds_relay_fec_side_stats(SedsRelay *r, uint32_t side_id, SedsFecStats *out);
+/* Standalone decoder: record every source frame whose CRC checked, pass
+ * every repair; accept_repair returns how many frames it rebuilt (each
+ * CRC-checked, handed to out). */
+SedsFecDecoder *seds_fec_decoder_new(uint8_t window);
+void seds_fec_decoder_free(SedsFecDecoder *dec);
+int32_t seds_fec_decoder_accept_source(SedsFecDecoder *dec, const uint8_t *frame, size_t len);
+int32_t seds_fec_decoder_accept_repair(SedsFecDecoder *dec, const uint8_t *bytes, size_t len,
+                                       SedsTransmitFn out, void *user);
+int32_t seds_fec_decoder_stats(const SedsFecDecoder *dec, SedsFecStats *out);
+#endif
+#if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC
+typedef struct SedsFecEncoder SedsFecEncoder;
+/* Router-wide off switch for sending repairs (on by default); receiving is
+ * unaffected. seds_router_fec_enabled returns 1 or 0. */
+int32_t seds_router_set_fec_enabled(SedsRouter *r, bool enabled);
+int32_t seds_router_fec_enabled(const SedsRouter *r);
+int32_t seds_relay_set_fec_enabled(SedsRelay *r, bool enabled);
+int32_t seds_relay_fec_enabled(const SedsRelay *r);
+/* Set the repairs a side sends (params NULL = off; AUTO restores the
+ * default). SEDS_BAD_ARG for an unknown side or parameters this build
+ * cannot send. side_fec reports the parameters set (AUTO unless changed). */
+int32_t seds_router_set_side_fec(SedsRouter *r, uint32_t side_id, const SedsFecParams *params);
+int32_t seds_router_side_fec(SedsRouter *r, uint32_t side_id, SedsFecParams *out);
+/* Measured loss for an adaptive side (per mille); negative clears it. */
+int32_t seds_router_set_side_fec_loss_hint(SedsRouter *r, uint32_t side_id, int32_t loss_permille);
+/* Compact-bundle writers: protect each frame written to the side (a bundle)
+ * and send the repairs `emit` receives right after it; at the end of the
+ * turn call seds_router_fec_flush_side (force = true closes the block). */
+int32_t seds_router_fec_protect_frame(SedsRouter *r, uint32_t side_id, const uint8_t *frame,
+                                      size_t len, SedsTransmitFn emit, void *user);
+int32_t seds_router_fec_flush_side(SedsRouter *r, uint32_t side_id, bool force,
+                                   SedsTransmitFn emit, void *user);
+int32_t seds_relay_set_side_fec(SedsRelay *r, uint32_t side_id, const SedsFecParams *params);
+int32_t seds_relay_side_fec(SedsRelay *r, uint32_t side_id, SedsFecParams *out);
+int32_t seds_relay_set_side_fec_loss_hint(SedsRelay *r, uint32_t side_id, int32_t loss_permille);
+int32_t seds_relay_fec_protect_frame(SedsRelay *r, uint32_t side_id, const uint8_t *frame,
+                                     size_t len, SedsTransmitFn emit, void *user);
+int32_t seds_relay_fec_flush_side(SedsRelay *r, uint32_t side_id, bool force,
+                                  SedsTransmitFn emit, void *user);
+/* Standalone encoder: NULL for invalid params. protect returns 1 when the
+ * block is full (emit now), 0 otherwise; emit_repairs splits repairs into
+ * pieces of at most max_frame bytes (0 = whole) and returns the frames sent.
+ * An adaptive encoder with repairs off probes only when now_ms advances. */
+SedsFecEncoder *seds_fec_encoder_new(const SedsFecParams *params);
+void seds_fec_encoder_free(SedsFecEncoder *enc);
+int32_t seds_fec_encoder_protect(SedsFecEncoder *enc, const uint8_t *frame, size_t len, uint64_t now_ms);
+int32_t seds_fec_encoder_due(SedsFecEncoder *enc, uint64_t now_ms);
+int32_t seds_fec_encoder_emit_repairs(SedsFecEncoder *enc, size_t max_frame, SedsTransmitFn emit, void *user);
+int32_t seds_fec_encoder_set_active_repairs(SedsFecEncoder *enc, uint8_t r);
+int32_t seds_fec_encoder_stats(const SedsFecEncoder *enc, SedsFecStats *out);
 #endif
 /* Allocation-free versioned queue accounting; required word count is16. */
 int32_t seds_router_copy_queue_counters(SedsRouter *r, uint32_t *words, size_t capacity);
@@ -1378,6 +1541,20 @@ SedsResult seds_router_note_side_link_probe_sample(SedsRouter * r,
                                                    int32_t side_id,
                                                    size_t bytes,
                                                    uint64_t duration_ms);
+
+/**
+ * @brief Declare a router side's link for path scheduling.
+ *
+ * @p rate_bps is the side's serialization rate in bytes per second and
+ * @p latency_us its one-way latency in microseconds; either may be 0 to leave
+ * it to learning. Among redundant discovered paths each frame goes where it is
+ * expected to arrive first (backlog + serialization + latency); measurement
+ * keeps refining both values.
+ */
+SedsResult seds_router_set_side_link_estimate(SedsRouter * r,
+                                              int32_t side_id,
+                                              uint64_t rate_bps,
+                                              uint32_t latency_us);
 
 /**
  * @brief Override whether traffic from @p src_side_id may be routed to @p dst_side_id.
@@ -1804,8 +1981,19 @@ int32_t seds_relay_export_runtime_stats_len(SedsRelay * r);
  * This includes per-side traffic, retry/failure counters, adaptive link estimates,
  * route policy state, queue usage, and discovery runtime state.
  * Use `seds_relay_export_runtime_stats_len()` to size the destination buffer.
+ * The stats are live (rates, deadlines and link health are read from the
+ * clock), so they can be longer than the length call reported: if `buf_len`
+ * is too small the call writes a truncated, NUL-terminated string and returns
+ * the required size (positive, including the NUL) instead of `SEDS_OK`; size
+ * the buffer again and retry (or allocate some slack up front).
  */
 SedsResult seds_relay_export_runtime_stats(SedsRelay * r, char * buf, size_t buf_len);
+
+/** @brief Required buffer length (with NUL) for the relay per-board path estimates JSON. */
+int32_t seds_relay_export_destination_paths_len(SedsRelay * r);
+
+/** @brief Export relay per-board path estimates as JSON (see seds_router_export_destination_paths). */
+SedsResult seds_relay_export_destination_paths(SedsRelay * r, char * buf, size_t buf_len);
 
 /** @brief Return required buffer length for relay memory-layout JSON. */
 int32_t seds_relay_export_memory_layout_len(SedsRelay * r);
@@ -1925,6 +2113,11 @@ SedsResult seds_relay_note_side_link_probe_sample(SedsRelay * r,
                                                   int32_t side_id,
                                                   size_t bytes,
                                                   uint64_t duration_ms);
+/** @brief Declare a relay side's link (bytes/s, one-way us; 0 = learn). See seds_router_set_side_link_estimate. */
+SedsResult seds_relay_set_side_link_estimate(SedsRelay * r,
+                                             int32_t side_id,
+                                             uint64_t rate_bps,
+                                             uint32_t latency_us);
 /** @brief Allow or block routing from @p src_side_id toward @p dst_side_id (-1 => locally-originated relay TX). */
 SedsResult seds_relay_set_route(SedsRelay * r, int32_t src_side_id, int32_t dst_side_id, bool enabled);
 /** @brief Clear a route override so the relay falls back to its default routing behavior. */

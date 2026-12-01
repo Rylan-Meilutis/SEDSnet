@@ -211,7 +211,12 @@ impl Router {
             self.remember_managed_variable_packet(pkt, src.is_none())?;
         }
         if !ignore_local {
-            if self.is_duplicate_pkt(data)? {
+            let duplicate = if src.is_none() {
+                self.is_duplicate_local_pkt(data)?
+            } else {
+                self.is_duplicate_pkt(data)?
+            };
+            if duplicate {
                 return Ok(None);
             }
             let suppress_local = is_internal_control_type(ty);

@@ -238,13 +238,34 @@ Useful controls:
 
 Use `None` for `src_side_id` when controlling locally-originated traffic.
 
+## Packet FEC
+
+Python builds include FEC, on by default: every side starts on `sedsnet.FEC_PARAMS_AUTO`
+(adaptive, sized for the link, repairs off until the measured loss reaches 3 %, sent only to a
+single hop-local peer that decodes them). Change a side with `set_side_fec(side, k, r,
+flush_ms=0, window=0, adaptive=False)`; receiving needs no setting:
+
+```python
+router.set_side_fec(radio, **sedsnet.FEC_PARAMS_RADIO)   # k 2, r 1, 400 ms, adaptive
+router.set_side_fec(rig, **sedsnet.FEC_PARAMS_OFF)       # this side never sends repairs
+router.set_fec_enabled(False)                            # or: no side of this router does
+print(router.fec_side_stats(radio))
+```
+
+Bundle writers call `router.fec_protect_frame(side, bundle)` and `router.fec_flush_side(side)`
+and send the returned repairs. `sedsnet.FecEncoder` / `sedsnet.FecDecoder` are the standalone
+codec. See [Packet-FEC](Packet-FEC).
+
 ## Discovery and reliability
 
 Discovery is always built in:
 
 - routers and relays learn endpoint reachability per side
 - discovery also propagates a transitive router graph, not just flattened endpoint sets
-- normal traffic defaults to adaptive discovered-path load balancing
+- normal traffic goes, frame by frame, on the discovered path with the earliest expected delivery
+  (backlog, rate and latency per side); declare a link with
+  `router.set_side_link_estimate(side_id, rate_bps, latency_us)` and read the estimates from
+  `export_runtime_stats()["sides"][i]["adaptive"]` and `router.export_destination_paths()`
 - reliable traffic still fans out across all known discovered candidates
 - topology changes send an immediate address update and a bounded three-send
   added/changed/removed node delta, while full graph snapshots are reserved for bootstrap and

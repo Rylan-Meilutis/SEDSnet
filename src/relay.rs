@@ -111,6 +111,16 @@ impl Relay {
             .note_side_link_probe_sample(side, bytes, duration_ms)
     }
 
+    /// See [`Router::set_side_link_estimate`].
+    pub fn set_side_link_estimate(
+        &self,
+        side: RelaySideId,
+        rate_bps: u64,
+        latency_us: u32,
+    ) -> TelemetryResult<()> {
+        self.core.set_side_link_estimate(side, rate_bps, latency_us)
+    }
+
     pub fn add_side_packed<N, F>(&self, name: N, tx: F) -> RelaySideId
     where
         N: AsRef<str>,
@@ -293,6 +303,14 @@ impl Relay {
         self.core.export_runtime_stats()
     }
 
+    /// See [`Router::export_destination_paths`].
+    #[cfg(feature = "std")]
+    pub fn export_destination_paths(
+        &self,
+    ) -> alloc::vec::Vec<crate::diagnostics::DestinationPathStats> {
+        self.core.export_destination_paths()
+    }
+
     pub fn export_memory_layout_json(&self) -> String {
         self.core.export_memory_layout_json()
     }
@@ -351,6 +369,78 @@ impl Relay {
 
     pub fn periodic(&self, timeout_ms: u32) -> TelemetryResult<()> {
         self.core.periodic(timeout_ms)
+    }
+}
+
+/// Packet FEC on relay sides (see [`crate::fec`] and [`Router::set_side_fec`]).
+///
+/// A relay repairs on ingress and re-protects on egress: a frame rebuilt from
+/// an ingress side's repairs is forwarded like any received frame, and each
+/// egress side protects what it sends with its own parameters. Repairs are
+/// never forwarded.
+#[cfg(feature = "fec")]
+impl Relay {
+    /// See [`Router::set_side_fec`].
+    pub fn set_side_fec(
+        &self,
+        side: RelaySideId,
+        params: crate::fec::FecParams,
+    ) -> TelemetryResult<()> {
+        self.core.set_side_fec(side, params)
+    }
+
+    /// See [`Router::side_fec`].
+    pub fn side_fec(&self, side: RelaySideId) -> TelemetryResult<crate::fec::FecParams> {
+        self.core.side_fec(side)
+    }
+
+    /// See [`Router::set_fec_enabled`].
+    pub fn set_fec_enabled(&self, enabled: bool) {
+        self.core.set_fec_enabled(enabled)
+    }
+
+    /// See [`Router::fec_enabled`].
+    pub fn fec_enabled(&self) -> bool {
+        self.core.fec_enabled()
+    }
+
+    /// See [`Router::set_side_fec_loss_hint`].
+    pub fn set_side_fec_loss_hint(
+        &self,
+        side: RelaySideId,
+        loss_permille: Option<u16>,
+    ) -> TelemetryResult<()> {
+        self.core.set_side_fec_loss_hint(side, loss_permille)
+    }
+
+    /// See [`Router::fec_protect_frame`].
+    pub fn fec_protect_frame(
+        &self,
+        side: RelaySideId,
+        frame: &[u8],
+        emit: impl FnMut(&[u8]) -> TelemetryResult<()>,
+    ) -> TelemetryResult<()> {
+        self.core.fec_protect_frame(side, frame, emit)
+    }
+
+    /// See [`Router::fec_flush_side`].
+    pub fn fec_flush_side(
+        &self,
+        side: RelaySideId,
+        force: bool,
+        emit: impl FnMut(&[u8]) -> TelemetryResult<()>,
+    ) -> TelemetryResult<()> {
+        self.core.fec_flush_side(side, force, emit)
+    }
+}
+
+/// FEC counters on relay sides (every build that decodes repairs, including
+/// `fec-decode-xor`).
+#[cfg(sedsnet_fec_rx)]
+impl Relay {
+    /// See [`Router::fec_side_stats`].
+    pub fn fec_side_stats(&self, side: RelaySideId) -> TelemetryResult<crate::fec::FecStats> {
+        self.core.fec_side_stats(side)
     }
 }
 

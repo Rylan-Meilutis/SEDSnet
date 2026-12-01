@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "SEDSnet"
-version = "8.1.0"
+version = "9.0.0"
 dependencies = [
  "crc32fast",
  "sedsnet_macros",

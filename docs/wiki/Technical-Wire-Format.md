@@ -170,14 +170,29 @@ declares it. Decoding does not infer header presence from receiver schema state.
     bit1: reliable but unordered
     bit2: SEQ varint present
     bit3: ACK varint present
+    bit4: origin present (SEDSnet 9)
     bit7: unsequenced best-effort reliable wrapper
 [VARINT(seq)]                    // only when bit2 is set
 [VARINT(ack)]                    // only when bit3 is set
+[origin epoch: u16 LE]           // only when bit4 is set, nonzero
+[origin seq: u16 LE]             // only when bit4 is set, 1..=65535 then 1 again
 ```
 
 A zero sequence is never written (the decoder reads an absent field as zero), so an unsequenced
 wrapper is the single byte `REL_WIRE_FLAGS`; an ACK-only frame always carries its ACK. Other bits
 are malformed. `RELIABLE_HEADER_BYTES` (9) remains as the size of the former fixed form.
+
+The origin (`wire_format::ReliableOrigin`) identifies a reliable application frame (reliable
+type, not an internal control type) by where it was first sent: the originating router's boot
+epoch and its origin sequence number, one counter per router across every type and destination
+(1..=65535, then 1 again). The originating router stamps it once (`tx`, `log`, `tx_packed` of
+its own frames, prepared P2P and managed sends); hop sequencing, retransmits, end-to-end replays,
+relays, re-sealing and bundles keep it unchanged, and it is not part of the packet ID. Receivers
+use it for duplicate suppression (see Router Details, "Duplicate suppression"). It costs 4
+bytes per reliable application frame (fixed width, so the many header parses on a frame's way
+skip it without decoding varints). Frames
+an application packs itself under another sender's name carry none and fall back to the
+packet-ID caches.
 
 Reliable control traffic primarily uses built-in internal packet types such as:
 
@@ -203,12 +218,19 @@ side-transport kind. There is no `SDT` magic (SEDSnet 6 spent three bytes on it)
 | `0x60` | FULL | template id and generation, base delta, canonical data, CRC32 |
 | `0x61` | CHUNK | transfer id `u16` LE, ULEB128 position, chunk bytes, CRC32 |
 | `0x62`, `0x63`, `0x66`, `0x67` | BUNDLE | see [Compact bundles](#compact-bundles) |
+| `0x68` | REPAIR | FEC repair: block, k, (r << 4) \| j, 2-byte tags, parity, CRC32; see [Packet-FEC](Packet-FEC#wire-format-sedsnet-90-standard) |
+| `0x69` | PIECE | slice of a REPAIR split to the side's `max_frame_bytes`: block, k, (r << 4) \| j, ULEB128 offset, [body length], slice, CRC32 |
 | `0x70`..`0x73` | COMPACT | template id and generation, timestamp delta, [size], [nonce], payload, CRC32 |
 
 Other values are reserved and rejected. First bytes `0xE0`..`0xFF` are never used by any SEDSnet
 frame: link layers may use them for their own markers (the RR mesh envelope does).
 
 Every SEDSnet frame, of every kind, ends in the CRC32 (little endian) of all its own prior bytes.
+
+FEC repair frames (`0x68`, `0x69`, SEDSnet 9.0) are consumed before side decoding: a receiver
+rebuilds lost frames of the block from them and feeds the rebuilt frames back in. Protected frames
+are unchanged; a build without the `fec` feature drops repairs as unknown kinds. See
+[Packet-FEC](Packet-FEC).
 
 ### Header templates (FULL and COMPACT)
 
@@ -312,6 +334,7 @@ state needed):
 | COMPACT | the whole compact frame | template id + generation must match |
 | CHUNK | the chunk | the reassembled frame is checked again |
 | BUNDLE | the whole bundle | optional per-record CRC32 |
+| REPAIR / PIECE | the repair or piece | every rebuilt frame is checked by its own CRC32 |
 
 A link layer therefore needs no CRC of its own for integrity: it can check SEDSnet's trailer
 instead (the RR mesh envelope's one-byte self-checked form relies on it). SEDSnet frames carry **no length and no sequence number**: the link layer must deliver

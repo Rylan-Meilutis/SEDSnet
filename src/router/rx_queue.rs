@@ -190,6 +190,10 @@ impl Router {
         side: RouterSideId,
         crc_verified: bool,
     ) -> TelemetryResult<()> {
+        #[cfg(sedsnet_fec_rx)]
+        if !crc_verified && self.fec_rx(side, bytes, true) {
+            return Ok(());
+        }
         #[cfg(feature = "compact-bundle")]
         if !crc_verified && crate::wire_bundle::is_bundle(bytes) {
             self.ensure_side_ingress_enabled(side)?;
@@ -227,7 +231,16 @@ impl Router {
         wire_format::verify_frame_crc(bytes)?;
         crate::memory_admission::check_receive(bytes)?;
         let data = RouterItem::Packed(crate::shared_bytes::convert(Arc::<[u8]>::from(bytes)));
+        #[cfg(not(sedsnet_fec_rx))]
         let priority = Self::router_item_priority(&data)?;
+        // FEC repairs are not canonical frames: queue them last (after the
+        // block's frames) and leave all FEC work to the task-context drain.
+        #[cfg(sedsnet_fec_rx)]
+        let priority = match Self::router_item_priority(&data) {
+            Ok(priority) => priority,
+            Err(_) if crate::fec::is_repair(bytes) => 0,
+            Err(error) => return Err(error),
+        };
         self.isr_rx_queue
             .as_ref()
             .ok_or(TelemetryError::PermissionDenied)?

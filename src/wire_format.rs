@@ -71,6 +71,22 @@ pub struct ReliableHeader {
     pub ack: u32,
 }
 
+/// Where a reliable frame was first sent: its originating router's boot epoch
+/// and that router's origin sequence number (shared by every type and
+/// destination it originates). Carried in the reliable header of reliable
+/// application frames and kept unchanged across hops, retransmits and
+/// end-to-end replays, so a receiver recognises every later copy of a frame
+/// it delivered (see `Router` anti-replay windows). Not part of the packet ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ReliableOrigin {
+    /// Nonzero; chosen when the originating router starts.
+    pub epoch: u16,
+    /// Nonzero; the next value after 65535 is 1. Receivers compare
+    /// sequences with serial-number arithmetic (a copy is never 32768 of
+    /// its source's frames late).
+    pub seq: u16,
+}
+
 /// Reliable header flag: frame is ACK-only control (no payload).
 pub const RELIABLE_FLAG_ACK_ONLY: u8 = 0x01;
 
@@ -110,7 +126,10 @@ pub const CRC32_BYTES: usize = 4;
 //   VARINT(timestamp ms)
 //   [VARINT(logical payload size)]         flags 0x01 / 0x10
 //   [VARINT(nonce)]                        flag 0x08
-//   [RELIABLE HEADER]                      flag 0x02 or the contract declares it
+//   [RELIABLE HEADER]                      flag 0x02 or the contract declares it:
+//       [FLAGS: u8] 0x01 ACK-only, 0x02 unordered, 0x80 unsequenced,
+//                   0x04 hop seq present, 0x08 ACK present, 0x10 origin present
+//       [VARINT(hop seq)] [VARINT(ack)] [origin epoch: u16 LE, origin seq: u16 LE]
 //   PAYLOAD                                runs to the CRC
 //   CRC32 (LE)                             over every prior byte
 //
@@ -141,6 +160,8 @@ const CONTRACT_FLAG_SHAPE: u8 = 0x02;
 const CONTRACT_FLAG_RELIABLE_HEADER: u8 = 0x04;
 const RELIABLE_WIRE_FLAG_SEQ_PRESENT: u8 = 0x04;
 const RELIABLE_WIRE_FLAG_ACK_PRESENT: u8 = 0x08;
+/// The origin (epoch, sequence) follows the sequence and ACK.
+const RELIABLE_WIRE_FLAG_ORIGIN_PRESENT: u8 = 0x10;
 const RELIABLE_PUBLIC_FLAGS_MASK: u8 =
     RELIABLE_FLAG_ACK_ONLY | RELIABLE_FLAG_UNORDERED | RELIABLE_FLAG_UNSEQUENCED;
 const E2E_NONCE_LEN: usize = 12;

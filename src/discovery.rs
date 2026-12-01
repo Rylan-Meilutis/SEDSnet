@@ -196,6 +196,15 @@ pub const LINK_CAPABILITY_END_TO_END_RELIABILITY: u32 = 0x0000_0010;
 pub const LINK_CAPABILITY_OMIT_UNCHANGED_TIMESTAMPS: u32 = 0x0000_0020;
 /// Can decode optional canonical payload compression. Absence means raw payloads.
 pub const LINK_CAPABILITY_PAYLOAD_COMPRESSION: u32 = 0x0000_0040;
+/// Sends FEC repair frames on this link (SEDSnet 9.0, see [`crate::fec`]);
+/// receivers keep recent frames from the start, so the first block is covered.
+/// A side on [`crate::fec::FecParams::AUTO`] (repairs off until loss is
+/// measured) does not set it.
+pub const LINK_CAPABILITY_FEC: u32 = 0x0000_0080;
+/// Decodes FEC repair frames on this link (every build with `fec`, `fec-xor`
+/// or `fec-decode-xor`). A [`crate::fec::FecParams::AUTO`] side sends repairs
+/// or probes only to a single hop-local peer that sets it.
+pub const LINK_CAPABILITY_FEC_DECODE: u32 = 0x0000_0100;
 
 pub const LINK_PROFILE_CANONICAL: u8 = 0;
 pub const LINK_PROFILE_TEMPLATE: u8 = 1;

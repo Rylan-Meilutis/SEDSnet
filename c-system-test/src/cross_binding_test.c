@@ -585,6 +585,160 @@ static void consume(void)
     seds_crypto_register_software_key(key_id, key.p, key.n);
 }
 
+#if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC
+#define MAX_FEC_FRAMES 16
+
+typedef struct HexList {
+    char buf[4096];
+    size_t len;
+} HexList;
+
+static SedsResult append_hex(const uint8_t *bytes, size_t len, void *user)
+{
+    HexList *list = (HexList *)user;
+    char *hex = tohex(bytes, len);
+    size_t n = strlen(hex);
+    if (list->len + n + 2U < sizeof(list->buf)) {
+        if (list->len) {
+            list->buf[list->len++] = ',';
+        }
+        memcpy(list->buf + list->len, hex, n + 1U);
+        list->len += n;
+    }
+    free(hex);
+    return SEDS_OK;
+}
+
+static size_t split_frames(const char *field, Bytes *out)
+{
+    char *copy = (char *)malloc(strlen(field) + 1U);
+    strcpy(copy, field);
+    size_t count = 0;
+    char *cursor = copy;
+    for (char *hex = next_token(&cursor, ","); hex && count < MAX_FEC_FRAMES; hex = next_token(&cursor, ",")) {
+        out[count++] = unhex(hex);
+    }
+    free(copy);
+    return count;
+}
+
+typedef struct Rebuilt {
+    Bytes items[4];
+    size_t count;
+} Rebuilt;
+
+static SedsResult keep_rebuilt(const uint8_t *bytes, size_t len, void *user)
+{
+    Rebuilt *list = (Rebuilt *)user;
+    if (list->count < 4U) {
+        Bytes b = {(uint8_t *)malloc(len), len};
+        memcpy(b.p, bytes, len);
+        list->items[list->count++] = b;
+    }
+    return SEDS_OK;
+}
+
+/* Regenerate each fec row's repairs with the standalone encoder, then lose
+ * every source (and every pair when r >= 2) and rebuild it with the decoder. */
+static void fec_vectors(void)
+{
+    for (int i = 0; i < row_count; ++i) {
+        Row *row = &rows[i];
+        if (strcmp(row->f[0], "fec") != 0) {
+            continue;
+        }
+        SedsFecParams params = {(uint8_t)atoi(row->f[1]), (uint8_t)atoi(row->f[2]), 0, false, 0};
+        size_t mtu = (size_t)atoi(row->f[3]);
+        Bytes sources[MAX_FEC_FRAMES], repairs[MAX_FEC_FRAMES];
+        size_t n = split_frames(row->f[4], sources);
+        size_t nr = split_frames(row->f[5], repairs);
+        SedsFecEncoder *enc = seds_fec_encoder_new(&params);
+        HexList got = {{0}, 0};
+        for (size_t s = 0; s < n; ++s) {
+            seds_fec_encoder_protect(enc, sources[s].p, sources[s].n, 0);
+        }
+        if (seds_fec_encoder_emit_repairs(enc, mtu, append_hex, &got) != (int32_t)nr) {
+            FAIL("fec %s %s %s: repair count", row->f[1], row->f[2], row->f[3]);
+        }
+        if (strcmp(got.buf, row->f[5]) != 0) {
+            FAIL("fec %s %s %s: got %s, expected %s", row->f[1], row->f[2], row->f[3], got.buf, row->f[5]);
+        }
+        seds_fec_encoder_free(enc);
+        for (size_t a = 0; a < n; ++a) {
+            for (size_t b = a; b < n; ++b) {
+                if (b != a && params.r < 2U) {
+                    continue;
+                }
+                SedsFecDecoder *dec = seds_fec_decoder_new(0);
+                for (size_t s = 0; s < n; ++s) {
+                    if (s != a && s != b) {
+                        seds_fec_decoder_accept_source(dec, sources[s].p, sources[s].n);
+                    }
+                }
+                Rebuilt rebuilt = {{{0}}, 0};
+                for (size_t r = 0; r < nr; ++r) {
+                    seds_fec_decoder_accept_repair(dec, repairs[r].p, repairs[r].n, keep_rebuilt, &rebuilt);
+                }
+                size_t lost = b == a ? 1U : 2U;
+                bool ok = rebuilt.count == lost;
+                for (size_t x = 0; ok && x < rebuilt.count; ++x) {
+                    ok = bytes_eq(rebuilt.items[x], sources[a].p, sources[a].n) ||
+                         bytes_eq(rebuilt.items[x], sources[b].p, sources[b].n);
+                }
+                if (!ok) {
+                    FAIL("fec %s %s %s: lost %zu,%zu not rebuilt", row->f[1], row->f[2], row->f[3], a, b);
+                }
+                for (size_t x = 0; x < rebuilt.count; ++x) {
+                    free(rebuilt.items[x].p);
+                }
+                seds_fec_decoder_free(dec);
+            }
+        }
+        for (size_t s = 0; s < n; ++s) {
+            free(sources[s].p);
+        }
+        for (size_t r = 0; r < nr; ++r) {
+            free(repairs[r].p);
+        }
+    }
+}
+
+/* The FEC defaults match Rust and Python: AUTO on every side, the same link
+ * parameters, and the per-side and router-wide off switches. */
+static void fec_defaults(void)
+{
+    const SedsFecParams want_auto = SEDS_FEC_PARAMS_AUTO_INIT;
+    const SedsFecParams want_radio = SEDS_FEC_PARAMS_RADIO_INIT;
+    SedsFecParams got;
+    SedsRouter *router = seds_router_new_ex(fixed_clock, NULL, NULL, 0, SEDS_ROUTER_E2E_REQUIRED_ONLY, 0);
+    int32_t side = seds_router_add_side_packed_small_packets(router, "can", 3, drop_frame, NULL, false, 64);
+    if (seds_router_side_fec(router, (uint32_t)side, &got) != SEDS_OK
+        || memcmp(&got, &want_auto, sizeof got) != 0) {
+        FAIL("fec: side default is not AUTO");
+    }
+    if (seds_fec_params_for_link(64, false, &got) != SEDS_OK || got.k != 16 || got.r != 1
+        || got.flush_ms != 100 || !got.adaptive) {
+        FAIL("fec: CAN FD link parameters");
+    }
+    if (seds_fec_params_for_link(8, false, &got) != SEDS_OK || got.r != 0) {
+        FAIL("fec: classic CAN is not off");
+    }
+    if (seds_fec_params_for_link(0, true, &got) != SEDS_OK
+        || memcmp(&got, &want_radio, sizeof got) != 0) {
+        FAIL("fec: radio link parameters");
+    }
+    if (seds_router_set_side_fec(router, (uint32_t)side, NULL) != SEDS_OK
+        || seds_router_side_fec(router, (uint32_t)side, &got) != SEDS_OK || got.r != 0) {
+        FAIL("fec: per-side off");
+    }
+    if (seds_router_fec_enabled(router) != 1 || seds_router_set_fec_enabled(router, false) != SEDS_OK
+        || seds_router_fec_enabled(router) != 0) {
+        FAIL("fec: router-wide switch");
+    }
+    seds_router_free(router);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     load_rows(argc > 1 ? argv[1] : SEDSNET_XB_VECTORS);
@@ -594,6 +748,10 @@ int main(int argc, char **argv)
     register_keys();
     generate();
     consume();
+#if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC
+    fec_vectors();
+    fec_defaults();
+#endif
     seds_crypto_clear_software_keys();
     if (seds_crypto_available()) {
         FAIL("keys remain after clearing");

@@ -69,6 +69,12 @@ impl Router {
         if revived == Some(true) {
             st.discovery_routes.note_revival();
         }
+        #[cfg(feature = "path-estimation")]
+        if revived.is_some()
+            && let Some(stats) = st.adaptive_route_stats.get_mut(&side)
+        {
+            stats.note_rx(now);
+        }
     }
 
     /// Consume only an exact unsequenced topology retry on its ingress link.

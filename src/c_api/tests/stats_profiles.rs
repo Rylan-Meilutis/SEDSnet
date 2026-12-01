@@ -293,3 +293,103 @@ fn c_abi_memory_counters_validate_buffers_and_keep_output_bounds() {
     assert!(seds_router_copy_memory_counters(router, misaligned, 1) < 0);
     seds_router_free(router);
 }
+
+#[test]
+fn c_abi_link_estimates_and_destination_paths() {
+    let router = seds_router_new(None, ptr::null_mut(), ptr::null(), 0);
+    let relay = seds_relay_new(None, ptr::null_mut());
+    let name = b"LINK";
+    let side = seds_router_add_side_packed(
+        router,
+        name.as_ptr() as *const c_char,
+        name.len(),
+        Some(packed_ok_cb),
+        ptr::null_mut(),
+        false,
+    );
+    let relay_side = seds_relay_add_side_packed(
+        relay,
+        name.as_ptr() as *const c_char,
+        name.len(),
+        Some(packed_ok_cb),
+        ptr::null_mut(),
+        false,
+    );
+    assert_eq!(
+        seds_router_set_side_link_estimate(router, side, 2_400, 60_000),
+        0
+    );
+    assert_eq!(
+        seds_relay_set_side_link_estimate(relay, relay_side, 11_520, 2_000),
+        0
+    );
+    assert!(seds_router_set_side_link_estimate(router, 99, 1, 1) < 0);
+    assert!(seds_router_set_side_link_estimate(router, -1, 1, 1) < 0);
+    assert!(seds_router_set_side_link_estimate(ptr::null_mut(), 0, 1, 1) < 0);
+    assert!(seds_relay_set_side_link_estimate(relay, 99, 1, 1) < 0);
+
+    let runtime: Value = serde_json::from_str(&export_router_json(
+        router,
+        seds_router_export_runtime_stats_len,
+        seds_router_export_runtime_stats,
+    ))
+    .unwrap();
+    let adaptive = &runtime["sides"][0]["adaptive"];
+    assert_eq!(adaptive["estimated_capacity_bps"], 2_400);
+    assert_eq!(adaptive["latency_us"], 60_000);
+    assert_eq!(adaptive["capacity_source"], 3);
+    assert_eq!(adaptive["health"], "healthy");
+    let relay_runtime: Value = serde_json::from_str(&export_relay_json(
+        relay,
+        seds_relay_export_runtime_stats_len,
+        seds_relay_export_runtime_stats,
+    ))
+    .unwrap();
+    assert_eq!(relay_runtime["sides"][0]["adaptive"]["latency_us"], 2_000);
+
+    // Nothing measured to a board yet: an empty array.
+    let paths: Value = serde_json::from_str(&export_router_json(
+        router,
+        seds_router_export_destination_paths_len,
+        seds_router_export_destination_paths,
+    ))
+    .unwrap();
+    assert_eq!(paths, Value::Array(Vec::new()));
+    let relay_paths: Value = serde_json::from_str(&export_relay_json(
+        relay,
+        seds_relay_export_destination_paths_len,
+        seds_relay_export_destination_paths,
+    ))
+    .unwrap();
+    assert_eq!(relay_paths, Value::Array(Vec::new()));
+    assert!(seds_router_export_destination_paths_len(ptr::null_mut()) < 0);
+
+    seds_router_free(router);
+    seds_relay_free(relay);
+}
+
+#[test]
+fn destination_paths_json_rows_have_every_field() {
+    let rows = [crate::diagnostics::DestinationPathStats {
+        destination: 7,
+        sender_id: Some("BOARD \"A\"".into()),
+        side_id: 1,
+        side_name: "RADIO".into(),
+        latency_us: 30_000,
+        samples: 3,
+        last_sample_ms: 1234,
+        first_hop_capacity_bps: 2_400,
+        source: "timesync",
+    }];
+    let doc: Value = serde_json::from_str(&destination_paths_to_json(&rows)).unwrap();
+    let row = &doc[0];
+    assert_eq!(row["destination"], 7);
+    assert_eq!(row["sender_id"], "BOARD \"A\"");
+    assert_eq!(row["side_id"], 1);
+    assert_eq!(row["side_name"], "RADIO");
+    assert_eq!(row["latency_us"], 30_000);
+    assert_eq!(row["samples"], 3);
+    assert_eq!(row["last_sample_ms"], 1234);
+    assert_eq!(row["first_hop_capacity_bps"], 2_400);
+    assert_eq!(row["source"], "timesync");
+}

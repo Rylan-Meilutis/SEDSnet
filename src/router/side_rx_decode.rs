@@ -350,6 +350,10 @@ impl Router {
         if result.is_ok() {
             self.timesync_note_handed_frame(side, bytes);
         }
+        #[cfg(feature = "fec")]
+        if result.is_ok() {
+            self.fec_after_tx(side, handler, bytes, priority);
+        }
         #[cfg(feature = "latest-value-egress")]
         if result.is_ok() && _service.token != 0 && _service.side != 0 {
             let mut st = self.state.lock();

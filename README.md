@@ -69,6 +69,15 @@ announcements and relayed traffic produced by any binding are byte-identical and
 others. The full name-by-name matrix is in [docs/binding-parity.md](docs/binding-parity.md); see
 `python-example/e2e_keys_example.py` for a Python key walk-through.
 
+Packet FEC (SEDSnet 9.0, features `fec` / `fec-xor`): a side can follow every block of `k`
+frames it sends with `r` repair frames, so a receiver rebuilds up to `r` lost frames per block
+without a retransmission. It is a systematic Cauchy Reed-Solomon erasure code across frames (XOR
+for one repair), hop by hop, outside compression, chunking, bundles and sealing; protected frames
+are unchanged and never delayed. Clean links (CAN, wired UART, TCP) default to no repairs; the
+radio default `FecParams::RADIO` is `k = 2, r = 1`, flushed within 400 ms and adapted to the
+measured loss. See [docs/wiki/Packet-FEC.md](docs/wiki/Packet-FEC.md) for usage, defaults, the
+wire format and the loss simulation.
+
 Routers and relays always exchange built-in discovery packets, learn which
 endpoints are reachable through which sides, adapt the announce rate as the topology changes, and export a live topology
 snapshot for inspection. When `timesync` is also enabled, discovery can advertise concrete time source sender IDs so
@@ -210,6 +219,29 @@ frame rather than a fatal link error, so loss of the initial template frame heal
 ---
 
 ## Recent changelog milestones
+
+### Version 9.0.0 highlights
+
+- Breaking: packet FEC joins the wire standard. A side can send repair
+  frames (kinds `0x68`/`0x69`) after each block of frames so the receiver
+  rebuilds lost frames without a retransmission; discovery advertises it
+  with `LINK_CAPABILITY_FEC`. FEC is per side and off by default; turn it
+  on for lossy links (`FecParams::RADIO`). Cargo features `fec` (in
+  `default` and `python`) and `fec-xor` (one XOR repair, smallest); Rust,
+  C and Python APIs and cross-binding wire vectors.
+- Breaking: `SideOptions` gains a `fec` field when `fec` is built, and
+  `AdaptiveLinkStats` gains link-estimate fields; exhaustive struct
+  literals must add them.
+- Redundant paths to one node are scheduled per frame by earliest expected
+  delivery instead of a weighted round robin: light traffic stays on the
+  fastest path, bursts spill onto a slower one only when it delivers no
+  later, urgent frames go on every path, and Ordered streams, replays and
+  failover stay on working paths without duplicates.
+- `path-estimation` (implied by `std`, opt-in on embedded) measures link
+  latency, drain rate, loss and liveness; embedded nodes with two paths
+  enable it and declare their links with `set_side_link_estimate`.
+- Embedded builds without the new features are smaller and use fewer
+  instructions per frame than 8.1.0.
 
 ### Version 8.1.0 highlights
 
@@ -764,6 +796,10 @@ Full release history: [CHANGELOG.md](./CHANGELOG.md).
   files.
 - Fixed-size packed sides transparently split/reassemble packets for CAN, I2C, and fixed-frame
   radios, while link-probe samples seed adaptive routing for asymmetric or time-sliced links.
+- Redundant discovered paths (for example an umbilical and a radio to the same board) are
+  scheduled per frame by earliest expected delivery from each side's backlog, rate and one-way
+  latency (`set_side_link_estimate` declares a link; hosted builds also measure latency, drain
+  rate, loss and liveness), so bursts spill to a slow path only what arrives as soon over it.
 - Discovery-aware forwarding avoids blind unknown-route user-data flooding once topology exists,
   protecting low-bandwidth sides unless explicit route policy selects them.
 - Discovery and time-sync control traffic is dynamically throttled per measured slow link, using
@@ -985,7 +1021,14 @@ python3 tools/perf-smoke/perf_smoke.py --sizes          # firmware flash/RAM onl
 python3 tools/perf-smoke/perf_smoke.py --profile leaf.log_immediate      # per-function instructions
 python3 tools/perf-smoke/perf_smoke.py --trace-allocs leaf.log_immediate # allocation call stacks
 python3 tools/perf-smoke/perf_smoke.py --update         # accept an intended change
+python3 tools/perf-smoke/perf_smoke.py --mcu-features fec-xor   # RF-board profile (XOR FEC)
+python3 tools/perf-smoke/perf_smoke.py --mcu-features fec       # GS-class profile (Reed-Solomon FEC)
 ```
+
+The default firmware image is the plain `embedded` build (no FEC, as on the flight computer and
+CAN-only boards). `--mcu-features fec-xor` and `--mcu-features fec` build profiles with packet FEC
+and the `fec.*` scenarios and gate them against their own baseline sections (`mcu[fec-xor]`,
+`mcu[fec]`); `--update` together with `--mcu-features` rewrites only that profile's section.
 
 `./build.py test` now starts with the same strict clippy checks as `./build.py check`, then runs:
 

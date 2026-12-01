@@ -375,6 +375,10 @@ impl Router {
                     .as_ref()
                     .map_or(0, |cache| cache.destinations.len()),
                 exhausted: st.reliable_exhausted,
+                anti_replay: crate::diagnostics::AntiReplayStats {
+                    origin_epoch: self.origin_epoch,
+                    ..st.rx_replay.stats
+                },
             },
             discovery,
             total_handler_failures: st.total_handler_failures,

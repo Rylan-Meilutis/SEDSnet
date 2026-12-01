@@ -189,13 +189,15 @@ impl Router {
         st.address_by_value.remove(&old.address);
         local.last_seen_ms = self.clock.now_ms();
         st.address_by_value
-            .insert(local.address, local.hostname.to_string());
+            .insert(local.address, String::from(&*local.hostname));
         *record = local.clone();
-        st.address_book.insert(local.hostname.to_string(), record);
+        st.address_book
+            .insert(String::from(&*local.hostname), record);
         st.local_address = local.clone();
         *self.sender.lock() = local.hostname.clone();
         {
             st.local_sender_hash = Self::sender_hash(local.hostname.as_ref());
+            st.own_source = crate::packet::sender_address_u32(local.hostname.as_ref());
         }
         Self::note_discovery_topology_change_locked(st, self.clock.now_ms());
         Ok(AddressChange {
@@ -224,7 +226,7 @@ impl Router {
     ) -> discovery::AddressAdvertisement {
         let st = self.state.lock();
         discovery::AddressAdvertisement {
-            hostname: st.local_address.hostname.to_string(),
+            hostname: String::from(&*st.local_address.hostname),
             address: st.local_address.address,
             requested_address: st.local_address.requested_address,
             mode: st.local_address.mode.mode_code(),
@@ -391,8 +393,9 @@ impl Router {
             *record = remote.clone();
             st.address_by_value.remove(&remote.address);
             st.address_by_value
-                .insert(remote.address, remote.hostname.to_string());
-            st.address_book.insert(remote.hostname.to_string(), record);
+                .insert(remote.address, String::from(&*remote.hostname));
+            st.address_book
+                .insert(String::from(&*remote.hostname), record);
         }
         if let Some(change) = change {
             self.notify_address_change(change)?;

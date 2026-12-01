@@ -320,7 +320,12 @@ impl Router {
                     variables.dedup();
                     crate::small_sort::sort(&mut sources);
                     sources.dedup();
-                    Some((endpoints, variables, sources, opts.link_capabilities()))
+                    Some((
+                        endpoints,
+                        variables,
+                        sources,
+                        self.side_link_capabilities(&opts),
+                    ))
                 } else {
                     None
                 }

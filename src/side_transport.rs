@@ -9,8 +9,13 @@
 //! 0x60          FULL     template id+generation | base delta | canonical data | CRC32
 //! 0x61          CHUNK    transfer id u16 LE | position | chunk bytes | CRC32
 //! 0x62/63/66/67 BUNDLE   see `wire_bundle`
+//! 0x68          REPAIR   FEC repair: block | k | r,j | tags | parity | CRC32 (see `fec`)
+//! 0x69          PIECE    split FEC repair: block | k | r,j | offset | [length] | slice | CRC32
 //! 0x70..=0x73   COMPACT  template id+generation | ts delta | [size] | [nonce] | payload | CRC32
 //! ```
+//!
+//! FEC repairs are consumed before side decoding (a build without the `fec`
+//! feature drops them as unknown kinds).
 //!
 //! Integrity: every frame a side emits ends in a CRC32 of all its own prior
 //! bytes, so any hop (including a relay that keeps no SEDSnet state) can

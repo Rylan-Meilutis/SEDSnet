@@ -1,6 +1,6 @@
 [package]
 name = "SEDSnet"
-version = "8.1.0"
+version = "9.0.0"
 edition = "2024"
 build = "build.rs"
 authors = ["Rylan Meilutis <rylan@rylanswebsite.com>"]
@@ -17,13 +17,18 @@ name = "sedsnet"
 crate-type = ["rlib", "staticlib"]
 
 [features]
-default = ["std", "timesync", "compact-bundle"]
-std = ["serde", "serde/std", "serde_json", "serde_json/std"]
+default = ["std", "timesync", "compact-bundle", "fec"]
+std = ["serde", "serde/std", "serde_json", "serde_json/std", "path-estimation"]
 embedded = ["timesync", "serde", "serde_json", "serde_json/alloc"]
-python = ["std", "pyo3/extension-module", "pyo3/abi3-py39", "timesync", "compact-bundle"]
+python = ["std", "pyo3/extension-module", "pyo3/abi3-py39", "timesync", "compact-bundle", "fec"]
 # Opt-in flash reduction: drop zstd's long-distance matcher and target-block-size
 # compressor, which SEDSnet never enables. Frames are unchanged. See src/zstd_lean.rs.
 zstd-lean = []
+# Measured path estimation for multipath scheduling: one-way latency from hop
+# ACK and time-sync round trips, refusal-clocked drain rate, hop loss and RX
+# liveness (suspect/down failover). Implied by `std`; opt-in on embedded, where
+# scheduling otherwise uses declared rate/latency and modelled backlog only.
+path-estimation = []
 timesync = []
 # Private handle-managed packet arena; leaves the application allocator unchanged.
 fair-admission = []
@@ -32,6 +37,17 @@ latest-value-egress = []
 ingress-target-filter = []
 # Stateless compact bundles on negotiated links (radio). Opt-in on embedded.
 compact-bundle = []
+# Hop-by-hop packet FEC (repair frames, src/fec.rs). In `default` and
+# `python`, where every side sends adaptive repairs by default
+# (`FecParams::AUTO`). Opt-in on embedded, where it costs about 10-11 KB of
+# flash: leaving it out is the build-level off switch.
+fec = []
+# FEC limited to one XOR repair per block: no GF(2^8) tables or solver.
+fec-xor = ["fec"]
+# Receive-only FEC for boards that cannot afford the sender: rebuilds one
+# lost frame per block from any peer's repairs (row 0, XOR), never sends
+# repairs. Superseded by `fec` / `fec-xor` when either is also enabled.
+fec-decode-xor = []
 compact-packet-store = []
 compact-packet-compression = ["compact-packet-store", "zstd-safe/experimental"]
 
@@ -41,6 +57,10 @@ bindings = "pyo3"
 [package.metadata.docs.rs]
 features = ["std", "timesync"]
 rustdoc-args = ["--cfg", "docsrs"]
+
+[[example]]
+name = "fec_sim"
+required-features = ["std", "fec"]
 
 [[test]]
 name = "rust-system-test"

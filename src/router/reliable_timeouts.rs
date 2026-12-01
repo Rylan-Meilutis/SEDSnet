@@ -50,9 +50,12 @@ impl Router {
                     // never give up on it: it only asks where the receiver is.
                     if let Some(probe) = tx_state.sent.get(&resync.probe)
                         && !probe.queued
-                        && now.wrapping_sub(probe.offer_stamp)
-                            >= interval
-                                .saturating_mul(u64::from(probe.retries.saturating_add(1).min(8)))
+                        && now
+                            >= probe.offer_stamp.wrapping_add(
+                                interval.saturating_mul(u64::from(
+                                    probe.retries.saturating_add(1).min(8),
+                                )),
+                            )
                     {
                         requeue.push((*side, ty, resync.probe));
                     }
@@ -65,7 +68,7 @@ impl Router {
                     };
                     if sent.queued
                         || (!sent.first_offer.pending()
-                            && now.wrapping_sub(sent.offer_stamp) < interval)
+                            && now < sent.offer_stamp.wrapping_add(interval))
                     {
                         continue;
                     }
@@ -123,6 +126,13 @@ impl Router {
                         continue;
                     }
                     requeue.push((*side, ty, seq));
+                }
+            }
+            // Each hop timeout is loss evidence for its link.
+            #[cfg(feature = "path-estimation")]
+            for (side, _, _) in &requeue {
+                if let Some(stats) = st.adaptive_route_stats.get_mut(side) {
+                    stats.note_hop_loss(now);
                 }
             }
         }

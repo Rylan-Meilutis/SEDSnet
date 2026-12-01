@@ -73,6 +73,7 @@ impl Router {
         };
         st.side_runtime_stats
             .insert(id, Box::<SideRuntimeStatsInner>::default());
+        self.fec_side_added(&mut st, id);
         st.side_transport
             .insert(id, Box::<SideTransportState>::default());
         Self::note_discovery_topology_change_locked(&mut st, self.clock.now_ms());
@@ -113,6 +114,7 @@ impl Router {
         };
         st.side_runtime_stats
             .insert(id, Box::<SideRuntimeStatsInner>::default());
+        self.fec_side_added(&mut st, id);
         st.side_transport
             .insert(id, Box::<SideTransportState>::default());
         Self::note_discovery_topology_change_locked(&mut st, self.clock.now_ms());
@@ -162,6 +164,7 @@ impl Router {
         };
         st.side_runtime_stats
             .insert(id, Box::<SideRuntimeStatsInner>::default());
+        self.fec_side_added(&mut st, id);
         st.side_transport
             .insert(id, Box::<SideTransportState>::default());
         Self::note_discovery_topology_change_locked(&mut st, self.clock.now_ms());
@@ -225,11 +228,16 @@ impl Router {
             st.source_route_modes.remove(&Some(side));
             st.route_selection_cursors.remove(&Some(side));
             st.adaptive_route_stats.remove(&side);
+            #[cfg(feature = "path-estimation")]
+            st.ordered_paths.retain(|_, path| *path != side);
+            #[cfg(feature = "std")]
+            st.destination_paths.retain(|(_, path), _| *path != side);
             st.discovery_side_throttle.remove(&side);
             #[cfg(feature = "timesync")]
             st.timesync_side_throttle.remove(&side);
             st.side_runtime_stats.remove(&side);
             st.side_transport.remove(&side);
+            self.fec_side_removed(&mut st, side);
             st.reliable_return_routes.retain(|_, route| {
                 if route.side != side {
                     return true;

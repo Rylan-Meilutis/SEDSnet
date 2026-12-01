@@ -444,7 +444,10 @@ pub(super) fn runtime_stats_snapshot_to_json(
                 ",\"estimated_capacity_bps\":{},\"peak_capacity_bps\":{},\
                  \"current_usage_bps\":{},\"peak_usage_bps\":{},\
                  \"available_headroom_bps\":{},\"effective_weight\":{},\
-                 \"last_observed_ms\":{},\"sample_count\":{}",
+                 \"last_observed_ms\":{},\"sample_count\":{},\
+                 \"capacity_source\":{},\"latency_us\":{},\"latency_samples\":{},\
+                 \"loss_per_1024\":{},\"backlog_us\":{},\"rx_gap_ms\":{},\
+                 \"last_rx_ms\":{},\"health\":\"{}\"",
                 side.adaptive.estimated_capacity_bps,
                 side.adaptive.peak_capacity_bps,
                 side.adaptive.current_usage_bps,
@@ -452,7 +455,15 @@ pub(super) fn runtime_stats_snapshot_to_json(
                 side.adaptive.available_headroom_bps,
                 side.adaptive.effective_weight,
                 side.adaptive.last_observed_ms,
-                side.adaptive.sample_count
+                side.adaptive.sample_count,
+                side.adaptive.capacity_source,
+                side.adaptive.latency_us,
+                side.adaptive.latency_samples,
+                side.adaptive.loss_per_1024,
+                side.adaptive.backlog_us,
+                side.adaptive.rx_gap_ms,
+                side.adaptive.last_rx_ms,
+                side.adaptive.health
             ),
         );
         out.push('}');
@@ -609,7 +620,9 @@ pub(super) fn runtime_stats_snapshot_to_json(
               \"exhausted\":{{\"end_to_end_ordered\":{},\"end_to_end_unordered\":{},\
               \"hop_ordered\":{},\"hop_unordered\":{},\
               \"silent_owner_retired_ordered\":{},\"silent_owner_retired_unordered\":{},\
-              \"silent_owner_completed_ordered\":{},\"silent_owner_completed_unordered\":{}}}}}",
+              \"silent_owner_completed_ordered\":{},\"silent_owner_completed_unordered\":{}}},\
+              \"anti_replay\":{{\"origin_epoch\":{},\"sources\":{},\"duplicates\":{},\
+              \"stale\":{},\"deferred\":{},\"restarts\":{},\"forgotten\":{}}}}}",
             snap.reliable.reliable_return_route_count,
             snap.reliable.end_to_end_pending_count,
             snap.reliable.end_to_end_pending_destination_count,
@@ -621,7 +634,14 @@ pub(super) fn runtime_stats_snapshot_to_json(
             snap.reliable.exhausted.silent_owner_retired_ordered,
             snap.reliable.exhausted.silent_owner_retired_unordered,
             snap.reliable.exhausted.silent_owner_completed_ordered,
-            snap.reliable.exhausted.silent_owner_completed_unordered
+            snap.reliable.exhausted.silent_owner_completed_unordered,
+            snap.reliable.anti_replay.origin_epoch,
+            snap.reliable.anti_replay.sources,
+            snap.reliable.anti_replay.duplicates,
+            snap.reliable.anti_replay.stale,
+            snap.reliable.anti_replay.deferred,
+            snap.reliable.anti_replay.restarts,
+            snap.reliable.anti_replay.forgotten
         ),
     );
 
@@ -648,5 +668,42 @@ pub(super) fn runtime_stats_snapshot_to_json(
         ),
     );
     out.push('}');
+    out
+}
+
+#[cfg(feature = "std")]
+pub(super) fn destination_paths_to_json(
+    rows: &[crate::diagnostics::DestinationPathStats],
+) -> String {
+    let mut out = String::from("[");
+    for (index, row) in rows.iter().enumerate() {
+        if index != 0 {
+            out.push(',');
+        }
+        let _ = core::fmt::Write::write_fmt(
+            &mut out,
+            format_args!("{{\"destination\":{},\"sender_id\":", row.destination),
+        );
+        match &row.sender_id {
+            Some(sender) => json_push_escaped(&mut out, sender),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"side_name\":");
+        json_push_escaped(&mut out, &row.side_name);
+        let _ = core::fmt::Write::write_fmt(
+            &mut out,
+            format_args!(
+                ",\"side_id\":{},\"latency_us\":{},\"samples\":{},\
+                 \"last_sample_ms\":{},\"first_hop_capacity_bps\":{},\"source\":\"{}\"}}",
+                row.side_id,
+                row.latency_us,
+                row.samples,
+                row.last_sample_ms,
+                row.first_hop_capacity_bps,
+                row.source
+            ),
+        );
+    }
+    out.push(']');
     out
 }

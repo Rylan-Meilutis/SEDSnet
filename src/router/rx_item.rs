@@ -388,7 +388,22 @@ impl Router {
             }
         }
 
-        let duplicate = self.is_duplicate_pkt(&item.data)?;
+        // The origin from the header parsed above (no second parse).
+        let remote = match (&item.data, packed_frame.as_ref()) {
+            (RouterItem::Packed(bytes), Some(Ok(frame))) => frame
+                .origin(bytes.as_ref())
+                .map(|origin| (frame.envelope.source_address, origin)),
+            _ => self.item_remote_origin(&item.data),
+        };
+        let duplicate = match self.rx_dedupe_with_origin(&item.data, remote)? {
+            super::replay_window::ReplayVerdict::New => false,
+            super::replay_window::ReplayVerdict::Duplicate => true,
+            // Below its source's window, from its previous boot, or no
+            // window free: neither delivered nor receipted (an outstanding
+            // sender retries).
+            super::replay_window::ReplayVerdict::Stale
+            | super::replay_window::ReplayVerdict::Deferred => return Ok(()),
+        };
         if duplicate && let Some(guard) = _local_admission_guard.as_ref() {
             guard.begin_commit(true)?;
         }
@@ -550,7 +565,9 @@ impl Router {
             } else {
                 None
             };
-            if self.is_duplicate_packet_id(release_id)? {
+            // Released frames pass the same duplicate checks as any other
+            // (their source's anti-replay window included).
+            if self.is_duplicate_pkt(&release_data)? {
                 continue;
             }
             let release_item = RouterRxItem {

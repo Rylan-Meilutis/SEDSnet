@@ -355,6 +355,20 @@ pub extern "C" fn seds_relay_set_side_egress_enabled(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn seds_relay_set_side_link_estimate(
+    r: *mut SedsRelay,
+    side_id: i32,
+    rate_bps: u64,
+    latency_us: u32,
+) -> i32 {
+    if r.is_null() || side_id < 0 {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    let relay = unsafe { &(*r).inner };
+    ok_or_status(relay.set_side_link_estimate(side_id as usize, rate_bps, latency_us))
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn seds_relay_note_side_link_probe_sample(
     r: *mut SedsRelay,
     side_id: i32,

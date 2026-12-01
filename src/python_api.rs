@@ -86,6 +86,8 @@ macro_rules! impl_py_vec_accessors {
 
 mod crypto;
 mod dicts;
+#[cfg(feature = "fec")]
+mod fec;
 mod helpers;
 mod packet;
 mod relay;
@@ -121,6 +123,7 @@ pub fn sedsnet(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(make_packet, m)?)?;
     m.add_function(wrap_pyfunction!(runtime_device_identifier_py, m)?)?;
     m.add_function(wrap_pyfunction!(set_runtime_device_identifier_py, m)?)?;
+    m.add_function(wrap_pyfunction!(set_boot_entropy_py, m)?)?;
     m.add_function(wrap_pyfunction!(runtime_tuning_config_py, m)?)?;
     m.add_function(wrap_pyfunction!(set_runtime_tuning_config_py, m)?)?;
     m.add_function(wrap_pyfunction!(endpoint_identity_py, m)?)?;
@@ -141,6 +144,8 @@ pub fn sedsnet(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(remove_data_type_by_name_py, m)?)?;
     crypto::add_crypto_api(m)?;
     wire::add_wire_api(m)?;
+    #[cfg(feature = "fec")]
+    fec::add_fec_api(m)?;
 
     let enum_mod = PyModule::import(py, "enum")?;
     let int_enum = enum_mod.getattr("IntEnum")?;

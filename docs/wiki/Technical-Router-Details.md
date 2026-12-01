@@ -96,7 +96,8 @@ The concrete discovery and router-internal payload layouts are documented in
 3) Packet ID is computed for dedupe (unreliable / unsequenced frames).
     - Packed bytes use `packet_id_from_wire` when possible.
     - If wire parsing fails, raw bytes are hashed as fallback.
-4) Recent‑ID cache drops duplicates.
+4) Duplicates are dropped: reliable application frames by their source's anti-replay window
+   (see "Duplicate suppression"), other frames by the recent‑ID cache.
 5) Local handlers are invoked with retries.
 6) Built-in discovery packets are learned internally when enabled.
 7) Packets that require remote forwarding are forwarded according to the active route rules, the
@@ -126,8 +127,8 @@ With discovery enabled, forwarding also consults the learned side map:
   the detailed graph for a side. Disabling the topology type on a constrained egress avoids that
   transient allocation without disabling the smaller discovery address/reachability packets.
 - Reliable packets are sent to all known candidate sides for their endpoints.
-- Non-reliable discovered traffic defaults to adaptive one-path load balancing derived from recent
-  measured side transmit bandwidth.
+- Non-reliable discovered traffic is scheduled frame by frame onto the redundant path with the
+  earliest expected delivery (see [Multipath scheduling](#multipath-scheduling)).
 - For time sync traffic, exact discovered source IDs win over generic `SEDSNET_TIME_SYNC` endpoint matches
   when the router knows which source it currently wants to talk to.
 - Source-side `SEDSNET_TIME_SYNC_RESPONSE` traffic is returned to the requesting ingress side rather than
@@ -154,6 +155,111 @@ With discovery enabled, forwarding also consults the learned side map:
   discovered time source IDs, the top-level `routers` graph, and per-side announcer detail.
 - `note_side_link_probe_sample()` seeds adaptive path selection from a transport-measured bring-up
   or runtime probe without emitting synthetic library probe frames.
+- `set_side_link_estimate(side, rate_bps, latency_us)` declares a side's serialization rate and
+  one-way latency; zero leaves either to learning.
+- `export_destination_paths()` (hosted builds) reports one-way latency to individual boards over
+  each first-hop side.
+
+## Multipath scheduling
+
+When discovery finds the same destination behind several sides (for example an umbilical UART/CAN
+link and a radio to the same board) and no explicit route mode is set, each frame goes on the path
+where it is expected to arrive first:
+
+```
+arrival(side) = max(now, side backlog end) + (router-held bytes for side + frame) / rate
+                + one-way latency + loss penalty
+```
+
+The router keeps a small link model per side. Hosted builds (`std`) and embedded builds with the
+`path-estimation` feature measure everything below; other embedded builds use the declared rate
+and latency, probe samples, blocking handler calls and the modelled driver backlog only (no
+per-frame division or queue scan, and less flash than the previous adaptive balancer).
+
+- **Rate** (bytes/s): declared with `set_side_link_estimate`, a transport probe
+  (`note_side_link_probe_sample`), blocking handler calls (2 ms or longer), or (estimation) clocked
+  from refusals: while a driver keeps answering "side tx busy", the bytes it accepted between refusals
+  over the time between them is its real drain rate, which can also lower a declared rate. A handler
+  that returns at once only bounds the rate from below and seeds an unknown link.
+- **Backlog**: each handoff extends the side's modelled serialization end; with estimation,
+  frames the router holds pinned to the side after a refusal are added at selection.
+- **One-way latency** (declared, or with estimation measured): half the round trip of hop ACKs (frames acknowledged on their first offer),
+  time-sync exchanges answered over the side, or the declared value. Samples are min-biased (fall
+  fast, rise slowly) so queueing does not inflate the propagation estimate. With estimation a hop
+  round trip is timed from the frame's modelled departure (the end of the backlog ahead of it plus
+  its own serialization, at most 5 s after the handoff), not from the handoff.
+- **Hop retry timer** (estimation): a hop-reliable frame's retransmit interval also starts at its
+  modelled departure. A large frame behind a backlog on a slow link (a 1.7 KB schema frame takes
+  0.7 s on a 2.4 kB/s radio) is no longer re-sent while it is still waiting to go out, which used to
+  saturate the radio with copies for many seconds. The retry window (8 retries) grows by the same
+  amount per attempt, so an Ordered hop stream gives up and resynchronises only after an outage
+  that long (about 3 s rather than 2 s for a 2.8 KB schema frame on a 16 kB/s link).
+- **Loss** (estimation): hop retransmit timeouts that are not explained by modelled queueing; each 1/1024 of
+  loss adds about 1 ms of expected-delivery cost. The estimate halves every 5 s without new evidence,
+  so a link that stops carrying reliable traffic (and so gets no ACKs to clear it) is not penalised
+  for an old timeout forever.
+- **Liveness** (estimation): the smoothed gap between frames from known peers on the side. A chatty link
+  (gap under 1 s) that goes quiet for 4 gaps (at least 250 ms), or two hop timeouts in a row,
+  is *suspect*: it keeps its traffic but each frame is also offered on the best healthy path (else
+  the best other live one), unless that path's modelled backlog exceeds 50 ms: an idle path's
+  peer is quiet too, and copies would only delay the backup path's own frames. Quiet
+  for 16 gaps (at least 1.5 s) it is *down*: traffic moves off it and one probe copy per second
+  goes over it. When it is heard again it keeps backup copies for 500 ms before carrying traffic
+  alone. Links whose peers rarely talk are judged by discovery leases only.
+
+Because backlogs only grow as frames are assigned, consecutive frames get non-decreasing expected
+arrivals: a burst fills the fast path first and only spills the frames that arrive no later over the
+slow path, so a receiver consuming in order is not stalled behind the slow path. Light traffic stays
+on the lowest-latency path.
+
+- Urgent-class types (`set_type_scheduling_class(ty, -1)`) go on every path, live ones fastest
+  first, then any judged down (a path judged down may only be idle; an urgent frame never depends
+  on that judgement). The receiver's duplicate filter keeps the first copy; a copy arriving after
+  the filter has forgotten the ID (a slow path's backlog) is delivered again, so urgent handlers
+  must be idempotent, as ABORT is.
+- Ordered types keep one path while frames are in flight on it (hop reliable history or modelled
+  backlog), since receivers order per link; they move once the old path has drained
+  (estimation; otherwise the monotonic expected arrivals keep their order in the model).
+- Frames whose end-to-end receipt contract names a single destination are scheduled like any
+  other over the sides reaching it (redundant paths to the same board); a contract naming several
+  destinations still goes to every candidate side, since the sides may lead to different boards.
+  Receipts and replays recover a loss; a copy of every frame on every path used to saturate the
+  slow path (with hop retransmits of the copies) and leave it backlogged when the fast path failed.
+- End-to-end replays of a single-destination frame, and the first send of an Ordered frame released
+  by its predecessor's receipt, take that destination's route plan at the time of sending: over
+  redundant paths the one the scheduler expects to deliver first *now* (with a backup copy while
+  it is suspect), not the side the destination was first recorded on. (They used to follow that
+  recorded side, which was simply the last discovered one: an Ordered stream over an umbilical and
+  a radio sent everything after its first frame over the radio, delivering 28 of 160 frames.) An
+  Ordered replay (no receipt within the retry interval) also keeps the recorded side, a second
+  path whenever the plan picks another, so the head of the stream does not spend its whole retry
+  budget on one dead path and fail the queued tail. Replays of a frame with several destinations
+  still go only toward those yet to confirm.
+- Ordered end-to-end delivery stays stop-and-wait (one frame of each Ordered type in flight from the
+  originating router, see the README): over redundant paths every frame now takes the fast path,
+  so its throughput is one frame per fast-path round trip, and during an outage one per round trip
+  of the surviving path.
+- The router orders its own queue (receipts and urgent frames first), not a driver's: a frame
+  handed to a side waits behind whatever that side's driver already holds. Declare slow links
+  (`set_side_link_estimate`): with an undeclared radio's rate unknown at start-up, the discovery
+  schema exchange can fill its driver for seconds, and with learned estimates the far router may
+  route its own traffic over the radio. Receipts then queue behind it there, and an Ordered head
+  can exhaust its retries during a failover.
+- A frame whose contract names only this router, which delivers it locally, is never forwarded. A
+  side "reaching" this router does so through another router on a redundant path, and forwarding
+  used to loop frames between the two paths until the duplicate filter had forgotten them, so the
+  receiver delivered them again seconds later.
+- `RouteSelectionMode::Failover` skips a side judged down (estimation) before its discovery lease
+  expires.
+  `Fanout` and `Weighted` are unchanged.
+
+Every estimate is visible per side in `export_runtime_stats()` (`adaptive`: `capacity_source`,
+`latency_us`, `loss_per_1024`, `backlog_us`, `rx_gap_ms`, `health`, ...). Hosted builds also keep a
+bounded table (64 rows) of one-way latency to individual boards per first-hop side, learned from
+end-to-end receipts and time-sync exchanges, exported by `export_destination_paths()`.
+
+No wire format changes: every signal is an existing frame (hop ACK, receipt, time-sync response,
+ordinary traffic and discovery keepalives).
 
 ## Queue variants and processing
 
@@ -179,6 +285,48 @@ same budget model for its RX/TX/replay queues, recent IDs, reliable buffers, and
 topology. Schema admission reclaims queued packets in priority order before refusing an update.
 Existing routes are never eviction victims of incoming traffic; oversized metadata changes
 are refused transactionally. Silent-peer expiry and explicit leave messages still remove routes.
+
+## Duplicate suppression
+
+Reliable application frames carry their origin (originating router's boot epoch and origin
+sequence; see Wire Format, "Reliable header"). Every copy of a frame has the same origin: the
+copy on each redundant path, hop retransmits, end-to-end replays, released Ordered successors.
+A receiver keeps one anti-replay window per source address (as in IPsec/DTLS):
+
+- the highest origin sequence accepted from the source and a ring bitmap (RFC 6479) of the
+  `RX_REPLAY_WINDOW` sequences at and below it, moving in 64-frame blocks, so between
+  `RX_REPLAY_WINDOW - 63` and `RX_REPLAY_WINDOW` of them are tracked. Sequences are 16 bits,
+  1..=65535 then 1 again, compared with serial-number arithmetic: a copy would have to be
+  32768 of its source's frames late to be misjudged, minutes at any rate SEDSnet carries;
+- a sequence whose bit is set is a **duplicate**: not delivered again, but receipted as before,
+  so a sender that missed the receipt stops retrying;
+- a sequence below the window floor is **stale**: dropped without delivery and without a
+  receipt. It is either a copy of a frame accepted long ago or a frame the sender has already
+  resolved: the window covers `RX_REPLAY_WINDOW` frames the source originated after it (to any
+  destination), far longer than the reliable retry lifetime (12 retries x 400 ms plus margin,
+  about 6 s at the GS; 512 frames is 50 frames/s for 10 s, 4096 is 400 frames/s). A sender that
+  has not seen a receipt within its retries reports the frame exhausted, as for any lost frame;
+- a new boot epoch means the source restarted: its window starts again from that frame. Frames
+  from the epoch before are stale. Host routers draw the epoch from the OS; embedded boards
+  should call `set_boot_entropy` (`seds_set_boot_entropy`) with a hardware RNG value or a boot
+  counter before creating routers, so an identical reboot cannot reuse an epoch;
+- up to `RX_REPLAY_PEERS` sources are tracked (windows allocated as sources appear). A source
+  silent for `RX_REPLAY_IDLE_MS` (30 s) may be forgotten to make room; a source arriving while
+  every window belongs to a source heard more recently waits (its frames are not receipted, so
+  its sender retries) rather than evicting a window a late copy may still need;
+- a frame whose local handling failed is un-marked, so its re-send is accepted.
+
+Memory: `RX_REPLAY_WINDOW / 8 + 24` bytes per tracked source: 88 bytes on embedded (window 512,
+up to 8 sources, at most 704 bytes), 536 bytes on hosts (window 4096, up to 64 sources). All
+three limits are build-time constants (`RX_REPLAY_PEERS`, `RX_REPLAY_WINDOW`,
+`RX_REPLAY_IDLE_MS`; `build.py --env`, CMake `SEDSNET_ENV_<KEY>`). `export_runtime_stats()`
+reports `reliable.anti_replay` (own epoch, tracked sources, duplicates, stale, deferred,
+restarts, forgotten) in Rust, the C runtime stats JSON and Python.
+
+Frames without an origin (best-effort types, internal control types, frames an application packs
+under another sender's name) are recognised by packet ID in the recent‑ID cache
+(`MAX_RECENT_RX_IDS`), which a late enough copy can outlive; this is why urgent best-effort
+handlers must be idempotent (see Multipath scheduling).
 
 ## Error handling and retries
 

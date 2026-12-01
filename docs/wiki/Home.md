@@ -28,6 +28,7 @@ Step-by-step setup and usage by language.
 - [Build-and-Configure](Build-and-Configure)
 - [Release-Checklist](Release-Checklist)
 - [Time-Sync](Time-Sync)
+- [Packet-FEC](Packet-FEC)
 - [Usage-Rust](Usage-Rust)
 - [Usage-C-Cpp](Usage-C-Cpp)
 - [Usage-Python](Usage-Python)

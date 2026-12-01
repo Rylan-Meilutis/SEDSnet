@@ -507,6 +507,14 @@ fn assert_runtime_json_shape(doc: &Value, expected_side_name: &str) {
     assert!(adaptive.get("effective_weight").unwrap().is_u64());
     assert!(adaptive.get("last_observed_ms").unwrap().is_u64());
     assert!(adaptive.get("sample_count").unwrap().is_u64());
+    assert!(adaptive.get("capacity_source").unwrap().is_u64());
+    assert!(adaptive.get("latency_us").unwrap().is_u64());
+    assert!(adaptive.get("latency_samples").unwrap().is_u64());
+    assert!(adaptive.get("loss_per_1024").unwrap().is_u64());
+    assert!(adaptive.get("backlog_us").unwrap().is_u64());
+    assert!(adaptive.get("rx_gap_ms").unwrap().is_u64());
+    assert!(adaptive.get("last_rx_ms").unwrap().is_u64());
+    assert!(adaptive.get("health").unwrap().is_string());
 
     let queues = doc.get("queues").unwrap();
     assert!(queues.get("rx_len").unwrap().is_u64());

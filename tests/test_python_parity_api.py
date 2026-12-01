@@ -63,6 +63,17 @@ class PythonParityApiTests(unittest.TestCase):
         r.set_side_compact_bundle(side, True)
         self.assertTrue(r.side_compact_bundle_active(side))
         r.note_side_link_probe_sample(side, 64, 3)
+        r.set_side_link_estimate(side, 2400, 60000)
+        adaptive = r.export_runtime_stats()["sides"][0]["adaptive"]
+        self.assertEqual(adaptive["estimated_capacity_bps"], 2400)
+        self.assertEqual(adaptive["latency_us"], 60000)
+        self.assertEqual(adaptive["capacity_source"], 3)
+        self.assertEqual(adaptive["health"], "healthy")
+        for key in ("latency_samples", "loss_per_1024", "backlog_us", "rx_gap_ms", "last_rx_ms"):
+            self.assertIsInstance(adaptive[key], int)
+        self.assertEqual(r.export_destination_paths(), [])
+        with self.assertRaises(RuntimeError):
+            r.set_side_link_estimate(99, 1, 1)
         with self.assertRaises(RuntimeError):
             r.set_side_point_to_point(99, True)
         self.assertFalse(r.has_queued_work())
@@ -115,6 +126,9 @@ class PythonParityApiTests(unittest.TestCase):
         relay = seds.Relay(now_ms=lambda: 0)
         a = relay.add_side_packed_small_packets("a", lambda f: None, max_frame_bytes=64)
         relay.note_side_link_probe_sample(a, 32, 2)
+        relay.set_side_link_estimate(a, 11520, 2000)
+        self.assertEqual(relay.export_runtime_stats()["sides"][0]["adaptive"]["latency_us"], 2000)
+        self.assertEqual(relay.export_destination_paths(), [])
         relay.drain_queues_with_timeout(0)
 
 

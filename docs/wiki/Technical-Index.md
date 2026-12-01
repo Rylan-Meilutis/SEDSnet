@@ -11,6 +11,7 @@ internal behavior.
 ## Packet format and processing
 
 - [Technical-Wire-Format](Technical-Wire-Format)
+- [Packet-FEC](Packet-FEC) (repair frames `0x68`/`0x69`, `LINK_CAPABILITY_FEC`)
 - [Technical-Discovery-and-Internal-Formats](Technical-Discovery-and-Internal-Formats)
 - [Technical-Packet-Details](Technical-Packet-Details)
 

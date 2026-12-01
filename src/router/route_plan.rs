@@ -543,7 +543,7 @@ impl Router {
                     return Ok(RemoteSidePlan::Target(select_sides(
                         &mut st,
                         exact,
-                        RouteSelectionOrigin::Discovered,
+                        RouteSelectionOrigin::Discovered(FrameHint::of(data, ty)),
                     )));
                 }
                 // Known publisher routes which are excluded or denied remain
@@ -634,6 +634,7 @@ impl Router {
                         &eps,
                         &matches,
                         self.clock.now_ms(),
+                        FrameHint::of(data, ty),
                     );
                     return Ok(RemoteSidePlan::Target(sides));
                 }

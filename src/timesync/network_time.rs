@@ -101,10 +101,13 @@ impl NetworkTime {
                 let secs = crate::timesync_discipline::div_u64_1e9(ns);
                 (secs, (ns - secs * 1_000_000_000) as u32)
             }
-            Err(_) => (
-                u64::try_from(unix_ns / 1_000_000_000).ok()?,
-                unix_ns.rem_euclid(1_000_000_000) as u32,
-            ),
+            Err(_) => {
+                // At least 2^64 here: the quotient fits u64 until year ~5.8e11.
+                let ns = unix_ns as u128;
+                let (secs, nanos) =
+                    crate::wide_div::div_wide((ns >> 64) as u64, ns as u64, 1_000_000_000)?;
+                (secs, nanos as u32)
+            }
         };
         // Before 2106 the seconds fit 32 bits and divide in hardware.
         let (days, sod) = match u32::try_from(secs) {

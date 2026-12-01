@@ -80,7 +80,7 @@ impl Router {
                 }
                 let is_discovery = discovery::is_discovery_type(ty);
                 if !ignore_local {
-                    if self.is_duplicate_pkt(&data)? {
+                    if self.is_duplicate_local_pkt(&data)? {
                         return Ok(());
                     }
                     if !is_discovery
@@ -425,13 +425,20 @@ impl Router {
                 }
             }
             RouterTxItem::EndToEndReplay { packet_id } => {
-                let Some((data, mut sides)) = self.end_to_end_retransmit_sides(packet_id) else {
+                let Some((data, mut sides, plan)) = self.end_to_end_retransmit_sides(packet_id)
+                else {
                     return Ok(());
                 };
-                if sides.is_empty() {
-                    let RemoteSidePlan::Target(fallback_sides) =
-                        self.remote_side_plan(&data, None)?;
-                    sides = fallback_sides;
+                if plan {
+                    // At most the recorded side is already there (see
+                    // `end_to_end_retransmit_sides`).
+                    let RemoteSidePlan::Target(mut planned) = self.remote_side_plan(&data, None)?;
+                    if let Some(&recorded) = sides.first()
+                        && !planned.contains(&recorded)
+                    {
+                        planned.push(recorded);
+                    }
+                    sides = planned;
                 }
                 #[cfg(feature = "std")]
                 let _retry_intent = self.retry_intent(Some(packet_id), true);

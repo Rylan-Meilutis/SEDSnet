@@ -95,6 +95,7 @@ pub mod diagnostics;
 pub mod discovery;
 mod endpoint_list;
 mod error;
+pub mod fec;
 mod lock;
 mod macros;
 pub mod memory_admission;
@@ -134,6 +135,7 @@ pub mod timesync;
 pub mod timesync_discipline;
 mod type_stats;
 mod varint;
+mod wide_div;
 #[cfg(feature = "compact-bundle")]
 pub mod wire_bundle;
 pub mod wire_format;

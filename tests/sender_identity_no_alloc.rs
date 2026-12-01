@@ -8,7 +8,10 @@ use std::{
     cell::Cell,
     ffi::{c_char, c_void},
     ptr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 // Exercise the public C ABI symbols; the Rust c_api module stays private.
 unsafe extern "C" {
@@ -49,17 +52,49 @@ unsafe extern "C" {
         station_len: usize,
     ) -> bool;
 }
-thread_local! {static COUNT:Cell<Option<usize>>=const{Cell::new(None)};}
+thread_local! {
+    static COUNT: Cell<Option<usize>> = const { Cell::new(None) };
+    // Set while a diagnostic backtrace is being captured and printed, so the
+    // allocations it makes itself are neither counted nor traced.
+    static TRACING: Cell<bool> = const { Cell::new(false) };
+}
+// Diagnostic, off by default: with SEDSNET_ALLOC_TRACE set, every counted
+// allocation prints its backtrace (run with --nocapture to see it).
+static TRACE: AtomicBool = AtomicBool::new(false);
+/// Start counting this thread's allocations. Reads the environment first,
+/// because that read allocates.
+fn arm() {
+    TRACE.store(
+        std::env::var_os("SEDSNET_ALLOC_TRACE").is_some(),
+        Ordering::Relaxed,
+    );
+    COUNT.with(|c| c.set(Some(0)));
+}
 struct Counting;
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        let _ = COUNT.try_with(|c| {
-            if let Some(n) = c.get() {
-                c.set(Some(n + 1))
+        if !TRACING.try_with(Cell::get).unwrap_or(true) {
+            let counted = COUNT
+                .try_with(|c| match c.get() {
+                    Some(n) => {
+                        c.set(Some(n + 1));
+                        true
+                    }
+                    None => false,
+                })
+                .unwrap_or(false);
+            if counted && TRACE.load(Ordering::Relaxed) {
+                TRACING.with(|t| t.set(true));
+                eprintln!(
+                    "SEDSNET_ALLOC_TRACE: counted allocation of {} bytes at\n{}",
+                    l.size(),
+                    std::backtrace::Backtrace::force_capture()
+                );
+                TRACING.with(|t| t.set(false));
             }
-        });
+        }
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
@@ -131,7 +166,7 @@ fn sender_match_rust_and_c_predicates_allocate_nothing() {
     assert_eq!(seds_router_process_all_queues(c), 0);
     let assigned = "@addr:101";
     let unknown = "@addr:4294967295";
-    COUNT.with(|c| c.set(Some(0)));
+    arm();
     for _ in 0..1000 {
         assert!(receiver.sender_matches_hostname(name, name));
         assert!(receiver.sender_matches_hostname(&compact, name));
@@ -172,8 +207,7 @@ fn station_match_rust_and_c_predicates_allocate_nothing() {
     let station = "RRLS";
     let compact = format!("@addr:{}", sedsnet::packet::sender_address_u32(station));
     let other = "GS";
-    COUNT.with(|n| n.set(Some(0)));
-    for _ in 0..1000 {
+    let round = || {
         assert!(receiver.sender_matches_station(&compact, station));
         assert!(!receiver.sender_matches_station(&compact, other));
         assert!(receiver.sender_matches_station(station, station));
@@ -191,6 +225,17 @@ fn station_match_rust_and_c_predicates_allocate_nothing() {
             other.as_ptr() as *const c_char,
             other.len()
         ));
+    };
+    // Warm up before counting. On macOS (and other targets where std's Mutex
+    // is pthread-backed) the first lock of a std::sync::Mutex boxes its
+    // pthread_mutex_t, so each router's first state lock allocates once.
+    // Linux's futex Mutex never allocates, and no_std builds use
+    // telemetry_lock, so the predicates themselves stay allocation-free; this
+    // one-time std cost belongs to the router, not to the measured calls.
+    round();
+    arm();
+    for _ in 0..1000 {
+        round();
     }
     assert_eq!(COUNT.with(|n| n.replace(None)), Some(0));
     seds_router_free(c);

@@ -608,6 +608,9 @@ impl Router {
         let local_address = self.state.lock().local_address.address;
         let mut response = None;
         let mut poll_after = false;
+        // An answered exchange times its side's round trip.
+        #[cfg(feature = "path-estimation")]
+        let mut path_round_trip: Option<(RouterSideId, u64)> = None;
 
         {
             let mut st = self
@@ -758,6 +761,13 @@ impl Router {
                         });
                         if answered {
                             st.pending_request = None;
+                            #[cfg(feature = "path-estimation")]
+                            if resp.seq & crate::timesync::TIMESYNC_UTC_REPORT == 0
+                                && let Some(side) = src
+                            {
+                                path_round_trip =
+                                    Some((side, now_mono_ms.saturating_sub(resp.t1_ms)));
+                            }
                         }
                         let steered = Self::timesync_handle_response_locked(
                             &mut st,
@@ -784,6 +794,25 @@ impl Router {
             }
         }
 
+        #[cfg(feature = "path-estimation")]
+        if let Some((side, rtt_ms)) = path_round_trip
+            && rtt_ms <= 60_000
+        {
+            let mut st = self.state.lock();
+            if let Some(stats) = st.adaptive_route_stats.get_mut(&side) {
+                stats.note_round_trip(rtt_ms.saturating_mul(1_000), now_mono_ms);
+            }
+            #[cfg(feature = "std")]
+            Self::note_destination_round_trip_locked(
+                &mut st,
+                Self::sender_hash(pkt.sender()),
+                Some(pkt.sender()),
+                side,
+                rtt_ms.saturating_mul(1_000),
+                now_mono_ms,
+                "timesync",
+            );
+        }
         if let Some((seq, t1, t2, t3, dst, epoch)) = response {
             self.queue_internal_timesync_response(seq, t1, t2, t3, dst, called_from_queue, epoch)?;
         }

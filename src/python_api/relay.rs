@@ -10,7 +10,7 @@ use super::*;
 ///   - uses the same Clock abstraction as Router.
 #[pyclass(name = "Relay")]
 pub struct PyRelay {
-    inner: SArc<Relay>,
+    pub(super) inner: SArc<Relay>,
     _now_cb: Option<Py<PyAny>>,
     _tx_cbs: Vec<Option<Py<PyAny>>>,
 }
@@ -480,6 +480,19 @@ impl PyRelay {
         self.inner
             .note_side_link_probe_sample(side_id as usize, bytes, duration_ms)
             .map_err(py_err_from)
+    }
+
+    /// Declare a side's link: serialization rate (bytes/s) and one-way
+    /// latency (us); 0 leaves either to learning.
+    fn set_side_link_estimate(&self, side_id: u32, rate_bps: u64, latency_us: u32) -> PyResult<()> {
+        self.inner
+            .set_side_link_estimate(side_id as usize, rate_bps, latency_us)
+            .map_err(py_err_from)
+    }
+
+    /// Per-board path estimates: one-way latency per first-hop side.
+    fn export_destination_paths(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        destination_paths_to_pylist(py, self.inner.export_destination_paths())
     }
 
     fn drain_queues_with_timeout(&self, timeout_ms: u32) -> PyResult<()> {

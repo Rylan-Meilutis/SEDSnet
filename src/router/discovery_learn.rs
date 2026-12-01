@@ -292,6 +292,7 @@ impl Router {
                 changed = true;
             }
             if sender_state.link_capabilities != Some(ad.link_capabilities) {
+                self.fec_note_peer_capabilities(&mut st, side, ad.link_capabilities.flags);
                 sender_state.link_capabilities = Some(ad.link_capabilities);
                 changed = true;
             }
@@ -533,7 +534,9 @@ impl Router {
             return Ok(true);
         }
         if pkt.data_type() == DataType::DiscoveryLinkCapabilities {
-            let _ = discovery::decode_discovery_link_capabilities(pkt)?;
+            let _caps = discovery::decode_discovery_link_capabilities(pkt)?;
+            #[cfg(sedsnet_fec_rx)]
+            self.fec_note_peer_capabilities(&mut self.state.lock(), side, _caps.flags);
             self.note_payload_codec_packet(side, pkt, true);
             return Ok(true);
         }

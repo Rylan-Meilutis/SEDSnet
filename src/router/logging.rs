@@ -58,11 +58,29 @@ pub(super) fn make_error_payload(msg: &str) -> crate::SharedBytes {
 /// Generic raw logger function used by Router::log and Router::log_queue.
 /// Builds a Packet from the provided data slice and passes it to the
 /// provided transmission function.
+#[cfg(test)]
 pub(super) fn log_raw<T, F>(
     sender: Arc<str>,
     ty: DataType,
     data: &[T],
     timestamp: u64,
+    tx_function: F,
+) -> TelemetryResult<()>
+where
+    T: LeBytes,
+    F: FnMut(Packet) -> TelemetryResult<()>,
+{
+    log_raw_with_origin(sender, ty, data, timestamp, &|| None, tx_function)
+}
+
+/// `log_raw`, giving a reliable packet `origin()` (decided by the schema
+/// lookup the encoding needs anyway; best-effort packets never call it).
+pub(super) fn log_raw_with_origin<T, F>(
+    sender: Arc<str>,
+    ty: DataType,
+    data: &[T],
+    timestamp: u64,
+    origin: &dyn Fn() -> Option<crate::wire_format::ReliableOrigin>,
     mut tx_function: F,
 ) -> TelemetryResult<()>
 where
@@ -113,7 +131,10 @@ where
     } else {
         crate::config::StandardSmallPayload::from_arc(encode_slice_le(data))
     };
-    let pkt = Packet::new_local(ty, meta.endpoints_owned(), sender, timestamp, payload)?;
+    let mut pkt = Packet::new_local(ty, meta.endpoints_owned(), sender, timestamp, payload)?;
+    if meta.reliable != crate::ReliableMode::None {
+        pkt.set_reliable_origin(origin());
+    }
     tx_function(pkt)
 }
 

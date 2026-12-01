@@ -117,6 +117,67 @@ fn try_receive(r: &Router, side: usize, frame: &[u8]) -> bool {
     r.rx_packed_from_side(frame, side).is_ok() && r.process_all_queues().is_ok()
 }
 
+/// The repairs the standalone encoder emits for a `fec` row's sources.
+#[cfg(feature = "fec")]
+fn fec_repairs(row: &[String]) -> String {
+    use sedsnet::fec::{FecEncoder, FecParams};
+    let (k, r, mtu): (u8, u8, usize) = (
+        row[1].parse().unwrap(),
+        row[2].parse().unwrap(),
+        row[3].parse().unwrap(),
+    );
+    let mut enc = FecEncoder::new(FecParams::new(k, r, 0));
+    let mut out = Vec::new();
+    for frame in row[4].split(',') {
+        enc.protect(&unhex(frame), 0);
+    }
+    enc.emit_repairs_split(mtu, |b| {
+        out.push(hex(b));
+        Ok::<(), ()>(())
+    })
+    .unwrap();
+    out.join(",")
+}
+
+/// Lose every single source (and, with r >= 2, every pair) and require the
+/// standalone decoder to rebuild exactly the lost frames.
+#[cfg(feature = "fec")]
+fn fec_check_recovery(row: &[String], check: &mut Check) {
+    use sedsnet::fec::FecDecoder;
+    let sources: Vec<Vec<u8>> = row[4].split(',').map(unhex).collect();
+    let repairs: Vec<Vec<u8>> = row[5].split(',').map(unhex).collect();
+    let r: usize = row[2].parse().unwrap();
+    let n = sources.len();
+    let mut patterns: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
+    if r >= 2 {
+        for a in 0..n {
+            for b in a + 1..n {
+                patterns.push(vec![a, b]);
+            }
+        }
+    }
+    for lost in patterns {
+        let mut dec = FecDecoder::new(0);
+        for (i, frame) in sources.iter().enumerate() {
+            if !lost.contains(&i) {
+                dec.accept_source(frame);
+            }
+        }
+        let mut rebuilt = Vec::new();
+        for repair in &repairs {
+            dec.accept_repair(repair, |f| rebuilt.push(f.to_vec()));
+        }
+        rebuilt.sort();
+        let mut expected: Vec<Vec<u8>> = lost.iter().map(|&i| sources[i].clone()).collect();
+        expected.sort();
+        check.eq(
+            &format!("fec {} {} {} lost {lost:?}", row[1], row[2], row[3]),
+            rebuilt,
+            expected,
+        );
+    }
+}
+
 #[derive(Default)]
 struct Check {
     failures: Vec<String>,
@@ -295,6 +356,16 @@ fn cross_binding_vectors() {
                     Some(credential),
                 );
             }
+            #[cfg(feature = "fec")]
+            "fec" => {
+                let got = fec_repairs(row);
+                outputs.entry(*index).or_default().push((5, got.clone()));
+                check.eq(
+                    &format!("fec {} {} {}", row[1], row[2], row[3]),
+                    got,
+                    row[5].clone(),
+                );
+            }
             "frame" => {
                 let (r, frames) = sender_router(row[2].parse().unwrap());
                 let ty = types[&row[1]];
@@ -380,6 +451,12 @@ fn cross_binding_vectors() {
         delivered.lock().unwrap().clone(),
         expected,
     );
+
+    // FEC: every pattern of up to r lost sources is rebuilt from the repairs.
+    #[cfg(feature = "fec")]
+    for (_, row) in rows.iter().filter(|(_, r)| r[0] == "fec") {
+        fec_check_recovery(row, &mut check);
+    }
 
     // A relay forwards sealed frames unchanged; it never needs the key.
     let forwarded: Frames = Arc::default();

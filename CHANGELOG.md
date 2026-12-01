@@ -1,5 +1,349 @@
 # Changelog
 
+## 9.0.0
+
+Major release: packet FEC becomes part of the SEDSnet wire standard, and
+redundant paths to one node are scheduled per frame by earliest expected
+delivery. The whole stack updates together; 8.x nodes are not expected to
+interoperate with 9.0 nodes on a side that uses FEC.
+
+### Breaking changes
+
+- Wire: new side-transport frame kinds `0x68` (FEC repair) and `0x69`
+  (repair piece), and discovery link capability bits `LINK_CAPABILITY_FEC`
+  (`0x0000_0080`, sends repairs from the start) and
+  `LINK_CAPABILITY_FEC_DECODE` (`0x0000_0100`, decodes repairs; every FEC
+  build sets it). Protected frames themselves are unchanged. A build
+  without FEC drops repair frames as unknown kinds.
+- Behaviour: packet FEC is on by default on every side of every build with
+  the `fec` feature (`default`, `python`, and embedded builds that enable
+  it): `SideOptions::fec` defaults to `FecParams::AUTO` (adaptive, sized for
+  the link, repairs off until the measured loss reaches 3 %; see Added).
+- Rust: `SideOptions` (`RouterSideOptions`, `RelaySideOptions`) has a new
+  public field `fec: FecParams` when the `fec` feature is built (it is in
+  `default` and `python`). Exhaustive struct literals must add it.
+- Rust: `diagnostics::AdaptiveLinkStats` has new public fields
+  (`capacity_source`, `latency_us`, `latency_samples`, `loss_per_1024`,
+  `backlog_us`, `rx_gap_ms`, `last_rx_ms`, `health`); code that builds or
+  exhaustively destructures it must add them.
+- New Cargo features: `fec` (in `default` and `python`, opt-in on
+  `embedded`), `fec-xor` (implies `fec`), `fec-decode-xor` (receive only)
+  and `path-estimation` (implied by `std`, opt-in on `embedded`). CMake:
+  `SEDSNET_FEC`, `SEDSNET_FEC_XOR`, `SEDSNET_FEC_DECODE_XOR`,
+  `SEDSNET_PATH_ESTIMATION`.
+- C: `SEDS_LINK_CAPABILITY_PAYLOAD_COMPRESSION`, `SEDS_LINK_CAPABILITY_FEC`
+  and `SEDS_LINK_CAPABILITY_FEC_DECODE` join `SedsLinkCapabilityFlags`; the runtime stats JSON gains per-side
+  link-estimate fields.
+- Wire: the reliable header of every reliable application frame a router
+  originates carries its origin (reliable-header flag `0x10`, then the
+  originating router's boot epoch and a per-router origin sequence, `u16`
+  LE each: 4 bytes). Receivers suppress duplicates with it (see Fixed). An
+  8.x decoder rejects the flag ("reliable header flags").
+- Rust: `diagnostics::ReliableRuntimeStats` has a new public field
+  `anti_replay: AntiReplayStats`; code that builds or exhaustively
+  destructures it must add it. `Packet::data_size` is now the payload
+  length itself (the cached field it returned is gone; they were always
+  equal).
+- Behaviour: redundant discovered paths are no longer balanced by the
+  adaptive weighted round robin but scheduled per frame by earliest expected
+  delivery (see Changed). Frames whose end-to-end receipt contract names a
+  single destination are scheduled instead of copied to every candidate
+  path; end-to-end replays and released Ordered successors follow the
+  destination's current route plan instead of the side it was first
+  recorded on.
+
+### Migration
+
+- Rust: add `#[cfg(feature = "fec")] fec: sedsnet::fec::FecParams::AUTO,`
+  (the default) or `FecParams::OFF` to `SideOptions { .. }` literals (or end
+  them with `..Default::default()`). `SideOptions::with_fec` exists in every
+  build and is ignored without the feature, so it needs no `cfg`.
+  `FecParams::default()` is now `FecParams::AUTO` (it was all zeros, `OFF`).
+- Embedded boards reachable over more than one path (for example a wired
+  link and a radio): enable `path-estimation` (CMake
+  `SEDSNET_PATH_ESTIMATION=ON`, about 3.5 KB of flash) and declare each
+  link's rate and one-way latency with `set_side_link_estimate`
+  (`seds_router_set_side_link_estimate`), at least for radio links. Boards
+  with a single path need neither.
+- Embedded boards: call `set_boot_entropy` (`seds_set_boot_entropy`) before
+  creating routers with a hardware RNG value, ADC noise or a boot counter
+  kept in flash. It seeds the boot epoch receivers use to tell a restarted
+  board from late copies of its earlier frames; host builds draw it from the
+  OS and need nothing.
+- FEC is on by default (`FecParams::AUTO`) wherever the `fec` feature is
+  built; nothing needs setting. A clean link carries at most one probe
+  repair per 8 blocks and per second, and only to a single hop-local peer
+  that decodes repairs. To turn it off: per side `with_fec(FecParams::OFF)`
+  / `set_side_fec(side, FecParams::OFF)` (C `seds_router_set_side_fec(r,
+  side, NULL)`, Python `set_side_fec(side, **sedsnet.FEC_PARAMS_OFF)`); per
+  router `set_fec_enabled(false)` (C `seds_router_set_fec_enabled`, Python
+  `set_fec_enabled(False)`); per build, leave the feature out.
+- Embedded boards choose a build (see `docs/wiki/Build-and-Configure.md`,
+  Packet FEC profiles): the RF board `fec-xor` (CMake
+  `SEDSNET_FEC_XOR=ON`) and `FecParams::RADIO` on the radio side as before
+  (an AUTO compact-bundle side is `RADIO` too); boards that cannot afford
+  it keep the `embedded` default without FEC, or `fec-decode-xor` (CMake
+  `SEDSNET_FEC_DECODE_XOR=ON`) to rebuild one lost frame per block from a
+  peer's repairs without sending any. The flight computer stays without
+  FEC (it has about 5.9 KB of flash free).
+- Code that counts frames on a side's wire (tests, captures) sees probe
+  repairs (`0x68` / `0x69`) on a point-to-point side whose peer decodes
+  them; set that side `FecParams::OFF` if it must carry none.
+- A writer that sends its own air units (compact bundles) calls
+  `fec_protect_frame` (`seds_router_fec_protect_frame`) after each frame it
+  writes and `fec_flush_side` (`seds_router_fec_flush_side`) at the end of
+  its turn; the router protects the frames it hands a packed side itself.
+- C code that uses the FEC API guards it with `SEDS_ENABLE_FEC` (sending:
+  `fec` / `fec-xor`) or `SEDS_ENABLE_FEC_DECODE` (counters, decoder and
+  helpers: any FEC build), which the CMake interface defines from the
+  options (host builds: both).
+
+### Known limitations
+
+- With learned (undeclared) link estimates and a large static schema,
+  failover between two paths can still lose frames: Ordered streams, and
+  Unordered streams that overload the radio during the outage (330 to 360 of
+  360 frames of a 40 Hz stream in the two-path simulation, depending on the
+  catalog size and run). None is delivered twice. Declare radio
+  links with `set_side_link_estimate`.
+- Best-effort urgent frames (no origin) are still recognised by packet ID
+  in the recent-ID cache (`MAX_RECENT_RX_IDS`): with learned link estimates
+  a copy sent on the path judged down can outlive it and be delivered again
+  (as in 8.x; urgent handlers such as ABORT are idempotent). Make a command
+  reliable to have every copy suppressed by its origin.
+
+### Added
+
+- Anti-replay windows for reliable application frames: per source, the
+  highest origin sequence accepted and a ring bitmap of the
+  `RX_REPLAY_WINDOW` before it (as in IPsec/DTLS; RFC 6479). A copy whose
+  bit is set is a duplicate (receipted, not delivered); one below the window
+  or from the source's previous boot epoch is stale (dropped without a
+  receipt); a new epoch restarts the source's window. Build-time constants
+  `RX_REPLAY_PEERS` (64 host, 8 embedded), `RX_REPLAY_WINDOW` (4096 host,
+  512 embedded; a power of two) and `RX_REPLAY_IDLE_MS` (30000), set with
+  `build.py --env` or CMake `SEDSNET_ENV_<KEY>`. RAM: `RX_REPLAY_WINDOW / 8 +
+  24` bytes per tracked source (88 bytes embedded, up to 704 bytes; 536
+  bytes host), allocated as sources appear. About 3.1 KB of flash on the
+  default embedded image; `Packet` keeps its size (the origin replaces the
+  cached payload length). Embedded per-operation instructions against 8.1.0+
+  the 9.0 changes before it (perf-smoke, Cortex-M4): reliable forwarding
+  0.9 % fewer, best-effort logging and receive 0.1 to 0.8 % more, reliable
+  send and ACK 0.9 % more, saturated queue admission 1.7 % more.
+- `router::set_boot_entropy` (C `seds_set_boot_entropy`, Python
+  `set_boot_entropy`), `Packet::reliable_origin` and
+  `wire_format::ReliableOrigin`; runtime stats `reliable.anti_replay`
+  (own `origin_epoch`, tracked `sources`, `duplicates`, `stale`,
+  `deferred`, `restarts`, `forgotten`) in Rust, the C runtime stats JSON and
+  Python.
+- Packet FEC (`sedsnet::fec`, features `fec` and `fec-xor`): a side sends `r`
+  repair frames after every block of `k` frames, and a receiver rebuilds up to
+  `r` lost frames per block without a retransmission. Systematic Cauchy
+  Reed-Solomon code over GF(2^8) (plain XOR for one repair), tags from each
+  frame's own CRC32, rebuilt frames CRC-checked. Hop by hop, outside
+  compression, templates, chunking, bundles and E2E sealing; relays rebuild on
+  ingress and re-protect on egress with their own parameters and never forward
+  repairs. Abort keeps its sticky repetition and is never delayed. See
+  `docs/wiki/Packet-FEC.md`.
+  - Per-side parameters `FecParams { k, r, flush_ms, window, adaptive }`;
+    `FecParams::RADIO` is `k = 2, r = 1, flush_ms = 400`, adaptive.
+  - On by default on every link type: every side starts on `FecParams::AUTO`
+    (`k = 0, r = 1`, adaptive), resolved per side by
+    `FecParams::for_link(max_frame_bytes, compact_bundle)`: compact-bundle
+    radio sides `RADIO`; unlimited frames (UART, USB CDC, TCP/UDP) and
+    frames of 53 B and up (CAN FD 64 B) `k = 16, r = 1, flush 100 ms`; 29-52 B
+    frames a smaller `k` so a repair is two frames; under 29 B (classic CAN)
+    off. An AUTO side starts with repairs off and turns them on when the
+    measured loss reaches 3 % (back off below 2 %); it sends repairs or
+    probes only on a side where discovery shows exactly one live hop-local
+    peer that advertises `LINK_CAPABILITY_FEC_DECODE` (a shared bus or a
+    peer without FEC gets nothing). Explicit settings (`RADIO`,
+    `FecParams::new`) start with their configured repairs as before.
+  - Off switches: `FecParams::OFF` per side, `Router::set_fec_enabled(false)`
+    / `Relay::set_fec_enabled(false)` per router (C
+    `seds_{router,relay}_set_fec_enabled`, `_fec_enabled`; Python
+    `set_fec_enabled`, `fec_enabled`), and the build (no `fec` feature).
+  - Adaptive repairs (`fec::adapt_repairs`): none below 2 % measured loss
+    (probes only), one more above 15 % (full `fec`), none again at 35 % and
+    above, from the receiver's own loss estimate or an application hint.
+    Probes while repairs are off: at most one per 8 blocks and per second
+    (`FEC_PROBE_BLOCKS`, `FEC_PROBE_INTERVAL_MS`), a probe block staying
+    open at least 500 ms so a slow link's probe samples several frames; a
+    clean CAN FD side carries about 2 probe pieces (under 100 B) per second
+    whatever its rate (0.2 % of the frames at 1000 frames/s, 1 % at 200).
+    AUTO also reads a short-term estimate over the last ~64 probed frames
+    (`FecDecoder::recent_loss_permille`), so repairs come back on within
+    about 1-7 s of 5-20 % loss appearing at 200-1000 frames/s (4-15 s at 10
+    frames/s); measured in `fec_tests::auto_report`, numbers in the docs.
+  - A receiver's loss estimate skips blocks that started before it kept
+    frames or were longer than its window at the time (they were neither
+    lost nor unrecoverable): a decoder armed by its first repair no longer
+    starts with a false 100 % loss sample.
+  - `fec-decode-xor` (CMake `SEDSNET_FEC_DECODE_XOR`, C header guard
+    `SEDS_ENABLE_FEC_DECODE`): receive-only FEC, rebuilds one lost frame per
+    block from any sender's repairs and never sends; `fec_side_stats`, the
+    standalone decoder and the helpers only.
+  - Split repairs (`0x69`) for sides whose `max_frame_bytes` cannot hold a
+    whole repair.
+  - `LINK_CAPABILITY_FEC` in discovery arms the receiver before the first
+    block.
+  - Hop-reliable retransmissions are not protected (the simulation shows
+    protecting them costs latency and airtime; see the docs).
+  - Every side receive entry runs FEC, including the interrupt entry
+    `rx_packed_queue_from_side_isr`: the ISR queues repairs raw (lowest
+    priority, no FEC work in the interrupt) and the task-context drain records
+    frames and rebuilds lost ones.
+  - Rust: `Router`/`Relay` `set_side_fec`, `side_fec`, `fec_side_stats`,
+    `set_side_fec_loss_hint`, `fec_protect_frame`, `fec_flush_side`; standalone
+    `FecEncoder`/`FecDecoder`.
+  - C: `SedsFecParams`, `SedsFecStats`, `seds_{router,relay}_set_side_fec`,
+    `_side_fec`, `_fec_side_stats`, `_set_side_fec_loss_hint`,
+    `_fec_protect_frame`, `_fec_flush_side`, `_set_fec_enabled`,
+    `_fec_enabled`, `seds_fec_encoder_*`, `seds_fec_decoder_*`,
+    `seds_fec_is_repair`, `seds_fec_adapt_repairs`, `seds_fec_max_repairs`,
+    `seds_fec_params_for_link`, `SEDS_FEC_*` (with
+    `SEDS_FEC_PARAMS_{OFF,AUTO,RADIO}_INIT`); CMake `SEDSNET_FEC`,
+    `SEDSNET_FEC_XOR`, `SEDSNET_FEC_DECODE_XOR`.
+  - Python: the same `Router`/`Relay` methods, `FecEncoder`, `FecDecoder`,
+    `fec_is_repair`, `fec_adapt_repairs`, `fec_max_repairs`,
+    `fec_params_for_link`, `FEC_*` (with `FEC_PARAMS_{OFF,AUTO,RADIO}`
+    dicts for `set_side_fec(side, **...)`), `LINK_CAPABILITY_FEC`,
+    `LINK_CAPABILITY_FEC_DECODE`.
+  - FEC rows in the cross-binding wire vectors (XOR and Reed-Solomon, whole
+    and split), regenerated and decoded by Rust, C and Python.
+  - `examples/fec_sim.rs` loss simulation of the radio link (numbers in the
+    docs).
+  - perf-smoke: `--mcu-features fec-xor` and `--mcu-features fec` profiles
+    with their own baseline sections (`mcu[fec-xor]`, `mcu[fec]`) and `fec.*`
+    scenarios; `--update` with `--mcu-features` rewrites only that section.
+- `Router::set_side_link_estimate(side, rate_bps, latency_us)` / `Relay::set_side_link_estimate`,
+  C `seds_router_set_side_link_estimate` / `seds_relay_set_side_link_estimate`, Python
+  `set_side_link_estimate` (Router and Relay): declare a side's serialization rate and
+  one-way latency (0 leaves either to learning).
+- Runtime stats `adaptive` per side: `capacity_source`, `latency_us`, `latency_samples`,
+  `loss_per_1024`, `backlog_us`, `rx_gap_ms`, `last_rx_ms`, `health` (Rust
+  `AdaptiveLinkStats`, C runtime stats JSON, Python dict).
+- Hosted builds: `export_destination_paths()` (Router and Relay; C
+  `seds_*_export_destination_paths[_len]`, `[]` without std; Python) reports one-way
+  latency to individual boards over each first-hop side from end-to-end receipts and
+  time-sync exchanges, with the first hop's capacity estimate (bounded to 64 rows).
+- Cargo feature `path-estimation` (CMake `SEDSNET_PATH_ESTIMATION`, build.py
+  `--features path-estimation`).
+- `src/tests/multipath_sim.rs`: a two-router umbilical-plus-radio simulation reporting path
+  use, latency percentiles, head-of-line stall, throughput, failover gap and duplicate
+  deliveries (`cargo test --lib multipath_sim::report -- --ignored --nocapture`), with
+  regression tests for Ordered bursts and failover, Unordered failover, urgent frames under
+  Ordered failover load, and FEC on a lossy radio under failover (Ordered and Unordered
+  streams: no duplicates, lost radio frames rebuilt, urgent frames still fastest).
+
+### Changed
+
+- Smaller embedded builds with no slower path: about 4.7 KB less flash on a
+  Cortex-M33 board image (4.1 KB on a Cortex-M4 G4 board).
+  - The network clock builds its reading in one shared function instead of
+    one copy per source filter, choosing each partial field's best source in
+    a single pass.
+  - Byte rates beyond 18 PB and calendar times beyond year 2554 use one
+    out-of-line wide division instead of inline 128-bit divisions.
+  - Host names are copied without the core formatting machinery, which no
+    longer links into embedded images.
+  - The perf-smoke baseline takes the lower flash and instruction counts.
+- Redundant discovered paths are scheduled per frame by earliest expected delivery
+  (modelled backlog + serialization at the side's rate + one-way latency + loss penalty)
+  instead of the adaptive weighted round robin, whose cursor in practice kept every frame on
+  the lowest side id. A burst fills the low-latency path and spills only the frames that
+  arrive no later over a slower one, so in-order consumers are not held behind the slow
+  path; light traffic stays on the lowest-latency path; sustained load uses both paths.
+  Urgent-class types go on every path, live ones fastest first, then any judged down.
+  Frames whose end-to-end receipt contract names a single destination are scheduled the
+  same way; contracts naming several destinations still fan out to every candidate path.
+- With `path-estimation` (implied by `std`; opt-in on embedded): one-way latency from
+  hop ACK and time-sync round trips (windowed minimum), drain rate clocked from driver
+  refusals, loss from hop timeouts, router-held pinned frames counted as backlog, and RX
+  liveness: a chatty link gone quiet is suspect (frames also offered on the best healthy
+  path), then down (one probe copy per second) until heard again, with a 500 ms backup
+  hold on recovery. Ordered types keep one path while frames are in flight on it.
+  `RouteSelectionMode::Failover` skips a side judged down before its lease expires.
+- Embedded builds without `path-estimation` no longer divide per handed-over frame for a
+  non-blocking handler's lower-bound rate (perf smoke: 180-590 fewer Cortex-M4
+  instructions per transmit-path operation, receive and idle paths unchanged, image
+  424 bytes smaller; each side's link record grows 8 bytes). Enabling
+  `path-estimation` on embedded costs about 3.5 KB of flash.
+- Embedded cost against 8.1.0 (perf-smoke Cortex-M4 image, same toolchain): the
+  default `embedded` image is 4.3 KB smaller (386,920 -> 382,616 B) and takes about
+  230-480 fewer instructions per transmit-path operation (`leaf.log_immediate` 25,822 ->
+  25,594, `relay.forward_reliable` 145,516 -> 145,035), receive and idle paths within
+  0.1 %. `path-estimation` adds 3.5 KB, `fec-xor` 9.7 KB and `fec` 11.3 KB of flash over
+  the default image; a side without repairs costs `fec-xor` +47 and `fec` +171
+  instructions per logged frame. The perf-smoke baseline takes these numbers (images on
+  CI's Arm GNU Toolchain 14.3.rel1, which builds zstd 544 B smaller than GNU Tools for
+  STM32 14.3.rel1).
+- With FEC and multipath scheduling together, each repair the router sends
+  on a side counts in that side's modelled backlog, so the scheduler does not
+  keep assigning frames to a radio busy with repairs (two-path simulation,
+  radio losing 10 %, umbilical out 3 s, 10 Hz Unordered stream: p50 768 ms ->
+  9 ms, p95 2.1 s -> 0.8 s).
+
+### Fixed
+
+- Reliable frames are delivered once however late a copy arrives. The
+  receiver used to recognise copies of reliable end-to-end frames in a
+  32-entry recently-seen window (`E2E_RX_SEEN_SLOTS`), which a stream of
+  about 20 frames/s outran while failing over between two paths. Each copy
+  now carries the frame's origin and is judged by its source's anti-replay
+  window. Two-path simulation, umbilical out 2 s with urgent commands
+  (`multipath_sim::regressions::fast_*_once`):
+
+  | Unordered stream | before (declared / learned links) | after |
+  | --- | --- | --- |
+  | 4-frame bursts at 10 Hz | 25 / 83 duplicates | 0 / 0 |
+  | 40 Hz | 21 / 33 duplicates | 0 / 0 |
+
+  Ordered streams stay at 0. The FEC failover test now runs its Unordered
+  stream at 40 Hz (was held at 10 Hz by this limit).
+
+Reliable delivery over redundant paths (umbilical plus radio to the same board). Before/after in
+the two-path simulation (`multipath_sim::report`, declared links unless noted):
+
+| case | before | after |
+| --- | --- | --- |
+| Ordered, 4-frame bursts | 13/160 delivered, p50 2.7 s | 160/160, p50 24 ms, p95 54 ms, all on the umbilical |
+| Ordered, saturating | 12/334 | 334/334 (stop-and-wait over the umbilical) |
+| Ordered, umbilical out 3 s | 61/180, 40 duplicate deliveries | 180/180 in order, none twice |
+| Ordered, same, learned links | 68/180, 40 duplicates | 180/180, none twice |
+| Unordered, umbilical out 3 s | p95 3384 ms, head-of-line mean 816 ms, 125 duplicates | p95 794 ms, mean 38 ms, none |
+| Unordered, 4-frame bursts | 226 radio copies, 87 duplicates | 1 radio copy, none |
+
+- End-to-end replays, and the first send of an Ordered frame released by its predecessor's
+  receipt, followed the side the destination was first recorded on (the last discovered one,
+  typically the radio) instead of the scheduler: an Ordered stream sent every frame after its
+  first over the radio, with radio round trips per frame, and a replay could stay on a dead path
+  until its retries ran out and failed the stream's queued tail. A single-destination frame's
+  replays and released successors now take that destination's route plan when sent (the
+  earliest expected delivery, with a backup copy while the path is suspect); an Ordered replay
+  also keeps the recorded side, a second path whenever the plan picks another.
+- Frames with a single-destination end-to-end receipt contract went to every candidate path,
+  so the radio carried a copy (and hop retransmits of it) of every frame and was already
+  backlogged when the umbilical failed.
+- A frame whose contract names only the receiving router was forwarded back toward the sender
+  over the other path (the peer reaches this router through it); it looped between the paths
+  until the duplicate filter had forgotten it and was delivered again seconds later. It is now
+  never forwarded.
+- With `path-estimation`, hop retransmit timers and hop round-trip samples start at the frame's
+  modelled departure instead of its handoff to the driver (at most 5 s later). A 1.7 KB schema
+  frame behind a backlog on a 2.4 kB/s radio was re-sent every 200 ms while still queued, keeping
+  the radio saturated through start-up and holding later traffic behind a stale backlog.
+  A hop's retry window (8 retries) therefore also grows by each attempt's modelled
+  serialization and backlog: about 3 s instead of 2 s for a 2.8 KB schema frame on a
+  16 kB/s link, so an Ordered hop stream gives up (and resynchronises) only after a
+  correspondingly longer outage. The churn soak's planned reply outage is 6 s (was 3.75 s)
+  so it still outlasts that window.
+- With `path-estimation`, loss evidence halves every 5 s without new evidence (an idle link got
+  no ACKs to clear an old timeout); a suspect path's backup copy goes on the best healthy path,
+  else the best other live one, but not onto a path already backlogged more than 50 ms.
+- Urgent-class frames also go on paths judged down (a backup radio whose peer is merely quiet
+  looks down), so an urgent frame is never left only on a failed path.
+
 ## 8.1.0
 
 Wire format unchanged. Rust API, C ABI and Python additions only; nothing

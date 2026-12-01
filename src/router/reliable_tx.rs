@@ -122,10 +122,15 @@ impl Router {
 
     pub(super) fn handle_reliable_ack(&self, side: RouterSideId, ty: DataType, ack: u32) {
         let unordered = matches!(reliable_mode(ty), crate::ReliableMode::Unordered);
+        #[cfg(feature = "path-estimation")]
+        let now_ms = self.clock.now_ms();
         let mut st = self.state.lock();
         let Some(stream) = st.reliable_tx.get_mut(&Self::reliable_key(side, ty)) else {
             return;
         };
+        // Round trip of a frame acknowledged on its first complete offer
+        // (Karn: a retransmitted frame's ACK is ambiguous).
+        let mut sent_at: Option<u64> = None;
         if unordered {
             let Some(sent) = stream.sent.get_mut(&ack) else {
                 return;
@@ -135,34 +140,48 @@ impl Router {
                     sent.first_offer = FirstHopOffer::AckedActive;
                 }
             } else {
+                if sent.retries == 0 {
+                    sent_at = Some(sent.offer_stamp);
+                }
                 stream.sent.remove(&ack);
                 stream.sent_order.retain(|seq| *seq != ack);
             }
-            return;
-        }
-        if let Some(resync) = stream.resync.as_mut() {
-            // The receiver's cumulative ACK: where the stream resumes once
-            // late ACKs from before the outage have drained.
-            if ack >= resync.probe {
-                resync.ack = Some(resync.ack.map_or(ack, |seen| seen.max(ack)));
-                resync.ack_at_ms = self.clock.now_ms();
-            }
-            return;
-        }
-        while let Some(seq) = stream.sent_order.front().copied() {
-            if seq > ack {
-                break;
-            }
-            if let Some(sent) = stream.sent.get_mut(&seq)
-                && sent.first_offer.pending()
-            {
-                if sent.first_offer.active() {
-                    sent.first_offer = FirstHopOffer::AckedActive;
+        } else {
+            if let Some(resync) = stream.resync.as_mut() {
+                // The receiver's cumulative ACK: where the stream resumes once
+                // late ACKs from before the outage have drained.
+                if ack >= resync.probe {
+                    resync.ack = Some(resync.ack.map_or(ack, |seen| seen.max(ack)));
+                    resync.ack_at_ms = self.clock.now_ms();
                 }
-                break;
+                return;
             }
-            stream.sent_order.pop_front();
-            stream.sent.remove(&seq);
+            while let Some(seq) = stream.sent_order.front().copied() {
+                if seq > ack {
+                    break;
+                }
+                if let Some(sent) = stream.sent.get_mut(&seq) {
+                    if sent.first_offer.pending() {
+                        if sent.first_offer.active() {
+                            sent.first_offer = FirstHopOffer::AckedActive;
+                        }
+                        break;
+                    }
+                    if seq == ack && sent.retries == 0 {
+                        sent_at = Some(sent.offer_stamp);
+                    }
+                }
+                stream.sent_order.pop_front();
+                stream.sent.remove(&seq);
+            }
+        }
+        #[cfg(not(feature = "path-estimation"))]
+        let _ = sent_at;
+        #[cfg(feature = "path-estimation")]
+        if let Some(sent_at) = sent_at
+            && let Some(stats) = st.adaptive_route_stats.get_mut(&side)
+        {
+            stats.note_round_trip(now_ms.saturating_sub(sent_at).saturating_mul(1_000), now_ms);
         }
     }
 
@@ -237,6 +256,8 @@ impl Router {
         admitted: &mut bool,
     ) -> TelemetryResult<()> {
         let side = admission.side;
+        // Hop-reliable replays are not FEC-protected (see fec_side.rs).
+        let _fec_replay = self.fec_replay_guard(side);
         let handler = {
             let st = self.state.lock();
             let side_ref = Self::side_ref(&st, side)?;

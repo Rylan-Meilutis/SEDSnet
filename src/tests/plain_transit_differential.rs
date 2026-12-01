@@ -281,9 +281,15 @@ fn plain_transit_matches_the_general_path_over_random_traffic_and_policy() {
             forwarded > 20 && taken[0] - taken_before[0] > 20 && taken[1] - taken_before[1] > 20,
             "seed {seed:#x}: too little plain transit to compare ({forwarded} frames, {taken:?})"
         );
+        // Each router draws its own boot epoch; everything else must match.
+        let stats = |relay: &Relay| {
+            let mut stats = relay.with(|router| router.export_runtime_stats());
+            stats.reliable.anti_replay.origin_epoch = 0;
+            stats
+        };
         assert_eq!(
-            plain.with(|router| router.export_runtime_stats()),
-            general.with(|router| router.export_runtime_stats()),
+            stats(plain),
+            stats(general),
             "seed {seed:#x}: runtime statistics differ"
         );
     }

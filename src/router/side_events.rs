@@ -73,6 +73,11 @@ impl Router {
         st.total_handler_retries = st.total_handler_retries.saturating_add(attempts as u64);
         let entry = st.side_runtime_stats.entry(side).or_default();
         entry.note_tx_failure(ty, attempts);
+        // A refusal is backpressure: the side's driver is full.
+        #[cfg(feature = "path-estimation")]
+        if let Some(stats) = st.adaptive_route_stats.get_mut(&side) {
+            stats.note_refusal(self.clock.now_ms());
+        }
     }
 
     pub(super) fn note_side_rx(

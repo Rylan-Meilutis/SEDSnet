@@ -148,11 +148,23 @@ pub(crate) struct FrameHeader<'a> {
     /// Offset of the reliable header, when present.
     pub reliable_off: usize,
     pub reliable: Option<ReliableHeader>,
+    /// The reliable header ends with an origin (`FrameHeader::origin`).
+    pub has_origin: bool,
     /// Offset of the payload; it runs to the end of the frame data.
     pub payload_off: usize,
 }
 
 impl FrameHeader<'_> {
+    /// The origin of the frame whose `data` this header was parsed from.
+    #[inline]
+    pub(crate) fn origin(&self, data: &[u8]) -> Option<ReliableOrigin> {
+        if self.has_origin {
+            origin_before(data, self.payload_off)
+        } else {
+            None
+        }
+    }
+
     /// Whether a reliable header follows the nonce.
     #[inline]
     pub(super) fn contract_declares_reliable(&self) -> bool {
@@ -232,10 +244,13 @@ pub(crate) fn parse_frame_header(data: &[u8]) -> TelemetryResult<FrameHeader<'_>
         nonce,
         reliable_off: r.off,
         reliable: None,
+        has_origin: false,
         payload_off: r.off,
     };
     if flags & FLAG_RELIABLE_HEADER_PRESENT != 0 || header.contract_declares_reliable() {
-        header.reliable = Some(read_reliable_header_encoded(&mut r)?);
+        let (reliable, has_origin) = read_reliable_header_encoded(&mut r)?;
+        header.reliable = Some(reliable);
+        header.has_origin = has_origin;
         header.payload_off = r.off;
     }
     if endpoint_count == 0

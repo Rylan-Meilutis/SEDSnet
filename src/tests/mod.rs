@@ -520,8 +520,12 @@ mod dedupe_tests;
 #[cfg(test)]
 mod relay_reliable_tests;
 
+mod anti_replay_tests;
 #[cfg(test)]
 mod reliable_tests;
+
+#[cfg(all(test, feature = "fec"))]
+mod fec_tests;
 
 #[cfg(test)]
 mod router_tests;
@@ -553,3 +557,6 @@ pub(crate) mod timesync_radio_sim;
 
 #[cfg(all(feature = "timesync", feature = "std"))]
 mod timesync_step_epoch;
+
+#[cfg(all(feature = "timesync", feature = "std"))]
+pub(crate) mod multipath_sim;

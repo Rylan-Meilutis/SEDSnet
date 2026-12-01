@@ -670,6 +670,30 @@ Stream callbacks receive `SedsP2pStreamEventView`, whose `kind` is one of
 `SEDS_P2P_STREAM_ACCEPTED`, `SEDS_P2P_STREAM_CONNECTED`, `SEDS_P2P_STREAM_DATA`,
 `SEDS_P2P_STREAM_CLOSED`, or `SEDS_P2P_STREAM_RESET`.
 
+## Packet FEC
+
+With the `fec` feature (host builds; `SEDSNET_FEC=ON` or `SEDSNET_FEC_XOR=ON` in embedded CMake
+builds, which defines `SEDS_ENABLE_FEC`) every side sends repair frames so its peer rebuilds lost
+frames without a retransmission. Every side starts on `SEDS_FEC_PARAMS_AUTO_INIT`: adaptive,
+sized for the link (`seds_fec_params_for_link`), repairs off until the measured loss reaches 3 %,
+and sent only to a single hop-local peer that decodes them. `SEDSNET_FEC_DECODE_XOR=ON` builds
+receive only (`SEDS_ENABLE_FEC_DECODE`: counters, decoder, helpers).
+
+```c
+#if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC
+SedsFecParams radio = SEDS_FEC_PARAMS_RADIO_INIT;  /* k 2, r 1, 400 ms, adaptive */
+seds_router_set_side_fec(router, radio_side, &radio);
+seds_router_set_side_fec(router, rig_side, NULL);   /* this side never sends repairs */
+seds_router_set_fec_enabled(router, false);          /* or: no side of this router does */
+#endif
+```
+
+A compact-bundle writer (one bundle per radio turn) protects each bundle it writes with
+`seds_router_fec_protect_frame(...)` and closes the block at the end of its turn with
+`seds_router_fec_flush_side(...)`; both hand the repairs to a `SedsTransmitFn` to send right away.
+A standalone codec (`seds_fec_encoder_*`, `seds_fec_decoder_*`) is available for other writers.
+See [Packet-FEC](Packet-FEC).
+
 ## Side reliability
 
 Side-level reliability in the C API is controlled by the `reliable_enabled` argument passed to:
@@ -821,6 +845,7 @@ Runtime side policy and routing controls are also available:
 - `seds_router_set_side_ingress_enabled`
 - `seds_router_set_side_egress_enabled`
 - `seds_router_note_side_link_probe_sample`
+- `seds_router_set_side_link_estimate`
 - `seds_router_set_route`
 - `seds_router_clear_route`
 - `seds_router_set_typed_route`
@@ -832,6 +857,7 @@ Runtime side policy and routing controls are also available:
 - `seds_relay_set_side_ingress_enabled`
 - `seds_relay_set_side_egress_enabled`
 - `seds_relay_note_side_link_probe_sample`
+- `seds_relay_set_side_link_estimate`
 - `seds_relay_set_route`
 - `seds_relay_clear_route`
 - `seds_relay_set_typed_route`
@@ -865,6 +891,14 @@ headroom than Ethernet. Those same samples also throttle built-in control traffi
 minimal reachability pings across measured slow sides between infrequent full refreshes, and
 router-managed time sync throttles only the measured slow egress while fast sides keep the
 configured normal cadence.
+
+Without an explicit route mode, redundant discovered paths are scheduled per frame by earliest
+expected delivery. Declare a link you know with
+`seds_router_set_side_link_estimate(r, side_id, rate_bps, latency_us)` (0 leaves a value to
+learning). The runtime stats JSON reports each side's `adaptive` estimates (`latency_us`,
+`backlog_us`, `loss_per_1024`, `health`, ...), and `seds_router_export_destination_paths[_len]`
+(or the relay variants) return per-board one-way latency over each first-hop side as JSON (hosted
+builds; `[]` on embedded builds).
 
 `SedsRouteSelectionMode` controls multi-path behavior:
 

@@ -343,3 +343,65 @@ pub extern "C" fn seds_relay_export_memory_layout(
     let json = relay.export_memory_layout_json();
     unsafe { write_str_to_buf(&json, buf, buf_len) }
 }
+
+/// Per-board path estimates as a JSON array (hosted builds; `[]` without std).
+#[cfg(feature = "std")]
+fn router_destination_paths_json(router: &Router) -> String {
+    destination_paths_to_json(&router.export_destination_paths())
+}
+#[cfg(feature = "std")]
+fn relay_destination_paths_json(relay: &Relay) -> String {
+    destination_paths_to_json(&relay.export_destination_paths())
+}
+#[cfg(not(feature = "std"))]
+fn router_destination_paths_json(_router: &Router) -> String {
+    String::from("[]")
+}
+#[cfg(not(feature = "std"))]
+fn relay_destination_paths_json(_relay: &Relay) -> String {
+    String::from("[]")
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_router_export_destination_paths_len(r: *mut SedsRouter) -> i32 {
+    if r.is_null() {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    let router = unsafe { &(*r).inner };
+    (router_destination_paths_json(router).len() + 1) as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_router_export_destination_paths(
+    r: *mut SedsRouter,
+    buf: *mut c_char,
+    buf_len: usize,
+) -> i32 {
+    if r.is_null() {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    let router = unsafe { &(*r).inner };
+    unsafe { write_str_to_buf(&router_destination_paths_json(router), buf, buf_len) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_relay_export_destination_paths_len(r: *mut SedsRelay) -> i32 {
+    if r.is_null() {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    let relay = unsafe { &(*r).inner };
+    (relay_destination_paths_json(relay).len() + 1) as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_relay_export_destination_paths(
+    r: *mut SedsRelay,
+    buf: *mut c_char,
+    buf_len: usize,
+) -> i32 {
+    if r.is_null() {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    let relay = unsafe { &(*r).inner };
+    unsafe { write_str_to_buf(&relay_destination_paths_json(relay), buf, buf_len) }
+}

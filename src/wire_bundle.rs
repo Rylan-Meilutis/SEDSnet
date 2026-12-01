@@ -285,6 +285,10 @@ impl<'a> Reader<'a> {
             if wire & 0x08 != 0 {
                 self.uleb()?;
             }
+            // Origin: epoch and sequence (u16 each), fixed width.
+            if wire & 0x10 != 0 {
+                self.take(4)?;
+            }
         }
         Some(&self.buf[start..self.off])
     }
