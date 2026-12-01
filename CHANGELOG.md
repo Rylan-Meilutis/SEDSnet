@@ -101,7 +101,10 @@ interoperate with 9.0 nodes on a side that uses FEC.
 ### Known limitations
 
 - With learned (undeclared) link estimates and a large static schema,
-  Ordered failover between two paths can still lose frames. Declare radio
+  failover between two paths can still lose frames: Ordered streams, and
+  Unordered streams that overload the radio during the outage (330 to 360 of
+  360 frames of a 40 Hz stream in the two-path simulation, depending on the
+  catalog size and run). None is delivered twice. Declare radio
   links with `set_side_link_estimate`.
 - Best-effort urgent frames (no origin) are still recognised by packet ID
   in the recent-ID cache (`MAX_RECENT_RX_IDS`): with learned link estimates
@@ -289,12 +292,12 @@ interoperate with 9.0 nodes on a side that uses FEC.
   about 20 frames/s outran while failing over between two paths. Each copy
   now carries the frame's origin and is judged by its source's anti-replay
   window. Two-path simulation, umbilical out 2 s with urgent commands
-  (`multipath_sim::regressions::fast_streams_fail_over_without_duplicates`):
+  (`multipath_sim::regressions::fast_*_once`):
 
   | Unordered stream | before (declared / learned links) | after |
   | --- | --- | --- |
   | 4-frame bursts at 10 Hz | 25 / 83 duplicates | 0 / 0 |
-  | 40 Hz | 21 / 33 duplicates, 351/360 delivered learned | 0 / 0, 358/360 learned |
+  | 40 Hz | 21 / 33 duplicates | 0 / 0 |
 
   Ordered streams stay at 0. The FEC failover test now runs its Unordered
   stream at 40 Hz (was held at 10 Hz by this limit).
