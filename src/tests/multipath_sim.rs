@@ -376,6 +376,8 @@ pub(crate) struct Metrics {
     /// Longest gap between consecutive deliveries (failover).
     pub max_gap_ms: u64,
     pub throughput_bps: u64,
+    /// Deliveries of a frame already delivered.
+    pub duplicates: usize,
 }
 
 pub(crate) fn metrics(sim: &Sim, ty: DataType, since_ms: u64) -> Metrics {
@@ -387,8 +389,14 @@ pub(crate) fn metrics(sim: &Sim, ty: DataType, since_ms: u64) -> Metrics {
     let got = sim.got.lock().unwrap().clone();
     let mut first: std::collections::BTreeMap<u64, u64> = Default::default();
     let mut arrival_order = Vec::new();
+    let mut duplicates = 0;
     for (t, seq, at) in got.iter() {
-        if *t == ty && !first.contains_key(seq) {
+        if *t != ty {
+            continue;
+        }
+        if first.contains_key(seq) {
+            duplicates += 1;
+        } else {
             first.insert(*seq, *at);
             arrival_order.push(*seq);
         }
@@ -458,12 +466,13 @@ pub(crate) fn metrics(sim: &Sim, ty: DataType, since_ms: u64) -> Metrics {
         out_of_order: ooo,
         max_gap_ms: max_gap,
         throughput_bps: if t1 > t0 { bytes * 1000 / (t1 - t0) } else { 0 },
+        duplicates,
     }
 }
 
 fn report(name: &str, m: &Metrics) {
     println!(
-        "MPSIM {name:<28} pub {:>4} got {:>4} fast {:>4} slow {:>4} | lat p50 {:>5} p95 {:>5} max {:>5} ms | hol mean {:>7.1} max {:>5} ms ooo {:>3} | gap {:>5} ms | {:>6} B/s",
+        "MPSIM {name:<28} pub {:>4} got {:>4} fast {:>4} slow {:>4} | lat p50 {:>5} p95 {:>5} max {:>5} ms | hol mean {:>7.1} max {:>5} ms ooo {:>3} | gap {:>5} ms | {:>6} B/s | dup {:>3}",
         m.published,
         m.delivered,
         m.fast_frames,
@@ -475,7 +484,8 @@ fn report(name: &str, m: &Metrics) {
         m.hol_max_ms,
         m.out_of_order,
         m.max_gap_ms,
-        m.throughput_bps
+        m.throughput_bps,
+        m.duplicates
     );
 }
 
@@ -600,6 +610,39 @@ pub(crate) fn scenario_urgent(tag: &str, declare: bool) -> Metrics {
     m
 }
 
+/// Urgent commands while an Ordered stream bursts and the fast path dies
+/// (2 s) and returns (5 s): `(urgent, ordered stream)` metrics.
+pub(crate) fn scenario_urgent_ordered_failover(tag: &str, declare: bool) -> (Metrics, Metrics) {
+    let mut sim = Sim::new(tag, crate::ReliableMode::Ordered, FAST, SLOW);
+    if declare {
+        sim.declare_links();
+    }
+    sim.warm_up();
+    let start = sim.now_ms();
+    for i in 0..9_000u64 {
+        if i == 2_000 {
+            sim.set_up(0, false);
+        }
+        if i == 5_000 {
+            sim.set_up(0, true);
+        }
+        if i % 100 == 0 {
+            for _ in 0..4 {
+                sim.publish(sim.data_ty);
+            }
+        }
+        if i % 250 == 125 {
+            sim.publish(sim.urgent_ty);
+        }
+        sim.step();
+    }
+    sim.run_ms(5_000);
+    let mut urgent = metrics(&sim, sim.urgent_ty, start);
+    urgent.fast_frames = 0;
+    urgent.slow_frames = 0;
+    (urgent, metrics(&sim, sim.data_ty, start))
+}
+
 fn run_case(scenario: &str, mode: crate::ReliableMode, declare: bool) {
     let d = if declare { "decl" } else { "learn" };
     let label = match mode {
@@ -622,6 +665,11 @@ fn run_case(scenario: &str, mode: crate::ReliableMode, declare: bool) {
             &format!("{d}/urgent-under-load"),
             &scenario_urgent(&tag, declare),
         ),
+        "urgent-ord-failover" => {
+            let (urgent, stream) = scenario_urgent_ordered_failover(&tag, declare);
+            report(&format!("{d}/urgent-ord-failover"), &urgent);
+            report(&format!("{d}/urgent-ord-failover/stream"), &stream);
+        }
         _ => unreachable!(),
     }
 }
@@ -638,8 +686,8 @@ fn isolated(name: &str, case: impl FnOnce()) {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            &format!("tests::multipath_sim::report::{name}"),
-            "--ignored",
+            &format!("tests::multipath_sim::{name}"),
+            "--include-ignored",
             "--nocapture",
             "--test-threads=1",
         ])
@@ -668,7 +716,7 @@ macro_rules! report_cases {
                 #[test]
                 #[ignore = "simulation report; run explicitly"]
                 fn $name() {
-                    super::isolated(stringify!($name), || {
+                    super::isolated(concat!("report::", stringify!($name)), || {
                         super::run_case($scenario, crate::ReliableMode::$mode, $declare)
                     });
                 }
@@ -691,6 +739,7 @@ report_cases! {
     learn_saturate_ord: "saturate", Ordered, false;
     learn_failover_ord: "failover", Ordered, false;
     learn_urgent: "urgent", None, false;
+    learn_urgent_ord_failover: "urgent-ord-failover", Ordered, false;
     decl_light_be: "light", None, true;
     decl_burst4_be: "burst4", None, true;
     decl_saturate_be: "saturate", None, true;
@@ -704,6 +753,7 @@ report_cases! {
     decl_saturate_ord: "saturate", Ordered, true;
     decl_failover_ord: "failover", Ordered, true;
     decl_urgent: "urgent", None, true;
+    decl_urgent_ord_failover: "urgent-ord-failover", Ordered, true;
 }
 
 /// Reliable traffic over both links teaches the sender each link's one-way
