@@ -148,21 +148,20 @@ pub(crate) struct FrameHeader<'a> {
     /// Offset of the reliable header, when present.
     pub reliable_off: usize,
     pub reliable: Option<ReliableHeader>,
-    /// The reliable header ends with an origin (`FrameHeader::origin`).
-    pub has_origin: bool,
+    /// Offset of the origin field (the end of the reliable header; equal to
+    /// `payload_off` when the frame has no origin field).
+    pub origin_off: usize,
+    /// The frame's origin (`None`: no origin field, or an unstamped one).
+    pub origin: Option<ReliableOrigin>,
     /// Offset of the payload; it runs to the end of the frame data.
     pub payload_off: usize,
 }
 
 impl FrameHeader<'_> {
-    /// The origin of the frame whose `data` this header was parsed from.
+    /// Whether the frame has an origin field (stamped or not).
     #[inline]
-    pub(crate) fn origin(&self, data: &[u8]) -> Option<ReliableOrigin> {
-        if self.has_origin {
-            origin_before(data, self.payload_off)
-        } else {
-            None
-        }
+    pub(crate) fn has_origin_field(&self) -> bool {
+        self.origin_off != self.payload_off
     }
 
     /// Whether a reliable header follows the nonce.
@@ -244,15 +243,21 @@ pub(crate) fn parse_frame_header(data: &[u8]) -> TelemetryResult<FrameHeader<'_>
         nonce,
         reliable_off: r.off,
         reliable: None,
-        has_origin: false,
+        origin_off: r.off,
+        origin: None,
         payload_off: r.off,
     };
+    let mut ack_only = false;
     if flags & FLAG_RELIABLE_HEADER_PRESENT != 0 || header.contract_declares_reliable() {
-        let (reliable, has_origin) = read_reliable_header_encoded(&mut r)?;
+        let reliable = read_reliable_header_encoded(&mut r)?;
+        ack_only = reliable.flags & RELIABLE_FLAG_ACK_ONLY != 0;
         header.reliable = Some(reliable);
-        header.has_origin = has_origin;
-        header.payload_off = r.off;
+        header.origin_off = r.off;
     }
+    if type_carries_origin(ty) && !ack_only {
+        header.origin = read_origin(&mut r)?;
+    }
+    header.payload_off = r.off;
     if endpoint_count == 0
         && endpoint_list.is_some()
         && header

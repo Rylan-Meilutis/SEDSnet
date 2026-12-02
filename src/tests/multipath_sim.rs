@@ -739,19 +739,35 @@ fn run_case(scenario: &str, mode: crate::ReliableMode, declare: bool) {
     };
     let tag = format!("{}_{label}_{d}", scenario.to_uppercase());
     let name = format!("{d}/{scenario}/{label}");
+    // Every class, best effort included, is delivered at most once.
+    let once = |m: &Metrics| assert_eq!(m.duplicates, 0, "{name} {m:?}");
     match scenario {
-        "light" => report(&name, &scenario_light(mode, &tag, declare)),
-        "burst4" => report(&name, &scenario_burst4(mode, &tag, declare)),
-        "saturate" => report(&name, &scenario_saturate(mode, &tag, declare)),
+        "light" => {
+            let m = scenario_light(mode, &tag, declare);
+            report(&name, &m);
+            once(&m);
+        }
+        "burst4" => {
+            let m = scenario_burst4(mode, &tag, declare);
+            report(&name, &m);
+            once(&m);
+        }
+        "saturate" => {
+            let m = scenario_saturate(mode, &tag, declare);
+            report(&name, &m);
+            once(&m);
+        }
         "failover" => {
             let (all, after) = scenario_failover(mode, &tag, declare);
             report(&name, &all);
             report(&format!("{d}/failover-recovered/{label}"), &after);
+            once(&all);
         }
-        "urgent" => report(
-            &format!("{d}/urgent-under-load"),
-            &scenario_urgent(&tag, declare),
-        ),
+        "urgent" => {
+            let m = scenario_urgent(&tag, declare);
+            report(&format!("{d}/urgent-under-load"), &m);
+            once(&m);
+        }
         "urgent-ord-failover" => {
             let (urgent, stream) = scenario_urgent_ordered_failover(&tag, declare);
             report(&format!("{d}/urgent-ord-failover"), &urgent);
@@ -930,12 +946,10 @@ mod regressions {
             report(&format!("fast/{name}/stream"), &stream);
             assert_eq!(stream.duplicates, 0, "{name} {stream:?}");
             assert_eq!(urgent.delivered, urgent.published, "{name} {urgent:?}");
+            // Urgent commands here are best effort: they carry an origin
+            // too (SEDSnet 10), so every multipath copy is recognised.
+            assert_eq!(urgent.duplicates, 0, "{name} {urgent:?}");
             if declare {
-                // Urgent commands here are best effort (no origin): with
-                // learned links a copy sent on the path judged down can
-                // outlive the recent-ID cache, as before 9.0 (urgent
-                // handlers are idempotent).
-                assert_eq!(urgent.duplicates, 0, "{name} {urgent:?}");
                 assert_eq!(stream.delivered, stream.published, "{name} {stream:?}");
             }
         });

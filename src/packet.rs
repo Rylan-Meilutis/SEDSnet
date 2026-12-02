@@ -131,7 +131,7 @@ impl PartialEq for TimeEpoch {
 
 impl Eq for TimeEpoch {}
 
-/// A reliable frame's origin (zeros: none), stamped by the
+/// An application frame's origin (zeros: none), stamped by the
 /// originating router and decoded from the wire. Transport state like the
 /// reliable header it rides in: not part of identity or equality.
 #[derive(Clone, Copy, Debug, Default)]
@@ -153,7 +153,7 @@ pub struct Packet {
     /// Logical message type (schema selector).
     ty: DataType,
 
-    /// Origin of a reliable frame (see [`crate::wire_format::ReliableOrigin`]).
+    /// Origin of an application frame (see [`crate::wire_format::ReliableOrigin`]).
     /// It takes the place of the payload size this struct used to cache, so
     /// the packet stays the same size.
     origin: OriginTag,
@@ -594,11 +594,19 @@ impl Packet {
         self
     }
 
-    /// Where this reliable packet was first sent (its originating router's
-    /// boot epoch and origin sequence), when a router has stamped it or it was
-    /// decoded from a frame carrying one. Receivers use it to recognise every
-    /// later copy of a frame they delivered. `None` for packets an application
-    /// built and has not sent yet.
+    /// Where this application packet was first sent (its originating
+    /// router's boot epoch and origin sequence), when a router has stamped it
+    /// or it was decoded from a frame carrying one. Receivers use it to
+    /// recognise every later copy of a frame they accepted. `None` for
+    /// control packets and for packets an application built and has not sent
+    /// yet.
+    #[inline]
+    pub fn origin(&self) -> Option<crate::wire_format::FrameOrigin> {
+        self.reliable_origin()
+    }
+
+    /// [`Packet::origin`] (the SEDSnet 9 name, when only reliable packets
+    /// carried one).
     #[inline]
     pub fn reliable_origin(&self) -> Option<crate::wire_format::ReliableOrigin> {
         let OriginTag { seq, epoch } = self.origin;

@@ -723,3 +723,16 @@ recipient list. `into_packet()` or `into_parts()` recovers caller ownership for
 the existing admission APIs. Preparation itself grants no Router or Session
 authority and does not read a clock, prune routes, learn names, pack/encrypt,
 invoke providers, allocate reliable sequence numbers, or perform network IO.
+
+## Duplicate suppression (SEDSnet 10)
+
+Every application frame a router originates (`log`, `tx`, `tx_packed` of its own unsealed
+frames), best-effort as well as reliable, carries an origin: the router's boot epoch and a
+per-router sequence (`Packet::origin()`). Receivers and relays drop every later copy of a frame
+they accepted, whichever path, relay, re-transmission or FEC recovery it came from; a handler
+sees each frame once. Nothing needs configuring. On boards, call
+`sedsnet::router::set_boot_entropy(rng_value)` before creating routers so a reboot gets a new
+epoch, and size `RX_REPLAY_WINDOW` for the fastest source a node hears (see
+[Build-and-Configure](Build-and-Configure)). `export_runtime_stats().reliable.anti_replay`
+counts duplicates, stale frames, restarts and echoes. Details: Router Details, "Duplicate
+suppression".

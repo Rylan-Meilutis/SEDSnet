@@ -174,29 +174,36 @@ pub struct ReliableRuntimeStats {
     pub end_to_end_acked_cache_count: usize,
     /// Reliable deliveries that ran out of retries since the router started.
     pub exhausted: ReliableExhaustionCounts,
-    /// Duplicate suppression of reliable application frames by origin.
+    /// Duplicate suppression of application frames by origin.
     pub anti_replay: AntiReplayStats,
 }
 
-/// Anti-replay windows over reliable application frames (one per source; see
-/// `wire_format::ReliableOrigin`). Counts are since the router started.
+/// Anti-replay windows over application frames, best-effort and reliable
+/// (one per source; see `wire_format::ReliableOrigin`). Counts are since the
+/// router started.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AntiReplayStats {
-    /// This router's own boot epoch, carried by every reliable frame it
+    /// This router's own boot epoch, carried by every application frame it
     /// originates.
     pub origin_epoch: u16,
     /// Sources currently tracked.
     pub sources: usize,
-    /// Copies of an accepted frame not delivered again (each receipted).
+    /// Copies of an accepted frame not delivered or forwarded again (a
+    /// reliable one is receipted).
     pub duplicates: u64,
     /// Frames below a source's window or from its previous boot epoch,
     /// dropped without delivery or receipt.
     pub stale: u64,
-    /// Frames from a new source dropped unreceipted (for its sender to
-    /// retry) because every source slot was in use.
+    /// Frames from a new source judged by packet ID instead (every source
+    /// slot was in use).
     pub deferred: u64,
-    /// Sources seen starting a new boot epoch.
+    /// Sources seen restarting (a new boot epoch, or `epoch_reuses`).
     pub restarts: u64,
+    /// Restarts recognised by timestamp: the source came back with its
+    /// previous epoch (no boot entropy, see `set_boot_entropy`).
+    pub epoch_reuses: u64,
+    /// This router's own frames received back (loops, reflections), dropped.
+    pub echoes: u64,
     /// Idle sources whose window was given to a new source.
     pub forgotten: u64,
 }

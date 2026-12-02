@@ -115,8 +115,8 @@ impl Router {
     /// across steps. Packets carrying another sender or a stated epoch (0
     /// included, see [`Packet::with_time_epoch`]) keep theirs.
     ///
-    /// A reliable application packet of its own sender also gets this
-    /// router's next origin (`stamp_reliable_origin`).
+    /// An application packet of its own sender also gets this router's next
+    /// origin (`stamp_reliable_origin`).
     #[inline]
     pub(crate) fn stamp_origin_epoch(&self, pkt: &mut Packet) {
         #[cfg(feature = "timesync")]
@@ -128,13 +128,14 @@ impl Router {
         self.stamp_reliable_origin(pkt);
     }
 
-    /// Whether frames of `ty` carry an origin: reliable application types.
-    #[inline]
+    /// Whether frames of `ty` carry an origin: every application type,
+    /// best-effort and reliable (not the built-in control types).
+    #[inline(always)]
     pub(crate) fn type_carries_origin(ty: DataType) -> bool {
-        !is_internal_control_type(ty) && is_reliable_type(ty)
+        wire_format::type_carries_origin(ty.as_u32())
     }
 
-    /// The next origin of a reliable frame this router originates:
+    /// The next origin of a frame this router originates:
     /// sequences 1..=65535, then 1 again.
     pub(crate) fn next_reliable_origin(&self) -> wire_format::ReliableOrigin {
         let n = self.origin_seq.fetch_add(1, Ordering::Relaxed);
@@ -151,9 +152,9 @@ impl Router {
         self.origin_seq.store(counter, Ordering::Relaxed);
     }
 
-    /// Give a reliable application packet this router originates (its own
-    /// sender, no origin yet) the next origin, so every copy of it, on any
-    /// path and in any retransmit or replay, carries the same one.
+    /// Give an application packet this router originates (its own sender, no
+    /// origin yet) the next origin, so every copy of it, on any path and in
+    /// any retransmit, relay or replay, carries the same one.
     #[inline]
     pub(crate) fn stamp_reliable_origin(&self, pkt: &mut Packet) {
         if pkt.reliable_origin().is_none()
@@ -164,12 +165,10 @@ impl Router {
         }
     }
 
-    /// The origin of a reliable `ty` packet `log` built (this router's
-    /// sender).
-    #[cold]
-    #[inline(never)]
+    /// The origin of a `ty` packet `log` built (this router's sender).
+    #[inline]
     fn logged_origin(&self, ty: DataType) -> Option<wire_format::ReliableOrigin> {
-        (!is_internal_control_type(ty)).then(|| self.next_reliable_origin())
+        Self::type_carries_origin(ty).then(|| self.next_reliable_origin())
     }
 
     /// `stamp_reliable_origin` for an application's packed frame.
@@ -180,8 +179,10 @@ impl Router {
         let info = wire_format::peek_routing_frame_info_unchecked(&bytes)?;
         if info.origin(&bytes).is_some()
             || info.ack_only()
-            || info.reliable.is_none()
             || !Self::type_carries_origin(info.envelope.ty)
+            // A sealed frame's origin field is authenticated data: it keeps
+            // the one it was sealed with.
+            || bytes.first().is_some_and(|flags| flags & 0x10 != 0)
             || info.envelope.source_address
                 != crate::packet::sender_address_u32(self.sender_arc().as_ref())
         {
@@ -336,9 +337,8 @@ impl Router {
             Some(timestamp) => (timestamp, self.packet_epoch()),
             None => self.packet_stamp(),
         };
-        // A logged packet is this router's own: only its type decides (the
-        // schema lookup is already done), so a reliable one gets the next
-        // origin here.
+        // A logged packet is this router's own: only its type decides, so
+        // every application packet gets the next origin here.
         let origin = || self.logged_origin(ty);
         log_raw_with_origin(self.sender_arc(), ty, data, timestamp, &origin, |pkt| {
             let item = RouterTxItem::Broadcast(RouterItem::Packet(pkt.with_time_epoch(epoch)));

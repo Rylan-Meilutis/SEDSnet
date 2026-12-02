@@ -73,8 +73,8 @@ where
     log_raw_with_origin(sender, ty, data, timestamp, &|| None, tx_function)
 }
 
-/// `log_raw`, giving a reliable packet `origin()` (decided by the schema
-/// lookup the encoding needs anyway; best-effort packets never call it).
+/// `log_raw`, giving the packet `origin()` (an application packet's origin;
+/// `None` for control types).
 pub(super) fn log_raw_with_origin<T, F>(
     sender: Arc<str>,
     ty: DataType,
@@ -132,9 +132,7 @@ where
         crate::config::StandardSmallPayload::from_arc(encode_slice_le(data))
     };
     let mut pkt = Packet::new_local(ty, meta.endpoints_owned(), sender, timestamp, payload)?;
-    if meta.reliable != crate::ReliableMode::None {
-        pkt.set_reliable_origin(origin());
-    }
+    pkt.set_reliable_origin(origin());
     tx_function(pkt)
 }
 

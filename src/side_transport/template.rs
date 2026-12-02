@@ -31,10 +31,11 @@ impl SideHeaderTemplate {
     /// delivery.
     #[cfg(any(feature = "std", feature = "fair-admission"))]
     pub(crate) fn has_target_contract(&self) -> bool {
-        let mut frame = Vec::with_capacity(1 + self.header.len() + 1);
+        let mut frame = Vec::with_capacity(1 + self.header.len() + 3);
         frame.push(self.base_flags);
         frame.extend_from_slice(&self.header);
         frame.push(0); // timestamp
+        frame.extend_from_slice(&[0, 0]); // an unstamped origin field
         wire_format::parse_frame_header(&frame).map_or(true, |header| {
             header
                 .contract
@@ -207,7 +208,9 @@ pub(crate) fn extract_side_header_template_view(
         timestamp: header.timestamp_ms,
         size: header.size,
         nonce: header.nonce,
-        payload: &data[header.payload_off..],
+        // The origin field (no reliable header here: it directly follows
+        // the nonce) travels with the payload bytes, unchanged.
+        payload: &data[header.origin_off..],
     })
 }
 

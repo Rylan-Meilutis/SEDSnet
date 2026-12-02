@@ -24,7 +24,8 @@ fn captured_mcu_startup_warning_keeps_canonical_receipt_identity() {
         0,
     )
     .unwrap();
-    let hex = "4e7296fde8e1030264650b072d015f43929e12bbfca7f903e7d80280534420756e617661696c61626c653b20666c696768742f6e6574776f726b20636f6e74696e75655395197c";
+    // A captured frame, given the SEDSnet 10 origin field (unstamped: 00 00).
+    let hex = "4e7296fde8e1030264650b072d015f43929e12bbfca7f903e7d802800000534420756e617661696c61626c653b20666c696768742f6e6574776f726b20636f6e74696e75650b502d56";
     let bytes: Vec<u8> = hex
         .as_bytes()
         .as_chunks::<2>()

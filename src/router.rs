@@ -140,7 +140,7 @@ mod rx_item;
 mod rx_queue;
 mod tx_dispatch;
 mod tx_retry;
-pub use replay_window::set_boot_entropy;
+pub use replay_window::{set_boot_entropy, set_boot_epoch};
 
 // P2P and time synchronisation.
 mod network_time;

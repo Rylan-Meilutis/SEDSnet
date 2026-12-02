@@ -238,10 +238,12 @@ capacity but cannot enlarge the type layout after compilation.
 Supported keys (defaults shown):
 
 - `DEVICE_IDENTIFIER` (TEST_PLATFORM)
-- `MAX_RECENT_RX_IDS` (128)
-- `RX_REPLAY_PEERS` (64 on std builds, 8 on embedded): sources with an anti-replay window
+- `MAX_RECENT_RX_IDS` (128 on std builds, 32 on embedded): packet IDs for frames without an
+  origin (control frames) and reliable receipts
+- `RX_REPLAY_PEERS` (64 on std builds, 12 on embedded): sources with an anti-replay window
 - `RX_REPLAY_WINDOW` (4096 on std builds, 512 on embedded; a power of two from 128 to
-  16384): origin sequences each window covers, one bit each
+  16384): origin sequences each window covers, one bit each; size it for a source's combined
+  (best-effort plus reliable) frame rate times about 6 s
 - `RX_REPLAY_IDLE_MS` (30000): silence after which a source's window may be reused
 - `STARTING_QUEUE_SIZE` (128 bytes)
 - `MAX_QUEUE_BUDGET` (102400 bytes)

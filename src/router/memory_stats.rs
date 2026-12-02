@@ -1,6 +1,6 @@
 //! Queue/memory counters, memory layout export and duplicate detection.
 
-use super::replay_window::ReplayVerdict;
+use super::replay_window::{RemoteOrigin, ReplayVerdict};
 use super::*;
 
 impl Router {
@@ -340,39 +340,36 @@ impl Router {
 
     /// Remove a hash from the ring buffer of recent RX IDs.
     pub(super) fn remove_pkt_id(&self, item: &RouterItem) {
-        let hash = Self::get_hash(item);
-        let origin = self.item_remote_origin(item);
+        let remote = self.item_remote_origin(item);
         let mut st = self.state.lock();
-        st.forget_rx_id(hash);
-        if let Some((source, origin)) = origin
-            && source != st.own_source
-        {
-            st.rx_replay.forget(source, origin);
+        match remote {
+            // An own frame with an origin was never recorded (see
+            // `is_duplicate_local_pkt`).
+            Some(remote) if remote.source == st.own_source => {
+                if remote.origin.epoch != self.origin_epoch {
+                    st.forget_rx_id(Self::get_hash(item));
+                }
+            }
+            Some(remote) => {
+                st.rx_replay.forget(remote.source, remote.origin);
+                st.forget_rx_id(Self::get_hash(item));
+            }
+            None => st.forget_rx_id(Self::get_hash(item)),
         }
     }
 
-    /// The source address and origin of a reliable application frame (`None`
-    /// for frames without an origin).
-    pub(super) fn item_remote_origin(
-        &self,
-        item: &RouterItem,
-    ) -> Option<(u32, wire_format::ReliableOrigin)> {
+    /// The source address, origin and timestamp of an application frame
+    /// (`None` for frames without an origin).
+    pub(super) fn item_remote_origin(&self, item: &RouterItem) -> Option<RemoteOrigin> {
         Some(match item {
-            RouterItem::Packet(pkt) => {
-                let origin = pkt.reliable_origin()?;
-                // This router's own packets (no hash of the name needed).
-                if pkt.sender() == self.sender_arc().as_ref() {
-                    return None;
-                }
-                (crate::packet::sender_address_u32(pkt.sender()), origin)
-            }
+            RouterItem::Packet(pkt) => RemoteOrigin {
+                origin: pkt.reliable_origin()?,
+                source: crate::packet::sender_address_u32(pkt.sender()),
+                timestamp_ms: pkt.timestamp(),
+            },
             RouterItem::Packed(bytes) => {
-                // Only a frame with a reliable header can carry an origin.
-                if bytes.first().is_none_or(|flags| flags & 0x06 == 0) {
-                    return None;
-                }
                 let info = wire_format::peek_routing_frame_info_unchecked(bytes.as_ref()).ok()?;
-                (info.envelope.source_address, info.origin(bytes.as_ref())?)
+                RemoteOrigin::of_frame(&info)?
             }
         })
     }
@@ -384,24 +381,43 @@ impl Router {
         Ok(self.rx_dedupe_with_origin(item, origin)? != ReplayVerdict::New)
     }
 
-    /// `is_duplicate_pkt` for a frame this router is originating (its own:
-    /// judged by packet ID, so its origin is not looked up).
+    /// `is_duplicate_pkt` for a frame this router is originating. A frame
+    /// with this router's origin is new by construction (its sequence was
+    /// just drawn) and is not recorded: an echo of it is recognised by the
+    /// origin alone. Other frames are judged by packet ID.
     pub(super) fn is_duplicate_local_pkt(&self, item: &RouterItem) -> TelemetryResult<bool> {
+        let own = match item {
+            RouterItem::Packet(pkt) => pkt
+                .reliable_origin()
+                .is_some_and(|origin| origin.epoch == self.origin_epoch),
+            RouterItem::Packed(bytes) => {
+                wire_format::peek_routing_frame_info_unchecked(bytes.as_ref())
+                    .ok()
+                    .and_then(|info| info.origin(bytes.as_ref()))
+                    .is_some_and(|origin| origin.epoch == self.origin_epoch)
+            }
+        };
+        if own {
+            return Ok(false);
+        }
         Ok(self.rx_dedupe_with_origin(item, None)? != ReplayVerdict::New)
     }
 
-    /// `remote`: the item's source address and origin (`item_remote_origin`,
-    /// or the caller's already-parsed header).
+    /// `remote`: the item's source address, origin and timestamp
+    /// (`item_remote_origin`, or the caller's already-parsed header).
     ///
-    /// Whether `item` is new, a duplicate (receipt it, do not deliver it), or
-    /// to be dropped without a receipt (`Stale`, `Deferred`; see
-    /// `ReplayVerdict`). A reliable application frame with an origin is
-    /// judged by its source's anti-replay window; other frames by the recent
+    /// Whether `item` is new, a duplicate (do not deliver or forward it; a
+    /// reliable one is receipted), or to be dropped without a receipt
+    /// (`Stale`; see `ReplayVerdict`). An application frame with an origin is
+    /// judged by its source's anti-replay window, exactly, whatever its
+    /// reliability class; an echo of this router's own frame (its source and
+    /// boot epoch) is a duplicate. Frames without an origin, and frames whose
+    /// source finds no free window (`Deferred`), are judged by the recent
     /// packet-ID caches.
     pub(super) fn rx_dedupe_with_origin(
         &self,
         item: &RouterItem,
-        remote: Option<(u32, wire_format::ReliableOrigin)>,
+        remote: Option<RemoteOrigin>,
     ) -> TelemetryResult<ReplayVerdict> {
         let verdict = |duplicate: bool| {
             if duplicate {
@@ -410,59 +426,73 @@ impl Router {
                 ReplayVerdict::New
             }
         };
-        let ty = Self::item_data_type(item)
+        let reliable_ty = Self::item_data_type(item)
             .ok()
             .filter(|ty| is_reliable_type(*ty) && !is_internal_control_type(*ty));
-        let id = Self::get_hash(item);
-        let Some(ty) = ty else {
-            return self.is_duplicate_packet_id_windowed(id, false).map(verdict);
-        };
-        // A frame with an origin from another router: its source's window is
-        // exact, so the packet-ID scans below are not needed. The ID is still
-        // recorded for the receipt paths that look it up.
-        if let Some((source, origin)) = remote {
+        if let Some(remote) = remote {
             let now = self.clock.now_ms();
             let mut st = self.state.lock();
-            if source != st.own_source {
-                let verdict = st.rx_replay.check(source, origin, now);
-                if verdict == ReplayVerdict::New {
-                    st.push_recent_rx(id)?;
+            if remote.source == st.own_source {
+                if remote.origin.epoch == self.origin_epoch {
+                    // This router's own frame come back (a loop or a
+                    // reflection): it was delivered locally when sent.
+                    st.rx_replay.stats.echoes += 1;
+                    return Ok(ReplayVerdict::Duplicate);
                 }
-                return Ok(verdict);
+            } else {
+                match st.rx_replay.check(remote, now) {
+                    ReplayVerdict::New => {
+                        // Reliable receipts look delivered IDs up here.
+                        if reliable_ty.is_some() {
+                            st.push_recent_rx(Self::get_hash(item))?;
+                        }
+                        return Ok(ReplayVerdict::New);
+                    }
+                    // No window free: fall back to the packet-ID caches
+                    // below (never starve a source, never drop a frame
+                    // unjudged).
+                    ReplayVerdict::Deferred => {}
+                    other => return Ok(other),
+                }
             }
         }
-        // No origin, or this router's own frame (an echo): by packet ID.
+        // No origin, an echo of an earlier boot of this router, or no free
+        // window: by packet ID (a reliable frame also over the senders'
+        // re-send window).
+        let id = Self::get_hash(item);
+        let Some(ty) = reliable_ty else {
+            return self.is_duplicate_packet_id_windowed(id, false).map(verdict);
+        };
         let key = ty.as_u32();
-        {
-            let st = self.state.lock();
+        let seen = |st: &RouterInner| {
             // 0 marks an empty or forgotten slot, never a match.
-            if id != 0
+            id != 0
                 && st
                     .ordered_rx_last
                     .iter()
                     .any(|(t, ids)| *t == key && ids.contains(&id))
-            {
-                return Ok(ReplayVerdict::Duplicate);
-            }
+        };
+        if seen(&self.state.lock()) {
+            return Ok(ReplayVerdict::Duplicate);
         }
         let duplicate = self.is_duplicate_packet_id_windowed(id, true)?;
         if !duplicate {
             let mut st = self.state.lock();
-            if let Some(pos) = st.ordered_rx_last.iter().position(|(t, _)| *t == key) {
-                let (t, mut ids) = st.ordered_rx_last.remove(pos).expect("found");
-                ids.rotate_right(1);
-                ids[0] = id;
-                st.ordered_rx_last.push_back((t, ids));
-            } else {
-                // Least recently delivered stream forgotten first: its late
-                // copies then fall back to the window (never a new packet
-                // dropped: an id only ever matches the same packet).
-                if st.ordered_rx_last.len() >= crate::config::ORDERED_RX_STREAMS {
-                    st.ordered_rx_last.pop_front();
+            let last = &mut st.ordered_rx_last;
+            match last.iter_mut().find(|(t, _)| *t == key) {
+                Some((_, ids)) => {
+                    ids.copy_within(..crate::config::ORDERED_RX_HISTORY - 1, 1);
+                    ids[0] = id;
                 }
-                let mut ids = [0u64; crate::config::ORDERED_RX_HISTORY];
-                ids[0] = id;
-                st.ordered_rx_last.push_back((key, ids));
+                None => {
+                    // The longest-known stream is forgotten first.
+                    if last.len() >= crate::config::ORDERED_RX_STREAMS {
+                        last.remove(0);
+                    }
+                    let mut ids = [0u64; crate::config::ORDERED_RX_HISTORY];
+                    ids[0] = id;
+                    last.push((key, ids));
+                }
             }
         }
         Ok(verdict(duplicate))

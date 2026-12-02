@@ -62,14 +62,15 @@ pub fn packet_wire_size(pkt: &Packet) -> usize {
     };
     let (compressed, payload_wire) = payload_for_wire(pkt);
     let reliable_len = if is_reliable_type(pkt.data_type()) {
-        reliable_wire_size(
-            ReliableHeader {
-                flags: RELIABLE_FLAG_UNSEQUENCED,
-                seq: 0,
-                ack: 0,
-            },
-            pkt.reliable_origin(),
-        )
+        reliable_wire_size(ReliableHeader {
+            flags: RELIABLE_FLAG_UNSEQUENCED,
+            seq: 0,
+            ack: 0,
+        })
+    } else {
+        0
+    } + if type_carries_origin(pkt.data_type().as_u32()) {
+        origin_wire_size(pkt.reliable_origin())
     } else {
         0
     };

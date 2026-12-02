@@ -622,7 +622,8 @@ pub(super) fn runtime_stats_snapshot_to_json(
               \"silent_owner_retired_ordered\":{},\"silent_owner_retired_unordered\":{},\
               \"silent_owner_completed_ordered\":{},\"silent_owner_completed_unordered\":{}}},\
               \"anti_replay\":{{\"origin_epoch\":{},\"sources\":{},\"duplicates\":{},\
-              \"stale\":{},\"deferred\":{},\"restarts\":{},\"forgotten\":{}}}}}",
+              \"stale\":{},\"deferred\":{},\"restarts\":{},\"epoch_reuses\":{},\
+              \"echoes\":{},\"forgotten\":{}}}}}",
             snap.reliable.reliable_return_route_count,
             snap.reliable.end_to_end_pending_count,
             snap.reliable.end_to_end_pending_destination_count,
@@ -641,6 +642,8 @@ pub(super) fn runtime_stats_snapshot_to_json(
             snap.reliable.anti_replay.stale,
             snap.reliable.anti_replay.deferred,
             snap.reliable.anti_replay.restarts,
+            snap.reliable.anti_replay.epoch_reuses,
+            snap.reliable.anti_replay.echoes,
             snap.reliable.anti_replay.forgotten
         ),
     );

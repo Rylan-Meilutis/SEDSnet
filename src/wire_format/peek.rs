@@ -155,8 +155,8 @@ impl<'a> RoutingEnvelope<'a> {
 pub(crate) struct RoutingFrameInfo<'a> {
     pub envelope: RoutingEnvelope<'a>,
     pub reliable: Option<ReliableHeader>,
-    /// The reliable header ends with an origin (`RoutingFrameInfo::origin`).
-    pub(super) has_origin: bool,
+    /// The frame's origin, when it carries one.
+    pub(super) origin: Option<ReliableOrigin>,
     pub empty_payload: bool,
     /// Where the payload starts (after the envelope and any reliable header).
     pub(super) payload_offset: usize,
@@ -166,11 +166,8 @@ impl RoutingFrameInfo<'_> {
     /// The origin of `frame` (the bytes this info was peeked from).
     #[inline]
     pub fn origin(&self, frame: &[u8]) -> Option<ReliableOrigin> {
-        if self.has_origin {
-            origin_before(frame, self.payload_offset)
-        } else {
-            None
-        }
+        let _ = frame;
+        self.origin
     }
     pub fn ack_only(&self) -> bool {
         self.reliable
@@ -186,7 +183,7 @@ fn frame_info_from_parts<'a>(
     RoutingFrameInfo {
         envelope,
         reliable: header.reliable,
-        has_origin: header.has_origin,
+        origin: header.origin,
         empty_payload: header.size.unwrap_or(0) == 0 && data.len() == header.payload_off,
         payload_offset: header.payload_off,
         nonce: header.nonce,
@@ -315,11 +312,11 @@ pub fn peek_frame_info_unchecked(buf: &[u8]) -> TelemetryResult<TelemetryFrameIn
 /// - `Err(TelemetryError)` when the frame is malformed.
 #[cfg(feature = "std")]
 pub fn reliable_header_offset(buf: &[u8]) -> TelemetryResult<Option<usize>> {
-    Ok(reliable_header_span(buf)?.map(|(off, _, _, _)| off))
+    Ok(reliable_header_span(buf)?.map(|(off, _, _)| off))
 }
 
-/// A frame's reliable header: offset, encoded length, header and origin.
-pub(crate) type ReliableSpan = (usize, usize, ReliableHeader, Option<ReliableOrigin>);
+/// A frame's reliable header: offset, encoded length and header.
+pub(crate) type ReliableSpan = (usize, usize, ReliableHeader);
 
 pub(crate) fn reliable_header_span(buf: &[u8]) -> TelemetryResult<Option<ReliableSpan>> {
     if buf.len() < CRC32_BYTES + 1 {
@@ -329,9 +326,8 @@ pub(crate) fn reliable_header_span(buf: &[u8]) -> TelemetryResult<Option<Reliabl
     Ok(header.reliable.map(|hdr| {
         (
             header.reliable_off,
-            header.payload_off - header.reliable_off,
+            header.origin_off - header.reliable_off,
             hdr,
-            header.origin(&buf[..buf.len() - CRC32_BYTES]),
         )
     }))
 }
@@ -359,11 +355,11 @@ pub fn rewrite_reliable_header(
     seq: u32,
     ack: u32,
 ) -> TelemetryResult<bool> {
-    let Some((off, old_len, _, origin)) = reliable_header_span(buf)? else {
+    let Some((off, old_len, _)) = reliable_header_span(buf)? else {
         return Ok(false);
     };
     let hdr = ReliableHeader { flags, seq, ack };
-    if reliable_wire_size(hdr, origin) != old_len {
+    if reliable_wire_size(hdr) != old_len {
         return Err(TelemetryError::Unpack(
             "reliable header rewrite changes wire size",
         ));
@@ -371,30 +367,34 @@ pub fn rewrite_reliable_header(
     let data_len = buf.len() - CRC32_BYTES;
     let mut scratch = [0u8; 24];
     let mut encoded = HeaderWriter::new(&mut scratch, old_len);
-    write_reliable_header_encoded(hdr, origin, &mut encoded);
+    write_reliable_header_encoded(hdr, &mut encoded);
     buf[off..off + old_len].copy_from_slice(encoded.written());
     let crc = crc32_bytes(&buf[..data_len]);
     buf[data_len..data_len + CRC32_BYTES].copy_from_slice(&crc.to_le_bytes());
     Ok(true)
 }
 
-/// `buf` with `origin` added to its reliable header (CRC refreshed); `None`
-/// when it has no reliable header.
+/// `buf` with its origin field set to `origin` (CRC refreshed); `None` when
+/// the frame has no origin field (a control type or an ACK-only frame).
 pub(crate) fn with_reliable_origin(
     buf: &[u8],
     origin: ReliableOrigin,
 ) -> TelemetryResult<Option<Arc<[u8]>>> {
-    let Some((off, old_len, hdr, _)) = reliable_header_span(buf)? else {
-        return Ok(None);
-    };
+    if buf.len() < CRC32_BYTES + 1 {
+        return Err(TelemetryError::Unpack("short prelude"));
+    }
     let data_len = buf.len() - CRC32_BYTES;
-    let mut scratch = [0u8; 24];
-    let mut encoded = HeaderWriter::new(&mut scratch, reliable_wire_size(hdr, Some(origin)));
-    write_reliable_header_encoded(hdr, Some(origin), &mut encoded);
+    let header = parse_frame_header(&buf[..data_len])?;
+    if !header.has_origin_field() {
+        return Ok(None);
+    }
+    let mut scratch = [0u8; 4];
+    let mut encoded = HeaderWriter::new(&mut scratch, 4);
+    write_origin(Some(origin), &mut encoded);
     Ok(Some(join_frame_parts_with_crc(&[
-        &buf[..off],
+        &buf[..header.origin_off],
         encoded.written(),
-        &buf[off + old_len..data_len],
+        &buf[header.payload_off..data_len],
     ])))
 }
 
@@ -404,14 +404,14 @@ pub(crate) fn rewrite_reliable_header_owned(
     seq: u32,
     ack: u32,
 ) -> TelemetryResult<Option<Arc<[u8]>>> {
-    let Some((off, old_len, _, origin)) = reliable_header_span(buf)? else {
+    let Some((off, old_len, _)) = reliable_header_span(buf)? else {
         return Ok(None);
     };
     let data_len = buf.len() - CRC32_BYTES;
     let hdr = ReliableHeader { flags, seq, ack };
     let mut scratch = [0u8; 24];
-    let mut encoded = HeaderWriter::new(&mut scratch, reliable_wire_size(hdr, origin));
-    write_reliable_header_encoded(hdr, origin, &mut encoded);
+    let mut encoded = HeaderWriter::new(&mut scratch, reliable_wire_size(hdr));
+    write_reliable_header_encoded(hdr, &mut encoded);
     Ok(Some(join_frame_parts_with_crc(&[
         &buf[..off],
         encoded.written(),

@@ -382,28 +382,21 @@ pub(super) fn read_encrypted_payload(
 /// and ACK when present. A zero sequence (unsequenced wrappers, ACK-only
 /// frames) is implied; an ACK-only frame always carries its ACK.
 #[inline]
-pub(super) fn reliable_wire_size(h: ReliableHeader, origin: Option<ReliableOrigin>) -> usize {
+pub(super) fn reliable_wire_size(h: ReliableHeader) -> usize {
     let seq_present = h.seq != 0;
     let ack_present = h.ack != 0 || (h.flags & RELIABLE_FLAG_ACK_ONLY) != 0;
-    (if origin.is_some() { ORIGIN_BYTES } else { 0 })
-        + 1
-        + if seq_present {
-            uleb128_size(h.seq as u64)
-        } else {
-            0
-        }
-        + if ack_present {
-            uleb128_size(h.ack as u64)
-        } else {
-            0
-        }
+    1 + if seq_present {
+        uleb128_size(h.seq as u64)
+    } else {
+        0
+    } + if ack_present {
+        uleb128_size(h.ack as u64)
+    } else {
+        0
+    }
 }
 
-pub(crate) fn write_reliable_header_encoded(
-    h: ReliableHeader,
-    origin: Option<ReliableOrigin>,
-    out: &mut HeaderWriter<'_>,
-) {
+pub(crate) fn write_reliable_header_encoded(h: ReliableHeader, out: &mut HeaderWriter<'_>) {
     let seq_present = h.seq != 0;
     let ack_present = h.ack != 0 || (h.flags & RELIABLE_FLAG_ACK_ONLY) != 0;
     let mut wire_flags = h.flags & RELIABLE_PUBLIC_FLAGS_MASK;
@@ -413,9 +406,6 @@ pub(crate) fn write_reliable_header_encoded(
     if ack_present {
         wire_flags |= RELIABLE_WIRE_FLAG_ACK_PRESENT;
     }
-    if origin.is_some() {
-        wire_flags |= RELIABLE_WIRE_FLAG_ORIGIN_PRESENT;
-    }
     out.push(wire_flags);
     if seq_present {
         write_uleb128(h.seq as u64, out);
@@ -423,38 +413,53 @@ pub(crate) fn write_reliable_header_encoded(
     if ack_present {
         write_uleb128(h.ack as u64, out);
     }
-    if let Some(origin) = origin {
-        out.extend_from_slice(&origin.epoch.to_le_bytes());
-        out.extend_from_slice(&origin.seq.to_le_bytes());
+}
+
+/// Encoded size of the origin field: the epoch, then the sequence when the
+/// epoch is nonzero (u16 LE each, fixed width so parses need no varint scan).
+#[inline]
+pub(crate) const fn origin_wire_size(origin: Option<ReliableOrigin>) -> usize {
+    if origin.is_some() { 4 } else { 2 }
+}
+
+/// Write the origin field (see the frame layout).
+#[inline]
+pub(crate) fn write_origin(origin: Option<ReliableOrigin>, out: &mut HeaderWriter<'_>) {
+    match origin {
+        Some(origin) => {
+            let e = origin.epoch.to_le_bytes();
+            let s = origin.seq.to_le_bytes();
+            out.extend_from_slice(&[e[0], e[1], s[0], s[1]]);
+        }
+        None => out.extend_from_slice(&[0, 0]),
     }
 }
 
-/// The origin ending at `end` (a reliable header's end, which is where the
-/// payload starts) of a frame whose header parse found one. A zero field is
-/// no origin.
+/// Read the origin field. An epoch of 0 is no origin; a nonzero epoch with a
+/// zero sequence is malformed.
 #[inline]
-pub(crate) fn origin_before(data: &[u8], end: usize) -> Option<ReliableOrigin> {
-    let b = data.get(end.checked_sub(ORIGIN_BYTES)?..end)?;
-    let epoch = u16::from_le_bytes([b[0], b[1]]);
-    let seq = u16::from_le_bytes([b[2], b[3]]);
-    (epoch != 0 && seq != 0).then_some(ReliableOrigin { epoch, seq })
+pub(super) fn read_origin(r: &mut ByteReader) -> Result<Option<ReliableOrigin>, TelemetryError> {
+    let e = r.read_bytes(2)?;
+    let epoch = u16::from_le_bytes([e[0], e[1]]);
+    if epoch == 0 {
+        return Ok(None);
+    }
+    let s = r.read_bytes(2)?;
+    let seq = u16::from_le_bytes([s[0], s[1]]);
+    if seq == 0 {
+        return Err(TelemetryError::Unpack("frame origin"));
+    }
+    Ok(Some(ReliableOrigin { epoch, seq }))
 }
 
-/// Encoded origin: epoch then sequence (u16 LE each), fixed width so header
-/// parses skip it without a varint scan.
-const ORIGIN_BYTES: usize = 4;
-
-/// The reliable header, and whether an origin ends it (read it with
-/// `origin_before` at the header's end: header parses only skip it).
 pub(super) fn read_reliable_header_encoded(
     r: &mut ByteReader,
-) -> Result<(ReliableHeader, bool), TelemetryError> {
+) -> Result<ReliableHeader, TelemetryError> {
     let wire_flags = r.read_bytes(1)?[0];
     if wire_flags
         & !(RELIABLE_PUBLIC_FLAGS_MASK
             | RELIABLE_WIRE_FLAG_SEQ_PRESENT
-            | RELIABLE_WIRE_FLAG_ACK_PRESENT
-            | RELIABLE_WIRE_FLAG_ORIGIN_PRESENT)
+            | RELIABLE_WIRE_FLAG_ACK_PRESENT)
         != 0
     {
         return Err(TelemetryError::Unpack("reliable header flags"));
@@ -471,18 +476,11 @@ pub(super) fn read_reliable_header_encoded(
     } else {
         0
     };
-    let origin = (wire_flags & RELIABLE_WIRE_FLAG_ORIGIN_PRESENT) != 0;
-    if origin {
-        r.read_bytes(ORIGIN_BYTES)?;
-    }
-    Ok((
-        ReliableHeader {
-            flags: wire_flags & RELIABLE_PUBLIC_FLAGS_MASK,
-            seq,
-            ack,
-        },
-        origin,
-    ))
+    Ok(ReliableHeader {
+        flags: wire_flags & RELIABLE_PUBLIC_FLAGS_MASK,
+        seq,
+        ack,
+    })
 }
 
 #[cfg(feature = "std")]

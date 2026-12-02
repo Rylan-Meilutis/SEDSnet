@@ -372,15 +372,17 @@ fn wire_overhead_table() {
         bundled as f64 * 5.0,
         bundled_crc as f64 * 5.0
     );
-    // Budgets (SEDSnet 7): fail on a regression.
+    // Budgets: fail on a regression. SEDSnet 10 adds the origin field to
+    // every application frame (2 bytes unstamped as packed here, 4 stamped
+    // by a router; a bundle record carries it as a delta: 0 or 1 byte).
     let rows = canonical_rows();
     assert!(
-        rows[0].1 <= 37,
+        rows[0].1 <= 39,
         "telemetry canonical frame grew: {}",
         rows[0].1
     );
     assert!(
-        templated <= 23.0,
+        templated <= 27.0,
         "templated telemetry grew: {templated:.2} B"
     );
     assert!(per_record <= 15.5, "bundle record grew: {per_record:.2} B");

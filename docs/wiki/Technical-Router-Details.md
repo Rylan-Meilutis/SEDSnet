@@ -96,8 +96,10 @@ The concrete discovery and router-internal payload layouts are documented in
 3) Packet ID is computed for dedupe (unreliable / unsequenced frames).
     - Packed bytes use `packet_id_from_wire` when possible.
     - If wire parsing fails, raw bytes are hashed as fallback.
-4) Duplicates are dropped: reliable application frames by their source's anti-replay window
-   (see "Duplicate suppression"), other frames by the recent‑ID cache.
+4) Duplicates are dropped: application frames (best-effort and reliable) by their source's
+   anti-replay window (see "Duplicate suppression"), control frames and frames without an origin
+   by the recent‑ID cache. A relay drops a duplicate before forwarding it, so copies are never
+   amplified.
 5) Local handlers are invoked with retries.
 6) Built-in discovery packets are learned internally when enabled.
 7) Packets that require remote forwarding are forwarded according to the active route rules, the
@@ -288,45 +290,76 @@ are refused transactionally. Silent-peer expiry and explicit leave messages stil
 
 ## Duplicate suppression
 
-Reliable application frames carry their origin (originating router's boot epoch and origin
-sequence; see Wire Format, "Reliable header"). Every copy of a frame has the same origin: the
-copy on each redundant path, hop retransmits, end-to-end replays, released Ordered successors.
-A receiver keeps one anti-replay window per source address (as in IPsec/DTLS):
+Every application frame, best-effort and reliable, carries its origin (originating router's boot
+epoch and origin sequence; see Wire Format, "Origin"). Every copy of a frame has the same
+origin: the copy on each redundant path or relay, urgent multipath copies, station and RRLS
+re-transmissions of the same bytes, FEC-recovered frames, hop retransmits, end-to-end replays,
+released Ordered successors. A receiver keeps one anti-replay window per source address (as in
+IPsec/DTLS), shared by all of the source's frames:
 
 - the highest origin sequence accepted from the source and a ring bitmap (RFC 6479) of the
   `RX_REPLAY_WINDOW` sequences at and below it, moving in 64-frame blocks, so between
   `RX_REPLAY_WINDOW - 63` and `RX_REPLAY_WINDOW` of them are tracked. Sequences are 16 bits,
   1..=65535 then 1 again, compared with serial-number arithmetic: a copy would have to be
   32768 of its source's frames late to be misjudged, minutes at any rate SEDSnet carries;
-- a sequence whose bit is set is a **duplicate**: not delivered again, but receipted as before,
-  so a sender that missed the receipt stops retrying;
+- a sequence whose bit is set is a **duplicate**: not delivered or forwarded again. A reliable
+  one is receipted as before, so a sender that missed the receipt stops retrying; a best-effort
+  one is dropped silently;
 - a sequence below the window floor is **stale**: dropped without delivery and without a
   receipt. It is either a copy of a frame accepted long ago or a frame the sender has already
-  resolved: the window covers `RX_REPLAY_WINDOW` frames the source originated after it (to any
-  destination), far longer than the reliable retry lifetime (12 retries x 400 ms plus margin,
-  about 6 s at the GS; 512 frames is 50 frames/s for 10 s, 4096 is 400 frames/s). A sender that
-  has not seen a receipt within its retries reports the frame exhausted, as for any lost frame;
+  resolved: the window covers `RX_REPLAY_WINDOW` frames the source originated after it (any
+  type, destination or class), longer than the reliable retry lifetime (12 retries x 400 ms
+  plus margin, about 6 s at the GS; 512 frames is 75 frames/s for 6 s, 4096 is 680
+  frames/s; build an embedded node that hears a faster source, such as a 100 frame/s DAQ,
+  with `RX_REPLAY_WINDOW=1024`). Best-effort copies (relays, multipath, RRLS) lag far less. A sender that has not
+  seen a receipt within its retries reports the frame exhausted, as for any lost frame;
 - a new boot epoch means the source restarted: its window starts again from that frame. Frames
   from the epoch before are stale. Host routers draw the epoch from the OS; embedded boards
-  should call `set_boot_entropy` (`seds_set_boot_entropy`) with a hardware RNG value or a boot
-  counter before creating routers, so an identical reboot cannot reuse an epoch;
+  should call `set_boot_epoch` (`seds_set_boot_epoch`) with a boot counter kept in flash or
+  backup RAM, or `set_boot_entropy` (`seds_set_boot_entropy`) with a hardware RNG value, before
+  creating routers, so an identical reboot does not reuse an epoch. A source that
+  does come back with its previous epoch is still recognised: every copy keeps the timestamp it
+  was stamped with, so a frame judged duplicate or stale but stamped later than every frame
+  accepted from the source cannot be a copy; the window restarts at it (`epoch_reuses`), and
+  frames stamped at or before the previous run's newest are that run's copies (stale). Until a
+  restarted board's clock passes its previous run's newest stamp (a network-time board: once it
+  is synchronised again) its frames are not recognised, so give boards entropy;
+- this router's own frames coming back (a loop, a reflection: its source address and boot
+  epoch) are dropped as `echoes`; its own sends are not recorded anywhere;
 - up to `RX_REPLAY_PEERS` sources are tracked (windows allocated as sources appear). A source
-  silent for `RX_REPLAY_IDLE_MS` (30 s) may be forgotten to make room; a source arriving while
-  every window belongs to a source heard more recently waits (its frames are not receipted, so
-  its sender retries) rather than evicting a window a late copy may still need;
+  silent for `RX_REPLAY_IDLE_MS` (30 s) may be forgotten to make room. A source arriving while
+  every window belongs to a source heard more recently is judged by packet ID (`deferred`), as
+  frames without an origin are, rather than evicting a window a late copy may still need;
 - a frame whose local handling failed is un-marked, so its re-send is accepted.
 
-Memory: `RX_REPLAY_WINDOW / 8 + 24` bytes per tracked source: 88 bytes on embedded (window 512,
-up to 8 sources, at most 704 bytes), 536 bytes on hosts (window 4096, up to 64 sources). All
-three limits are build-time constants (`RX_REPLAY_PEERS`, `RX_REPLAY_WINDOW`,
+Memory: `RX_REPLAY_WINDOW / 8 + 40` bytes per tracked source, allocated exactly as sources
+appear: 104 bytes on embedded (window 512, up to 12 sources), 552 bytes on hosts (window 4096,
+up to 64 sources). All three limits are build-time constants (`RX_REPLAY_PEERS`, `RX_REPLAY_WINDOW`,
 `RX_REPLAY_IDLE_MS`; `build.py --env`, CMake `SEDSNET_ENV_<KEY>`). `export_runtime_stats()`
 reports `reliable.anti_replay` (own epoch, tracked sources, duplicates, stale, deferred,
-restarts, forgotten) in Rust, the C runtime stats JSON and Python.
+restarts, epoch_reuses, echoes, forgotten) in Rust, the C runtime stats JSON and Python.
 
-Frames without an origin (best-effort types, internal control types, frames an application packs
-under another sender's name) are recognised by packet ID in the recent‑ID cache
-(`MAX_RECENT_RX_IDS`), which a late enough copy can outlive; this is why urgent best-effort
-handlers must be idempotent (see Multipath scheduling).
+Every frame keeps duplicate protection. The windows replace the recent‑ID cache for every
+application frame; the cache (`MAX_RECENT_RX_IDS`, now 32 IDs on embedded, 128 on hosts,
+allocated at construction) remains only for what has no origin, and for the receipt
+bookkeeping of delivered reliable frames:
+
+- built-in control frames (types 1..=18: end-to-end receipts, time sync, discovery, managed
+  variable requests and values, P2P). Their protocols re-send identical bytes on purpose
+  (cached receipt replays, managed GET responses that replay the stored value frame) and
+  must see such a copy again once the cache has moved on, which an exact window would refuse
+  for good;
+- hop ACK-only frames (cumulative and idempotent; no origin field);
+- frames an application packed under another sender's name, or sealed before handing them
+  over (no router may stamp them), and sources beyond `RX_REPLAY_PEERS`. Reliable ones also
+  keep the senders' re-send window (`E2E_RX_SEEN_SLOTS`) and the newest IDs per type
+  (`ORDERED_RX_STREAMS`), so an Ordered sender's late head re-send is still recognised. (A
+  station that injects copies with `pack_packet` sends such frames: prefer the router's own
+  stamped bytes.)
+
+Best-effort frames with an origin and this router's own sends no longer pass through the cache,
+so neither their packet ID nor the cache scan is computed on those paths, and the cache keeps
+far more history for what still uses it than 128 entries shared with all telemetry did.
 
 ## Error handling and retries
 

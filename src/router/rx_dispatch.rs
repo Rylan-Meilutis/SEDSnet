@@ -31,9 +31,8 @@ impl Router {
         plain_transit_test_switch::note_taken(0);
         let env = &frame.envelope;
         let ty = env.ty;
-        let id = wire_format::plain_packet_id(bytes.as_ref(), frame)
-            .unwrap_or_else(|| Self::get_hash(&item.data));
-        debug_assert_eq!(id, Self::get_hash(&item.data));
+        let remote = super::replay_window::RemoteOrigin::of_frame(frame);
+        let now_ms = self.clock.now_ms();
         let plan_key =
             Self::route_plan_key_for(env, Some(src)).map(|key| (key, self.clock.now_ms()));
         let note_epoch = || {
@@ -51,16 +50,40 @@ impl Router {
             .entry(src)
             .or_default()
             .note_rx(ty, bytes.len(), true);
-        let duplicate = st.recent_rx.contains_id(id)
-            || st
-                .reliable_return_routes
-                .get(&id)
-                .is_some_and(|route| route.delivery_completed);
-        if !duplicate && let Err(error) = st.push_recent_rx(id) {
-            drop(st);
-            note_epoch();
-            return Err(error);
-        }
+        // An origin is judged by its source's window (no packet ID needed);
+        // a frame without one, or whose source finds no free window, by ID.
+        let by_origin = match remote {
+            Some(remote) if remote.source == st.own_source => {
+                (remote.origin.epoch == self.origin_epoch).then(|| {
+                    st.rx_replay.stats.echoes += 1;
+                    true
+                })
+            }
+            Some(remote) => match st.rx_replay.check(remote, now_ms) {
+                super::replay_window::ReplayVerdict::New => Some(false),
+                super::replay_window::ReplayVerdict::Deferred => None,
+                _ => Some(true),
+            },
+            None => None,
+        };
+        let duplicate = match by_origin {
+            Some(duplicate) => duplicate,
+            None => {
+                let id = wire_format::plain_packet_id(bytes.as_ref(), frame)
+                    .unwrap_or_else(|| Self::get_hash(&item.data));
+                let duplicate = st.recent_rx.contains_id(id)
+                    || st
+                        .reliable_return_routes
+                        .get(&id)
+                        .is_some_and(|route| route.delivery_completed);
+                if !duplicate && let Err(error) = st.push_recent_rx(id) {
+                    drop(st);
+                    note_epoch();
+                    return Err(error);
+                }
+                duplicate
+            }
+        };
         let cached = if duplicate {
             None
         } else {
