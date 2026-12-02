@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (planned 10.0.1)
+## 10.0.1
 
 ### Fixed
 

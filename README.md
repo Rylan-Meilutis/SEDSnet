@@ -220,6 +220,14 @@ frame rather than a fatal link error, so loss of the initial template frame heal
 
 ## Recent changelog milestones
 
+### Version 10.0.1 highlights
+
+- Fix: relays forward a reliable end-to-end retry whose return route was
+  evicted by other traffic since the previous copy. A busy gateway
+  (about 80 or more targeted/reliable frames a second against 32 routes)
+  dropped every retry of such a query; echoes of a retained route stay
+  rate-limited.
+
 ### Version 10.0.0 highlights
 
 - Breaking: every application frame, best-effort as well as reliable,
