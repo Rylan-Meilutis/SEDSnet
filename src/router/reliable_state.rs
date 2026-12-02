@@ -156,6 +156,9 @@ pub(super) struct ReliableLocalAdmissionGuard<'a> {
     // toward that side's sender (a cycle's other path, e.g. a segment proxy
     // forwarding the same write). The return route itself is unchanged.
     pub(super) cross_side: Option<RouterSideId>,
+    // This admission created the return route (none was retained for the
+    // packet ID): a copy whose route was evicted relearns it here.
+    pub(super) created_route: bool,
 }
 #[cfg(all(test, feature = "std"))]
 std::thread_local! {

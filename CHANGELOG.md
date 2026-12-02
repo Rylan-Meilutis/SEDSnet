@@ -1,5 +1,18 @@
 # Changelog
 
+## 10.0.1
+
+### Fixed
+
+- Relays forward a reliable end-to-end retry whose return route was evicted
+  since the previous copy. Other targeted or reliable traffic (a gateway
+  hears tens to hundreds such frames a second; 32 routes by default) could
+  evict the route between retries; the copy relearned it with its replay
+  time set to now and the duplicate path then rate-limited the retry against
+  that and dropped it, every time, while the churn lasted. A duplicate whose
+  route this copy relearns is now forwarded; echoes of a retained route stay
+  rate-limited. Test: `origin_stamped_retry_survives_return_route_cache_churn`.
+
 ## 10.0.0
 
 Major release: exactly-once delivery for every application frame. SEDSnet 9

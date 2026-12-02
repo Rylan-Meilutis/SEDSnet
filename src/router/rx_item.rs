@@ -468,10 +468,23 @@ impl Router {
                     }))
             {
                 let id = Self::get_hash(&item.data);
+                // A duplicate (per its source's anti-replay window) whose return
+                // route was evicted and is relearned by this very copy is the
+                // sender's retry: forward it now. Rate-limiting it against the
+                // route's own relearning time dropped every retry while other
+                // traffic kept evicting the route (recent_rx no longer holds
+                // frames that carry an origin, so admission cannot tell).
+                let relearned = _local_admission_guard
+                    .as_ref()
+                    .is_some_and(|guard| guard.created_route && guard.packet_id == id);
                 let replay = {
                     let mut st = self.state.lock();
                     st.reliable_return_routes.get_mut(&id).is_some_and(|route| {
                         let now = self.clock.now_ms();
+                        if relearned {
+                            route.last_replay_ms = now;
+                            return true;
+                        }
                         if now.saturating_sub(route.last_replay_ms)
                             < runtime_reliable_retransmit_ms()
                         {
