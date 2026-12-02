@@ -304,6 +304,7 @@ impl Router {
         if !Self::can_admit_reliable_return_route_growth_locked(&st, packet_id) {
             return Err(TelemetryError::Io("memory pressure"));
         }
+        let created_route = !st.reliable_return_routes.contains_key(&packet_id);
         let cross_side = st
             .reliable_return_routes
             .get(&packet_id)
@@ -343,6 +344,7 @@ impl Router {
             packet_id,
             token,
             cross_side,
+            created_route,
         }))
     }
 
