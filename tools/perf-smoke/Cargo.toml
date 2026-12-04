@@ -20,7 +20,7 @@ fec-xor = ["fec", "sedsnet/fec-xor"]
 
 [dependencies]
 sedsnet = { package = "SEDSnet", path = "../..", default-features = false }
-cortex-m-rt = { version = "0.7", optional = true }
+cortex-m-rt = { version = "0.7.7", optional = true }
 
 [[bin]]
 name = "perf-smoke-host"

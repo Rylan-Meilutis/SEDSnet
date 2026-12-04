@@ -9,7 +9,7 @@ description = "Counts Cortex-M4 instructions of SEDSnet time sync hot paths unde
 
 [dependencies]
 sedsnet = { package = "SEDSnet", path = "../..", default-features = false, features = ["embedded"] }
-cortex-m-rt = "0.7"
+cortex-m-rt = "0.7.7"
 
 [profile.release]
 opt-level = "z"
