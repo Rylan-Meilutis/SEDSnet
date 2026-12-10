@@ -33,3 +33,35 @@ tools/mcu-icount/target/
 tools/perf-smoke/target/
 # The perf smoke pins its dependencies so its counts are reproducible.
 !tools/perf-smoke/Cargo.lock
+
+# Operating system metadata
+._*
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes
+.fseventsd
+Thumbs.db
+ehthumbs.db
+[Dd]esktop.ini
+$RECYCLE.BIN/
+.directory
+.Trash-*
+.nfs*
+
+# Editor files and backups
+.idea/
+*.iml
+*.swp
+*.swo
+*~
+
+# Build output and caches
+/build/
+/cmake-build*/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+*.log
