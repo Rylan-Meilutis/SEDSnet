@@ -263,6 +263,13 @@ with its own sender and an epoch never stated are stamped with its current epoch
 
 ### Status
 
+A logger can report `Locked` for hours while its sole reference has an incorrect
+calendar time. The reference host's own clock service provides the evidence
+about absolute UTC. Applications displaying times can present that source
+quality alongside the logger's relative lock. The offline
+[`sole_reference_logger` test](../../tests/sole_reference_logger.rs) exercises
+this distinction with two routers and a synthetic wall clock.
+
 `timesync_status()` (C `seds_router_get_timesync_status`, Python `timesync_status()`) reports, in
 addition to state, error bound, pending offset and rate: `epoch`, `newest_seen_epoch` (above
 `epoch`: this node is re-anchoring), `holding`, `steps`, `steps_allowed` and `last_step` (delta,
