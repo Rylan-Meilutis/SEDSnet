@@ -270,6 +270,16 @@ quality alongside the logger's relative lock. The offline
 [`sole_reference_logger` test](../../tests/sole_reference_logger.rs) exercises
 this distinction with two routers and a synthetic wall clock.
 
+The fixture also reads the same logger samples immediately and through an
+archive FIFO. It uses synthetic calendar corrections in both directions, keeps
+clock messages on the original direct link, and compares each archived
+timestamp and epoch with its original record. In these trials the samples
+were 5 ms behind the fixture clock when recorded, appeared 305–405 ms old
+while waiting for the delayed reader, and were again 5 ms old after its queue
+drained. A timestamp compared with the receipt time includes time spent in the
+archive queue. Run the three scenarios with
+`cargo test --test sole_reference_logger -- --nocapture`.
+
 `timesync_status()` (C `seds_router_get_timesync_status`, Python `timesync_status()`) reports, in
 addition to state, error bound, pending offset and rate: `epoch`, `newest_seen_epoch` (above
 `epoch`: this node is re-anchoring), `holding`, `steps`, `steps_allowed` and `last_step` (delta,
