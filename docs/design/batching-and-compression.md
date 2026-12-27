@@ -1,0 +1,508 @@
+# Batching and compression (design, phase 1)
+
+Status: design plus a feature-gated prototype (`batch-delta`, `batch-zstd`,
+`honest-codec-caps`). Nothing changes while these features are off; no board or
+station change is part of phase 1.
+
+The request was:
+
+1. enable compression on the boards that have the flash for it;
+2. batch the wire format, so several queued items leave as one message;
+3. send items of the same type with only the differences in their headers
+   and payloads;
+4. two layers: same-type items merge into a multi-payload group, groups merge
+   into one frame, and that frame is dispatched;
+5. store queued items more compactly.
+
+Short answer, from the measurements below:
+
+- Per-frame payload compression (item 1 alone) saves nothing on today's
+  telemetry. Payloads are 1 to 24 bytes, and zstd needs about 64 bytes before
+  it wins. Enabling `payload_compress_threshold` on boards would cost RAM,
+  flash and CPU for 0 % gain.
+- The inner layer (items 2 to 4: grouping by stream plus header and payload
+  deltas) is where the gain is. On a 160 B radio frame it carries 5.9 to 7.8
+  items instead of 1. Bytes per item drop 8 to 27 % against today's downlink
+  (header templates), or 21 to 27 % with the node table the radio links use.
+  They drop 12 to 20 % against today's compact bundles.
+- The outer codec pays only on batched bodies, as Rylan expected. The
+  lz-lite codec (LZ4 class, in this branch) adds 1-5 % at 8 items, 3-9 % at
+  16 and 10-17 % at 64. It needs no decoder memory, 512 B of encoder stack and about 1-2 KB of
+  flash. zstd starts to win only at about 32 items (a body of about 600 B).
+  On 160 B radio frames it never wins, and it costs 19 KB (encode) plus 31 KB
+  (decode) of RAM and 25 KB or more of flash. Keep zstd for big nodes (GS,
+  DAQ, H7) on links without a small frame cap.
+- Capability advertising is fixed behind `honest-codec-caps`. Hosted builds
+  still advertise zstd payload decoding. Embedded builds advertise it only
+  after `set_zstd_decode_capable(true)`. The new decode bits are
+  `LINK_CAPABILITY_BATCH_DELTA`, `_BATCH_LZ` and `_BATCH_ZSTD`.
+
+## 1. Inventory: what exists and what is reused
+
+| Existing piece | What it does | Used by today | Reused here |
+|---|---|---|---|
+| Canonical frame (SEDSnet 10) | Static header first (flags, type, source, epoch, endpoints, contract), then per-packet fields (ts, size, nonce, reliable header, 4 B origin), payload, CRC32 | every node | the batch rebuilds canonical frames byte for byte, so packet IDs, origins and hop headers do not change |
+| Header templates (`FULL`/`COMPACT`, `0x60`/`0x70`) | per-side dictionary: the static header becomes a template id; ts is a delta to a base; FULL every 9th frame | CAN on every board (`ipv6_like`, 4-32 templates); RF radio side (`ipv6_like`, 192 B frames) | not reused. A batch is stateless (no dictionary to lose). It replaces templates on links that batch. |
+| `compact-bundle` (`wire_bundle`, `0x62/63/66/67`) | several canonical frames in one side frame; each record elides header fields equal to the *previous record*; ts/nonce/origin deltas; node table (1 B source); optional per-record CRC | GS uplink radio writer (`comms.rs`, 160 B, 12 frames); the router receives bundles on any side | **reused**: a batch group's first frame is written as a bundle record (`write_fields`/`read_fields`), and the node table and frame checks are the same |
+| `wire_bundle::frame_priority`, `transport_priority`, urgent band (`set_type_scheduling_class`) | 255 = acks, discovery, urgent (ABORT); 254 = network control; ≤253 data | GS writer keeps ABORT, commands and receipts out of bundles | **reused** for the bypass policy (§6) |
+| Payload compression (`size.rs` `compress_if_beneficial`, zstd level 1) | per-frame payload compressed when smaller; flag `0x01` plus logical size | nobody: every board and the GS set `payload_compress_threshold = SIZE_MAX` (AB telemetry.c:1128, PB :707, RF :1096, FC :867, GW :1118, DAQ :831, VB :1426; GS startup_config.rs:16) | kept unchanged. Measured gain on telemetry: 0 % |
+| `pack.rs` `payload_encoding_for_side` (relay re-encode) and `payload_codec::Ledger` | a relay decompresses for sides whose peers lack the capability, and compresses only when every live peer advertises it | active, but useless while the capability bit always reads true | **reused**: with honest bits, the ledger now protects RAM-limited boards from zstd frames |
+| Discovery `LinkCapabilities.flags` | per-side bits in DiscoveryLinkCapabilities / Address | every node | three new decode bits; `PAYLOAD_COMPRESSION` becomes honest |
+| `compact-packet-store` (+ `compact-packet-compression`) | queue payloads parked in a private arena with handles; optional per-chunk zstd with static workspaces (`BoundedPacketCodec`) | every board turns the store on; none turns compression on | the store is the natural home for compact queue items (§8); `BoundedPacketCodec` shows how zstd contexts can be static (no malloc) if zstd is ever used on a board |
+| `latest-value-egress` | replaces a queued sample with a newer one of the same stream | RF (RFD telemetry) | it runs before the batch writer, so they compose |
+| FEC (`fec`, `0x68/69`) | repair frames over emitted side frames | radio | a batch is one side frame, so FEC protects it unchanged |
+| `zstd_lean` | stubs zstd parts SEDSnet never uses | DAQ, H7 | n/a |
+
+So item 3 already exists in part: compact bundles elide headers against the
+previous record. They lose most of that on interleaved streams (IMU, baro,
+IMU...), and they always send payloads whole. The new work is grouping by
+stream, per-item deltas (header and payload), the outer codec, honest
+negotiation and the policy.
+
+## 2. Measurements
+
+Everything here comes from `src/tests/batch_delta_report.rs`.
+
+```text
+cargo test --release --lib --features batch-zstd batch_delta_report -- --ignored --nocapture
+```
+
+The Cortex-M4 counts come from `tools/mcu-icount-batch/count.sh`. The
+streams are synthetic and shaped like board telemetry, with no recorded or
+motor data: ADC- and IMU-count-quantised floats with a few counts of noise,
+1 ms scheduling jitter on a third of samples, and one origin counter per
+source across all its types. The reliable stream carries hop sequence numbers.
+
+- **FC flight mix**: IMU 100 Hz f32×6, baro 50 Hz f32×3, GPS 10 Hz f32×3
+  (reliable). 160 items/s, 19.5 B payload/item.
+- **Pad mix**: FC IMU and baro; VB two PTs at 100 Hz plus 8 valve bytes at
+  10 Hz; DAQ load cell 100 Hz f32×2; PB battery 10 Hz. 470 items/s, 10.1 B
+  payload/item. Run with and without the node table.
+- **Slow single stream**: PB battery 10 Hz f32×2.
+
+"Today: header templates" models the RF downlink as configured
+(`ipv6_like`). It sends FULL first and every 9th frame, COMPACT otherwise, and
+reliable frames canonical. "Today: compact bundle" is what the GS uplink
+writer produces.
+
+### 2.1 Bytes on the wire per item, by batch size (FC flight mix)
+
+| method | n=1 | n=2 | n=4 | n=8 | n=16 | n=32 | n=64 |
+|---|---|---|---|---|---|---|---|
+| canonical frames | 44.8 | 44.8 | 44.8 | 44.8 | 44.8 | 44.8 | 44.8 |
+| canonical + per-frame zstd payloads (request item 1) | 44.8 | 44.8 | 44.8 | 44.8 | 44.8 | 44.8 | 44.8 |
+| today: header templates (downlink) | 34.7 | – | – | – | – | – | – |
+| today: compact bundle | 44.8 | 38.0 | 32.7 | 29.8 | 28.5 | 27.8 | 27.4 |
+| **inner only (delta batch)** | 44.8 | 38.3 | 29.2 | 23.5 | 20.6 | 18.6 | 17.6 |
+| inner + outer lz-lite | 44.8 | 37.9 | 28.7 | 22.4 | 18.7 | 16.1 | 14.6 |
+| inner + outer zstd | 44.8 | 38.3 | 29.2 | 23.5 | 20.6 | 16.9 | 14.2 |
+
+At n=16 the payload is 43 % of the bytes with canonical frames and 56 % with
+templates. It is 68 % with bundles, 95 % with the inner layer and 104 % with
+lz-lite (smaller than the raw payloads).
+
+Pad mix (no node table): inner 27.2 / 21.2 / 16.0 / 13.2 / 11.6 B at
+n = 4 / 8 / 16 / 32 / 64. That compares with templates 24.6, bundle
+26.9 / 24.9 / 23.8 / 23.3 / 23.1 and canonical 35.1. lz-lite: 27.0 / 20.9 /
+15.5 / 12.3 / 10.4. zstd: equal to inner up to n=32, 10.9 at n=64.
+
+Slow single stream: inner 15.2 / 11.4 / 9.5 at n = 4 / 8 / 16, against
+templates 22.1 and canonical 32.0.
+
+### 2.2 By flush interval (one batch per interval; average items per batch in brackets)
+
+| scenario | method | 10 ms | 20 ms | 50 ms | 100 ms |
+|---|---|---|---|---|---|
+| FC mix | templates (today) | 34.7 | 34.7 | 34.7 | 34.7 |
+| FC mix | inner | 41.0 (1.6) | 32.1 (3.2) | 23.5 (8) | 20.6 (16) |
+| FC mix | inner + lz-lite | 40.8 | 31.7 | 22.5 | 18.7 |
+| Pad mix + node table | templates (today) | 24.6 | 24.6 | 24.6 | 24.6 |
+| Pad mix + node table | bundle (today, uplink) | 23.8 (4.7) | 21.9 (9.4) | 20.8 (23.5) | 20.4 (47) |
+| Pad mix + node table | inner | 25.0 | 18.4 | 13.5 | 11.8 |
+| Pad mix + node table | inner + lz-lite | 24.9 | 18.3 | 12.9 | 10.8 |
+| Pad mix + node table | inner + zstd | 25.0 | 18.4 | 13.4 | 11.7 |
+
+A 10 ms flush is about break-even with templates. From 20 ms the inner layer
+wins clearly: 7-25 % at 20 ms, 30-45 % at 50 ms.
+
+### 2.3 Radio frames capped at 160 B (greedy fill: bytes per item, items per frame)
+
+| method | FC mix | Pad mix | Pad mix + node table | Slow stream |
+|---|---|---|---|---|
+| canonical | 44.8 / 1 | 35.1 / 1 | 35.1 / 1 | 32.0 / 1 |
+| templates (today, downlink) | 34.7 / 1 | 24.6 / 1 | 24.6 / 1 | 22.1 / 1 |
+| compact bundle (today, uplink) | 31.8 / 4.7 | 25.7 / 5.7 | 22.7 / 6.6 | 15.3 / 10 |
+| **inner** | 25.3 / 5.9 | 22.6 / 6.7 | 19.5 / 7.8 | 9.2 / 16.7 |
+| inner + lz-lite | 24.3 / 6.2 | 22.1 / 6.9 | 19.3 / 7.9 | 8.4 / 16.7 |
+| inner + zstd | 25.3 / 5.9 | 22.6 / 6.7 | 19.5 / 7.8 | 9.2 / 16.7 |
+
+The slow stream's 16.7 items per frame would mean 1.7 s of delay. The delay
+budget (§6), not the frame cap, must end a batch.
+
+### 2.4 Where outer compression starts to pay, against its cost
+
+| codec | starts to pay | gain over inner | encoder RAM | decoder RAM | flash (M4, opt-z, LTO) | extra M4 instructions/item (enc / dec) |
+|---|---|---|---|---|---|---|
+| lz-lite (this branch) | n ≈ 4 (≤ 2 %) | 3-9 % at n=16, 10-17 % at n=64 | 512 B stack, no heap | none beyond the body (≤ 4 KB cap; ~250-360 B for a 160 B frame) | included in the 7.2 KB of batch code (§10); the codec alone is ~1-2 KB | +1.1-1.7k / +0.2-0.5k |
+| zstd level 1 | n ≈ 32 (body ≈ 600 B) | 0 % below n=32 (FC mix: 9 % at 32); 6-19 % at n=64 | ~18.9 KiB workspace (VB measurement) | 31,288 B DCtx from the C heap (VB measurement) | decoder ~25.5 KB (measured here); compressor ~26 KB with zstd C LTO (VB), ~190 KB without | +4.9-5.8k / ±0 (it rarely engaged at n=16) |
+| LZ4 (reference, not built here) | like lz-lite | like lz-lite (byte-oriented LZ77) | 16 KB hash table by default, 1-4 KB at `LZ4_MEMORY_USAGE` 10-12 | none | ~1 KB decoder, ~2-3 KB encoder | like lz-lite |
+| heatshrink-class (reference, not built here) | n ≈ 4 | slightly better than LZ4 on tiny inputs (bit-level tokens), but slower | 2^(W+1) B plus index (≈ 0.5-1 KB at W=8) | 2^W B window (256 B at W=8) | ~1-2 KB | about 2-3× lz-lite (bit I/O) |
+
+zstd loses on small batches because of its frame overhead: a 4 B magic, the
+frame header and a 3 B block header, about 9 B in all. Magicless frames
+would save 4 B; that needs the experimental API. The lz-lite format has no
+header at all. Its bit-level cousins (heatshrink) are not worth their speed
+cost at these sizes. LZ4 proper would match lz-lite, but it is an external
+dependency with a 16 KB default table. lz-lite is 160 lines in-tree, fuzzed,
+with a 256-entry table.
+
+### 2.5 CPU
+
+Cortex-M4 instructions per item, counted under QEMU `mps2-an386` with the
+firmware profile (opt-level z, fat LTO). The run packs and unpacks 8 batches
+of 16 frames each; the FC-mix and pad-mix values are shown. "Unpack" includes
+rebuilding and CRC-ing every canonical frame:
+
+| path | pack | unpack |
+|---|---|---|
+| compact bundle (today) | 4,352 / 4,269 | 3,193 / 3,239 |
+| delta batch, inner | 7,677 / 7,849 | 4,343 / 3,741 |
+| delta batch + lz-lite | 9,338 / 8,982 | 4,811 / 3,954 |
+| delta batch + zstd | 13,492 / 12,732 | 4,399 / 3,739 |
+
+At 170 MHz (STM32G4) and about 1.3 cycles per instruction, the inner pack
+costs about 60 µs per item. An RF board batching 250 radio items/s spends
+about 1.5 % of its CPU on it. A VB batching its own 210 items/s on CAN would
+spend 1.3 %. Unpacking is about as cheap as a bundle, because the validation
+pass skips the frame rebuild. The prototype is not tuned: `try_push` re-parses each group's
+latest frame and CRC-checks every incoming frame. Boards use a bitwise CRC32,
+about 80 instructions per byte, so a router-admitted frame should skip that
+check (§11). About 2× less is expected after tuning.
+
+Host (Ryzen 9 7900X, release): bundle 100-150 ns/item each way; inner
+encode 150-320 ns and decode 90-180 ns; lz-lite +20-140 ns encode and
++0-40 ns decode; zstd +100-650 ns encode.
+
+### 2.6 RAM
+
+- Writer (prototype): 0.85-2.1 KB of heap at n=16, measured with
+  `BatchWriter::heap_bytes`. It keeps three copies of frame state per group.
+  An integrated writer encodes straight into the outgoing frame buffer
+  (≤ the side's MTU, 160-192 B). It keeps per stream only the previous
+  frame's fields (≈ 40-60 B), so about 0.5 KB for 8 live streams.
+- Reader: the body, at most 4 KB (`MAX_BATCH_RAW`). It is the frame itself
+  without an outer codec, and ~250-360 B for a 160 B lz-lite frame. Add one
+  canonical frame of scratch and one previous payload per group, transient.
+  The router frees it before handing the frames on.
+- zstd: see §2.4. That is the RAM fact that rules zstd out on every G4 board.
+
+## 3. Wire format: the delta batch (`0x6A`)
+
+A new side-transport kind in the reserved range. A canonical flags byte never
+has both `0x60` bits set, so the first byte identifies it, as with bundles.
+Frames come out byte-identical to the canonical frames that went in.
+
+```text
+batch  = 0x6A | bflags | [table check u16 LE, bflags 0x01]
+         | [ULEB128(body length), when a codec is set] | body or codec(body)
+         | CRC32-LE(all prior bytes)
+bflags = 0x01 node table | 0x02 per-group check (no codec only)
+         | 0x0C codec: 0x00 none, 0x04 lz-lite, 0x08 zstd
+body   = ULEB128(base ts) | group+                       (the "group of groups")
+group  = ULEB128(items - 1) | ULEB128(head length) | head | item*
+         | [CRC32-LE over the group's canonical frame CRCs, bflags 0x02]
+head   = compact-bundle record of the group's first frame, relative to the
+         previous group's head (first head: relative to nothing, ts = base)
+item   = dflags | [canonical flags, D_FLAGS] | [zigzag ts delta, unless D_TS_STEP]
+         | [logical size, compressed payload] | [zigzag nonce delta, nonce flag]
+         | [reliable header, unless D_REL_NEXT] | [origin, see dflags]
+         | payload part
+dflags = 0x01 D_TS_STEP      ts = previous ts + previous item's step (regular sampling: 0 B)
+       | 0x02 D_ORIGIN_NEXT  origin seq = previous + 1 (0 B)
+       | 0x40 D_ORIGIN_DELTA same origin epoch: zigzag(seq - previous - 1), 1 B
+                             (one origin counter per router across all types, so a
+                             stream's sequences skip the other streams')
+       | (neither)           origin as canonical (epoch u16, seq u16)
+       | 0x04 D_REL_NEXT     reliable header = previous with seq + 1 (0 B)
+       | 0x80 D_FLAGS        the item's per-packet flag bits (nonce, compression,
+                             reliable header) differ from the previous item's
+       | 0x30 payload        0x00 raw: ULEB128 length | bytes
+                             0x10 same as the previous payload (0 B)
+                             0x20 XOR: bitmap of changed bytes (ceil(len/8) B)
+                                  | XOR of each changed byte
+```
+
+Grouping rules (writer):
+
+- A *stream* is (static flag bits, type, source, epoch, endpoint set,
+  contract, origin presence). Per-packet flag bits never split a stream, so
+  a nonce on one sample cannot reorder it.
+- A stream's frames keep their push order. A group goes where its stream
+  first appeared, so streams can come out reordered relative to each other,
+  but only inside one batch.
+- Hop sequences are per (side, type). A frame with a reliable header joins
+  its stream's group only if no other group took a reliable frame of the
+  same type since. Otherwise it opens a new group. The receiver therefore
+  sees every type's sequence numbers in order
+  (`hop_sequences_of_one_type_stay_in_order_across_sources`).
+- XOR is chosen per item only when it is smaller than raw. A dynamic
+  payload whose length changes goes raw.
+- Limits: 64 items (`MAX_BATCH_ITEMS`, as for bundles); 4 KB body
+  (`MAX_BATCH_RAW`), which bounds the decoder's allocation for every codec;
+  the byte budget is set per writer.
+
+Possible later refinements, not in the prototype:
+
+- Schema-aware deltas. The schema knows element types, so integer elements
+  could use zigzag deltas instead of XOR.
+- A writer that picks the smaller of bundle and batch when every group has
+  one item. A group costs 2 B more than a bundle record, which explains the
+  10 ms pad-mix row.
+- Outside the SDK: sending raw sensor counts (int16) instead of scaled f32
+  would halve most payloads. That is a schema decision for the team, not an
+  SDK feature.
+
+## 4. Where compression applies
+
+| layer | what | who may use it |
+|---|---|---|
+| inner: grouping + header deltas + payload SAME/XOR | arithmetic only; no tables; 7.2 KB flash including lz-lite | every MCU that sends on a batching link |
+| outer lz-lite | LZ77 over the body after the inner layer | every MCU (decoder needs no memory; encoder 512 B of stack) |
+| outer zstd | zstd level 1 over the body | only nodes with zstd RAM and flash (GS, DAQ, H7). Only on links whose frames reach ~600 B (no 160 B radio cap): e.g. DAQ or gateway Ethernet to the GS, or GS to UI. |
+| per-frame payload zstd (existing) | single payload | large payloads only: strings and blobs over ~64 B. Leave it off on boards; the GS may keep it on for its own links. |
+
+The outer codec is used only when the encoded body is smaller (decided at
+`finish`). Codec choice per side = the best codec that (a) the sender's
+policy allows, (b) the sender's build can encode, and (c) every live
+hop-local peer on the side can decode (§5).
+
+## 5. Capability negotiation (honest, per link)
+
+- **Decode bits are advertised; encode ability is local.** A sender needs
+  to know what its receivers can decode; whether it encodes is its own
+  configuration. Advertising encode bits would add nothing a receiver acts on.
+- Bits (DiscoveryLinkCapabilities `flags`):
+  - `PAYLOAD_COMPRESSION` (`0x40`) decodes zstd payloads. With
+    `honest-codec-caps` it is set only when `zstd_decode_capable()` is true:
+    the default on `std` builds, false on embedded until the firmware calls
+    `routing_config::set_zstd_decode_capable(true)`, after sizing its C heap
+    for a 31 KB DCtx.
+  - `BATCH_DELTA` (`0x200`) decodes `0x6A` without a codec.
+  - `BATCH_LZ` (`0x400`) decodes the lz-lite body.
+  - `BATCH_ZSTD` (`0x800`) decodes the zstd body: `batch-zstd` build and
+    `zstd_decode_capable()`.
+- The existing `payload_codec::Ledger` already gates payload compression on
+  every live peer's bit. With honest bits it stops relays from sending zstd
+  payloads to boards that cannot open them. `pack.rs`
+  `payload_encoding_for_side` decompresses for such sides.
+- Batches are stateless, so unlike templates they are safe on shared
+  buses. The rule: batch on a side only while every live hop-local peer
+  advertises `BATCH_DELTA`. Pick the codec from the intersection of the
+  peers' bits. A peer appearing without the bit stops batching on that side
+  at once (the next frame goes canonical).
+- The whole stack updates together, so there is no legacy fallback.
+  Honesty is about RAM, not versions.
+
+The phase-1 fix is in `RouterSideOptions::link_capabilities`
+(src/routing_config.rs). With the feature off it advertises exactly what it
+did before.
+
+## 6. Batching policy
+
+Per side (`SideOptions`, phase 2): `max_delay_ms`, `max_bytes` (the side's
+MTU, 160 B on radio), `max_items` (≤ 64), `codec`.
+
+Flush triggers, whichever comes first:
+
+1. the next item would exceed `max_bytes` or `max_items`;
+2. the oldest pending item has waited `max_delay_ms`;
+3. on a turn-based link (radio turns), the turn: whatever is waiting
+   leaves then, so a turn never goes unused while data waits. A free-running
+   link (CAN) waits up to `max_delay_ms` unless the queue passes its
+   high-water mark;
+4. a bypass frame arrives (below).
+
+Never batched, never delayed. These frames are sent standalone, ahead of
+any pending batch, which is then flushed behind them:
+
+- the urgent band (application `set_type_scheduling_class(ty, <0)`:
+  ABORT), operator commands and their receipts. The GS writer's existing
+  rules (`radio_bundle_class`) carry over;
+- reliable-delivery control: `ReliableAck`, `ReliablePartialAck`,
+  `ReliablePacketRequest`;
+- discovery and time sync. Batching delay would corrupt time sync RTT
+  samples, and discovery must decode with no state;
+- sealed (E2E) frames, side-wrapped frames, and frames larger than
+  `max_bytes / 2`.
+
+Transport priority 255 is the bypass line. Network control at 254 may ride
+in a batch that is leaving anyway, but never waits for one.
+
+Delay budget: items carry their own timestamps, so plots stay exact;
+batching adds only arrival latency, at most `max_delay_ms`. Suggested start
+for the radio downlink: 50 ms (8 items per FC-mix batch, −32 % vs templates).
+20 ms is the conservative choice (3 items, −7 %).
+
+## 7. Reliable delivery, acks, dedupe, ordering, relays
+
+- **Transparent container.** The receiver rebuilds canonical frames byte for
+  byte, with the same packet ID, origin and hop reliable header. Every frame
+  then goes through normal ingress one by one (`rx_delta_batch` is
+  `rx_compact_bundle`'s twin). Dedupe (origin anti-replay window),
+  end-to-end receipts and routing need no change. Test:
+  `router_receives_every_frame_of_a_batch` delivers 8 frames, then
+  suppresses the same frames when they arrive again in lz-lite and zstd
+  batches.
+- **Per-item acks.** A batch carries no ack of its own. Each reliable item
+  is acked by the receiver as today (one `ReliableAck` per sequence; partial
+  acks and packet requests unchanged). Acks are bypass frames on the way
+  back. They may join a batch that is leaving anyway, but never wait for one.
+- **Partial loss.** One CRC covers the batch, so a damaged batch delivers
+  nothing (fuzz test). Reliable items are recovered by hop retransmission;
+  best-effort items are lost. That is the same loss unit as a bundle and a
+  bigger one than a template frame. The 160 B cap and the delay budget
+  bound it. With `BATCH_GROUP_CRC` (no codec), a damaged batch still
+  delivers every group before the first damaged one whose rebuilt frames
+  match the group check. Test: `group_checks_deliver_intact_groups_of_a_damaged_batch`.
+  FEC protects the batch as one frame.
+- **Ordering.** Each stream keeps its order. Each type's hop sequences stay
+  in order (§3). Different streams can be reordered only within one batch.
+  SEDSnet guarantees no order across types today: priorities already
+  reorder them.
+- **Relays split and merge.** A batch is hop-local. A relay (e.g. RF)
+  unpacks it into canonical frames, routes them, and re-batches per outgoing
+  side under that side's caps and policy. It may merge items from several
+  incoming batches, or split them across sides. Retransmission buffers keep
+  canonical frames, so a retransmit can travel in any later batch.
+- **Retransmits** are ordinary frames and may be batched. A retransmit of
+  a command or receipt is a bypass frame.
+
+## 8. Queue storage in compact form (request item 5)
+
+Today each queued item is a full canonical frame (35-45 B for 10-20 B of
+payload) plus a queue slot. Proposal, phase 4, on top of `compact-packet-store`:
+
+- **Stream table + slim items.** Store each stream's static header once (a
+  stream table, refcounted). A queued item holds only its per-packet fields
+  (ts delta to the stream base, nonce, reliable header, origin delta) and
+  its payload. That is the batch item encoding *without* XOR, so items stay
+  independent. Removing, coalescing (`latest-value-egress`), priority
+  eviction and retransmit never break a delta chain. A slim item is about
+  6-8 B plus payload, against 25-30 B plus payload today. RF's 16 KB TX
+  queue would hold about 2-2.5× more items, or the same items in 40-50 %
+  less RAM.
+- The canonical frame is rebuilt on dequeue (the same code as batch
+  decode). The packet ID is cached in the item, so dedupe and receipts never
+  need the rebuild.
+- XOR payloads inside the queue are **not** recommended: one removal would
+  force re-encoding its successor, a hidden cost under memory pressure.
+
+## 9. Per-board plan
+
+Flash free in the newest local builds, as text+data against the app slot
+in the linker script; refresh these numbers before enabling anything. RAM
+is mostly static pools, so the column gives the pools that SEDSnet
+allocations come from.
+
+| board | MCU | flash free | SEDSnet RAM pools | link role | phase 2 recommendation |
+|---|---|---|---|---|---|
+| FC | STM32H523 (M33) | 14.3 KB (12-18 build); ~2.5 KB per today's review, so use the lower | 48 KB static + 92 KB tx pool | CAN only (telemetry reaches the GS via RF) | **No batching code on FC** (speed first: no extra per-item work, no flash). Honest caps only (embedded default: not zstd-capable; ~0 B). |
+| RF | STM32G491 | 5.2 KB (12-19 build) | 64 KB tx pool + 19 KB emergency | **radio downlink batcher**; GS uplink receiver (bundles) | inner + lz-lite encoder on the radio side (7.2 KB flash with the decoder, a little less encode-only; ~0.5-2 KB RAM). Needs ~2 KB more flash first: drop the zstd compressor as VB does (3c6a00b), or similar. Replaces radio templates. |
+| GS backend | host | n/a | n/a | decodes everything; uplink writer | decode `0x6A` (automatic through the router); keep uplink bundles; zstd stays capable. |
+| VB | STM32G491 | 1.6 KB now, ~28 KB after 3c6a00b | 40 KB tx pool + 16 KB emergency | CAN only | honest caps now; batching only if CAN load ever matters (it does not today). |
+| AB | STM32G491 | 6.2 KB | 83 KB tx pool | CAN only | honest caps only. |
+| PB | STM32G491 | ~54 KB (12-09 build) | 64 KB tx pool | CAN only | honest caps only. |
+| Gateway | STM32G491 | 32.4 KB | 64 KB tx pool + 16 KB emergency | bus gateway | candidate for inner + lz-lite toward the GS if its uplink is bandwidth-limited; else honest caps. |
+| DAQ | STM32U585 | ~945 KB | 196 KB tx pool (768 KB RAM) | pad, to the GS | inner + lz-lite; zstd (decoder 25 KB flash, 31 KB RAM; compressor 26+ KB) only if its link carries ≥ 32-item batches and a measurement there shows > 10 % over lz-lite. |
+| H7 boards | STM32H735 | ~230 KB internal | large (incl. external RAM) | depends on role | same as DAQ. |
+| Thermocouple prototype | small | not measured | not measured | CAN | honest caps only. |
+
+The FC rule (speed first) is met. FC gets no new per-item work, and honest
+caps cost a few instructions once per discovery announcement.
+
+Request item 1 ("enable compression on the boards that have the flash") then
+reads: enable **lz-lite on batches** where a board batches (RF, gateway, DAQ),
+and zstd only on DAQ, H7 and GS links with large batches. Per-frame payload
+zstd stays off on boards because it gains nothing on their payloads.
+
+## 10. Phase 1 contents (this branch)
+
+- `src/wire_bundle/batch.rs`: `BatchWriter`, `pack_batch`, `unpack_batch`,
+  `unpack_batch_frames`, `BatchOptions`, `OuterCodec`, `heap_bytes`.
+- `src/wire_bundle/lz_lite.rs`: codec, with round-trip and malformed-input
+  tests.
+- Router RX: `0x6A` frames are unpacked into canonical frames on any side
+  (`rx_delta_batch`, feature-gated).
+- `honest-codec-caps`: `set_zstd_decode_capable` / `zstd_decode_capable`,
+  honest `PAYLOAD_COMPRESSION`; `batch-delta` adds `BATCH_DELTA | BATCH_LZ`,
+  and `batch-zstd` adds `BATCH_ZSTD`.
+- Tests (`src/tests/batch_delta.rs`): every prefix under every option;
+  stream order; reliable sequences and acks; hop-sequence order across
+  sources; budgets and item limits; rejection of side frames; damage with
+  and without group checks; fuzzing (no panics, nothing invented); honest
+  bits; router ingress and dedupe.
+- Benchmarks: `src/tests/batch_delta_report.rs` (ignored test) and
+  `tools/mcu-icount-batch` (QEMU Cortex-M4 instruction counts and flash).
+  Batch code costs 7,176 B of flash on Cortex-M4 (opt-level z, fat LTO):
+  39,896 → 47,072 B text over a bundle-only image. The zstd variant adds
+  225 KB, because that image links zstd's whole compressor without C LTO.
+- Off by default. With the features off, nothing compiles differently
+  except the three new capability constants.
+
+## 11. Risks
+
+| risk | mitigation |
+|---|---|
+| Loss amplification: one lost frame loses N items | 160 B cap; delay budget; group checks; FEC; reliable items retransmit |
+| Added latency | bounded by `max_delay_ms`; bypass for urgent, control, acks and time sync; turn-based flush |
+| CPU on G4 (bitwise CRC32 at ~80 instructions/byte) | integrated writer takes router-admitted frames without re-checking CRC; cache per-group stream keys; batch only on RF, not FC |
+| A decoder bug delivering wrong frames | rebuilt frames must pass normal ingress (CRC rebuilt, schema checks); fuzz test asserts nothing is invented; per-group checks; prototype stays behind features until sim and radio tests pass |
+| Decoder DoS (bombs) | body ≤ 4 KB before any codec; ≤ 64 items; lz-lite bounded to the declared length; zstd output buffer fixed |
+| zstd malloc spikes on embedded | zstd outer only on capable nodes; static workspaces (as `BoundedPacketCodec`) if ever used on an MCU |
+| Interplay with templates on the same side | a batching side sends batches or canonical frames, never templates (as bundles do today) |
+| GS radio code assumes bundles (`sdk_wire_frames`, per-record transmit stamps, `radio_bundle_class`) | phase 3 teaches it `is_batch` / `unpack_batch_frames`; same structure |
+| Cross-type reordering surprises an application | documented; bounded to one batch; per-type order kept |
+| `honest_capability_bits` test toggles a process-wide flag | runs only with the feature on; phase 2 should make the flag per router if parallel tests ever race on it |
+| The batch tests register their own types in the process-wide schema; under plain `cargo test` (one process) a schema-size-sensitive test, `finite_192_byte_shared_medium_completes_missing_catalog_without_known_reply`, failed once after them. It passes alone and under nextest, `build.py test`'s runner (one process per test) | as for the other tests that register types: keep using nextest; phase 2 can wrap the batch tests in `CommonSchemaOnly` |
+
+## 12. Migration and test plan
+
+1. **Phase 2 (SDK)**:
+   - router TX integration: a per-side writer on `SideOptions::with_delta_batch(policy)`, with negotiation from peer bits, the bypass rules, and flush on budget, delay and link pull;
+   - writer tuning (unchecked parse, cached keys, direct-to-buffer);
+   - C API: `seds_router_set_side_delta_batch`, `seds_set_zstd_decode_capable`, `seds_delta_batch_pack/unpack` like the bundle C API;
+   - Python bindings; wiki updates (Technical-Wire-Format kind table, Usage pages, binding parity);
+   - tests: the full suite (`python3 build.py test --all --full`), the C system test with batching on a side, the MCU instruction budget in `count.sh`.
+2. **Phase 3 (stack)**: GS backend learns batches in its radio paths. RF
+   enables inner + lz-lite on the radio side after its flash headroom.
+   Boards call nothing; honest caps default to "no zstd". Validate in
+   FirmwareSimulator:
+   - radio loss models: i.i.d. 1/5/20 %, bursts, 160 B collision truncation;
+   - check: reliable delivery is complete, ABORT and command latency is unchanged (bypass), dedupe is exact, the telemetry rate at the GS is up by the measured factor, time sync is unaffected;
+   - run the GS python tests, then a bench radio test before any flight hardware.
+3. **Phase 4**: compact queue storage (§8), measured with the existing
+   memory-pressure tests and the RF queue budget.
+
+## 13. Decisions for Rylan
+
+1. **Outer codec**: lz-lite everywhere batching runs (recommended), with
+   zstd only on DAQ, H7 and GS links with large batches. Or no outer codec
+   at all; inner alone is ~90 % of the gain.
+2. **Radio downlink delay budget**: 20 ms (−7 % vs today), 50 ms (−32 %,
+   recommended) or 100 ms (−41 %). Or batch only what is waiting at each
+   radio turn.
+3. **Where batching runs first**: RF radio downlink only (recommended);
+   CAN stays on templates; FC gets nothing.
+4. **RF flash**: inner + lz-lite needs ~7 KB and RF has ~5 KB. Approve
+   freeing flash on RF (e.g. dropping the zstd compressor as on VB).
+5. **Honest caps on boards**: boards stop advertising zstd payload decoding
+   (they cannot do it today). Approve as the default for every embedded
+   build.
+6. **Replace radio templates with batches** on the downlink (stateless,
+   larger savings), or keep templates for items that leave alone.
+7. **Radio frame cap**: keep 160 B (collision loss) or raise it. Larger
+   frames help the inner layer and lz-lite a little and make loss bursts
+   larger.
+8. **Phase 4 go-ahead**: compact queue storage.
+9. Optional, outside the SDK: send raw sensor counts (int16) instead of
+   scaled floats for high-rate streams (≈ 2× smaller payloads).
