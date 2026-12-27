@@ -220,6 +220,23 @@ frame rather than a fatal link error, so loss of the initial template frame heal
 
 ## Recent changelog milestones
 
+### Version 11.0.0 highlights
+
+- Breaking: rebuild every board and the station together. The C
+  `SedsRuntimeTuningConfig` and the Rust `RuntimeTuningConfig` gain four
+  batching fields (C callers must be rebuilt against the new header; Rust
+  struct literals need `..Default::default()`). Frames that existed in
+  10.0.x keep their wire format.
+- Router-owned delta batching (`batch-delta`): data frames wait up to
+  `batch_max_delay_ms` (off by default; 50 ms is the radio budget) and leave
+  in one frame per side, delta-coded per stream with an lz-lite or zstd
+  outer codec, only to peers that advertise batch decoding. Reliable,
+  safety, command, urgent and SEDSnet control types never wait.
+- zstd from fixed contexts (`zstd-workspace`): boards reserve the decoder
+  and encoder once from SEDSnet's allocator and advertise exactly what they
+  can decode (`honest-codec-caps`).
+- Router ingress refuses group-check batches.
+
 ### Version 10.0.1 highlights
 
 - Fix: relays forward a reliable end-to-end retry whose return route was

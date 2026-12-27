@@ -1,69 +1,98 @@
 # Changelog
 
-## Unreleased
+## 11.0.0
 
-Version number open: 10.1.0 if the C ABI growth below counts as a minor
-change for this release's users, 11.0.0 if not. The wire format of
-everything that existed in 10.0.x is unchanged; batches are new frames sent
-only to peers that advertise them.
+**Rebuild every board and the station together; the C ABI and Rust struct
+literals changed.**
+
+Major release: router-owned delta batching and zstd from fixed contexts.
+Frames that existed in 10.0.x keep their wire format, and a node sends
+batches only to peers that advertise them; the version is major because
+the C runtime tuning struct and the Rust `RuntimeTuningConfig` grew.
+
+### Breaking changes
+
+- C ABI: `SedsRuntimeTuningConfig` grows by four fields at its end
+  (`batch_max_delay_ms`, `batch_bypass_priority`, `batch_max_bytes`,
+  `batch_zstd_min_items`) in every build, with or without `batch-delta`.
+  `seds_get_runtime_tuning_config` and `seds_set_runtime_tuning_config` read
+  and write the new size, so a C or C++ program compiled against the 10.0.x
+  header and linked with this library overruns its smaller struct: rebuild
+  every C caller against the new header. Code that fills the struct field by
+  field must start from `seds_get_runtime_tuning_config` so the new fields
+  keep their defaults.
+- Rust: `RuntimeTuningConfig` gains the same four public fields; code that
+  builds it with a struct literal needs `..Default::default()` (or
+  `config::runtime_tuning_config()` as the starting point).
+- Capability bits: with `honest-codec-caps` (implied by `batch-delta` and
+  `zstd-workspace`) a node advertises zstd payload decoding only when it can
+  do it: hosted builds at once, embedded builds after
+  `routing_config::set_zstd_decode_capable(true)` or a successful
+  `init_zstd_workspace` with a decoder. Peers then stop sending zstd-compressed
+  payloads to embedded nodes that cannot decode them.
 
 ### Added
 
 - Router-owned delta batching (feature `batch-delta`, CMake
   `SEDSNET_BATCH_DELTA`): on every side whose live peers all advertise
   `LINK_CAPABILITY_BATCH_DELTA`, data frames wait up to `batch_max_delay_ms`
-  (default 0 = off; 50 ms is the radio budget) and leave together in one `0x6A` frame of at most
-  `batch_max_bytes` (default 160) and the side's `max_frame_bytes`. Never
-  waiting, whatever the configuration: reliable types (ordered or unordered),
-  `Error`-class types, types named `ABORT`, command types (schema priority at
-  least `COMMAND_SCHEMA_PRIORITY` = 128, or a name ending in `_COMMAND`, by
-  type whatever priority a frame was sent with), urgent types, and frames at or
-  above `batch_bypass_priority` (default 128: acks, discovery, time sync,
-  commands). A due batch leaves after the frames already queued in the same
-  service pass; a frame that skips the batch sends waiting frames of its type
-  first; batches never use the node table; one batch rebuilds at most 8 KiB
-  of payload. SEDSnet's own control types (acks, discovery, time sync,
-  schema, managed variables) are exempt by type, and the bypass line counts
-  as at most 254; a cached "not exempt" answer is confirmed against the type's
-  reliability and priority, and the router's batch writer refuses any frame
-  with a reliable header (`BatchOptions::refuse_reliable`). Router ingress
-  refuses group-check batches. Outer codec per batch: lz-lite, or zstd
+  (default 0 = off; 50 ms is the radio budget) and leave together in one
+  `0x6A` frame of at most `batch_max_bytes` (default 160) and the side's
+  `max_frame_bytes`. Items are grouped by stream; later frames of a stream
+  are small delta items, and every item is rebuilt byte for byte on receipt,
+  so packet IDs, dedupe, hop and end-to-end reliability are unchanged. Outer
+  codec per batch: lz-lite (in-tree, no decoder memory), or zstd
   (`batch-zstd`) from `batch_zstd_min_items` (default 32) when both ends can.
-  Relays batch their own egress. New runtime fields in
-  `RuntimeTuningConfig` / `SedsRuntimeTuningConfig` / Python
-  `set_runtime_tuning_config`; `Router::flush_side_batches`,
-  `Router::side_batch_pending`, `Router::next_batch_deadline_ms` (C
-  `seds_router_flush_side_batches`, `seds_router_side_batch_pending`,
-  `seds_router_next_batch_deadline_ms`). Batches still waiting when a router
-  is dropped are dropped with it: flush before shutting down.
+  A due batch leaves after the frames already queued in the same service
+  pass; a frame that skips the batch sends waiting frames of its type first;
+  batches never use the node table; one batch rebuilds at most 8 KiB of
+  payload. Relays unpack received batches and batch their own egress per
+  side. New APIs: `Router::flush_side_batches`, `Router::side_batch_pending`,
+  `Router::next_batch_deadline_ms` (C `seds_router_flush_side_batches`,
+  `seds_router_side_batch_pending`, `seds_router_next_batch_deadline_ms`);
+  the runtime tuning fields above (also Python `set_runtime_tuning_config`).
+  Batches still waiting when a router is dropped are dropped with it: flush
+  before shutting down.
+- Never batched, so never delayed, whatever the configuration: SEDSnet's own
+  control types (acks, discovery, time sync, schema transfer, managed
+  variables) by type; reliable types (ordered or unordered); `Error`-class
+  types and types named `ABORT`; command types (schema priority at least
+  `COMMAND_SCHEMA_PRIORITY` = 128, or a name ending in `_COMMAND`, whatever
+  priority a frame was sent with); urgent types; and frames at or above
+  `batch_bypass_priority` (default 128; counted as at most 254). The
+  per-type exemption is cached; a cached "not exempt" is confirmed against
+  the type's reliability and priority, and the router's batch writer refuses
+  any frame with a reliable header (`BatchOptions::refuse_reliable`).
+- Router ingress refuses group-check batches (bit `0x02`), which no router
+  writes, instead of buffering the intact groups of a damaged one.
 - zstd contexts from SEDSnet's allocator (feature `zstd-workspace`, CMake
   `SEDSNET_ZSTD_WORKSPACE`): `zstd_codec::init_zstd_workspace` (C
-  `seds_init_zstd_workspace`) reserves fixed decoder and encoder contexts once
-  through zstd's static-context API, sized by an encoder `window_log`; zstd no
-  longer calls the C `malloc`. The node advertises zstd decoding only with a
-  decoder context and compresses only with an encoder context.
+  `seds_init_zstd_workspace`, with `seds_zstd_workspace_sizes` and
+  `seds_release_zstd_workspace`) reserves fixed decoder and encoder contexts
+  once through zstd's static-context API, sized by an encoder `window_log`;
+  zstd no longer calls the C `malloc`. A node advertises zstd decoding only
+  with a decoder context and compresses only with an encoder context, so
+  boards use zstd where they have the memory for it.
+- Honest codec capability bits (feature `honest-codec-caps`) and the batch
+  decode bits `LINK_CAPABILITY_BATCH_DELTA`, `_BATCH_LZ`, `_BATCH_ZSTD`.
+- `build.py test` checks the batching feature sets and links the
+  `zstd-workspace` C API from a build without compact bundles.
+- Design: docs/design/batching-and-compression.md (wire format, policy,
+  measurements, per-board plan). Compact queue storage is designed and
+  approved there (section 16) but not part of this release.
+
+### Fixed
+
+- CMake builds with `SEDSNET_ZSTD_WORKSPACE` but without
+  `SEDSNET_COMPACT_BUNDLE` and batching contain the zstd workspace C
+  functions their header declares (they failed to link).
+- `tests/sole_reference_logger.rs` builds only with time sync, so the
+  std-only clippy pass compiles.
 
 ### Changed
 
-- **C ABI change: `SedsRuntimeTuningConfig` is larger.** It grows by four
-  fields at its end (`batch_max_delay_ms`, `batch_bypass_priority`,
-  `batch_max_bytes`, `batch_zstd_min_items`), in every build, with or without
-  `batch-delta`. `seds_get_runtime_tuning_config` and
-  `seds_set_runtime_tuning_config` read and write the new size, so a C or C++
-  program compiled against the 10.0.x header and linked with this library
-  overruns its smaller struct: rebuild every C caller against the new
-  header. Code that fills the struct field by field must start from
-  `seds_get_runtime_tuning_config` so the new fields keep their defaults.
-  The Rust `RuntimeTuningConfig` gains the same public fields (code that
-  builds it with a struct literal needs `..Default::default()`).
-- CMake builds with `SEDSNET_ZSTD_WORKSPACE` but without
-  `SEDSNET_COMPACT_BUNDLE` and batching now contain the zstd workspace C
-  functions their header declares (`seds_init_zstd_workspace` and the rest
-  were left out, so such a build failed to link). `build.py test` links that
-  combination from C.
-
-- With `honest-codec-caps` (implied by the features above), embedded nodes
-  advertise zstd payload decoding only when they can do it.
+- Dependency floors: syn 3.0.10 (sedsnet_macros), maturin >= 1.16 (Python
+  build requirement), cortex-m-rt 0.7.7 (tools). crc32fast stays at >= 1.5.2.
 
 ## 10.0.1
 
