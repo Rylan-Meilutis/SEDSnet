@@ -37,6 +37,7 @@ impl Router {
 
     // Finalize only the exact retained immutable owner. Callback reentrance,
     // ACK retirement or side removal can never create/reinsert a history row.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn complete_hop_offer(
         &self,
         side: RouterSideId,
@@ -45,9 +46,11 @@ impl Router {
         bytes: &crate::SharedBytes,
         result: &TelemetryResult<()>,
         replay: bool,
+        wait_ms: u64,
     ) -> TelemetryResult<()> {
         let ordered = matches!(reliable_mode(ty), crate::ReliableMode::Ordered);
-        let completed_at = result.is_ok().then(|| self.clock.now_ms());
+        // `wait_ms`: the frame waits in a batch at most this long first.
+        let completed_at = result.is_ok().then(|| self.clock.now_ms() + wait_ms);
         let mut state = self.state.lock();
         // The retry timer and the round-trip sample start when the frame is
         // expected to leave the wire, not when the driver queued it: behind
@@ -280,7 +283,16 @@ impl Router {
         let _ = &mut bytes;
         // Encode any transport envelope before committing a sequence. Failure
         // at this stage owns no work and cannot leave a numeric hole.
-        let frames = self.encode_side_transport_frames(side, opts, bytes.clone())?;
+        // A batched frame is encoded when its batch leaves, not here.
+        #[cfg(feature = "batch-delta")]
+        let batched = self.batch_wanted(admission, ty, priority, service);
+        #[cfg(not(feature = "batch-delta"))]
+        let batched = false;
+        let frames = if batched {
+            None
+        } else {
+            Some(self.encode_side_transport_frames(side, opts, bytes.clone())?)
+        };
         let node = size_of::<(u32, ReliableSent)>()
             .saturating_mul(11)
             .saturating_add(24 * size_of::<usize>());
@@ -328,22 +340,47 @@ impl Router {
             stream.next_seq = if next == 0 { 1 } else { next };
         }
         let started_ms = self.clock.now_ms();
+        #[cfg_attr(not(feature = "batch-delta"), allow(unused_mut))]
+        let mut wait_ms = 0u64;
         let PackedFrameOutcome {
             result,
             attempts_total,
             sent_bytes,
-        } = self.offer_packed_side_frames(
-            admission,
-            &handler,
-            frames,
-            PackedFrameOffer {
-                ty,
-                priority,
-                service,
-            },
-            admitted,
-        );
-        let completion = self.complete_hop_offer(side, ty, seq, &bytes, &result, false);
+        } = match frames {
+            Some(frames) => self.offer_packed_side_frames(
+                admission,
+                &handler,
+                frames,
+                PackedFrameOffer {
+                    ty,
+                    priority,
+                    service,
+                },
+                admitted,
+            ),
+            #[cfg(feature = "batch-delta")]
+            None => {
+                let (outcome, joined) = self.batch_or_offer_flagged(
+                    admission,
+                    &handler,
+                    bytes.clone(),
+                    PackedFrameOffer {
+                        ty,
+                        priority,
+                        service,
+                    },
+                    admitted,
+                );
+                // Its retry timer starts when its batch may leave at the latest.
+                if joined {
+                    wait_ms = u64::from(crate::config::runtime_batch_max_delay_ms());
+                }
+                outcome
+            }
+            #[cfg(not(feature = "batch-delta"))]
+            None => unreachable!(),
+        };
+        let completion = self.complete_hop_offer(side, ty, seq, &bytes, &result, false, wait_ms);
         match result {
             Ok(()) => {
                 self.note_side_tx_complete(

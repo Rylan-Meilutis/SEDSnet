@@ -132,8 +132,20 @@ tuning.reliable_max_pending = 96;
 tuning.reliable_max_return_routes = 96;
 tuning.reliable_max_end_to_end_pending = 96;
 tuning.reliable_max_end_to_end_ack_cache = 256;
+tuning.batch_max_delay_ms = 50; // 0 = no batching
+tuning.batch_bypass_priority = 128;
+tuning.batch_max_bytes = 160;
+tuning.batch_zstd_min_items = 32;
 set_runtime_tuning_config(tuning)?;
 ```
+
+With the `batch-delta` feature (CMake `SEDSNET_BATCH_DELTA`), the router batches data frames on
+every side whose live peers all advertise batch decoding: frames wait at most
+`batch_max_delay_ms` (0 turns batching off), a batch frame is at most `batch_max_bytes` and the
+side's `max_frame_bytes`, and frames whose transport priority is at least
+`batch_bypass_priority` (acks, discovery, time sync, urgent types, high-priority commands) never
+wait. Batches of `batch_zstd_min_items` or more use zstd when both ends can; smaller ones use
+lz-lite. Receiving needs no setting. See `docs/design/batching-and-compression.md`.
 
 Per-router and per-relay memory/identity settings:
 

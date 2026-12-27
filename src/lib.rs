@@ -139,6 +139,7 @@ mod wide_div;
 #[cfg(feature = "compact-bundle")]
 pub mod wire_bundle;
 pub mod wire_format;
+pub mod zstd_codec;
 
 pub use const_parse::*;
 pub use error::*;

@@ -238,6 +238,8 @@ impl Router {
             st.side_runtime_stats.remove(&side);
             st.side_transport.remove(&side);
             self.fec_side_removed(&mut st, side);
+            #[cfg(feature = "batch-delta")]
+            st.batch_tx.remove(&side);
             st.reliable_return_routes.retain(|_, route| {
                 if route.side != side {
                     return true;

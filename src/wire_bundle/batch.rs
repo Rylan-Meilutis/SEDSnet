@@ -458,9 +458,21 @@ impl BatchWriter {
 
     /// The finished batch, or `None` when nothing was pushed.
     pub fn finish(self) -> Option<Vec<u8>> {
+        self.encode(self.opts.codec)
+    }
+
+    /// The batch as it stands, with `codec` as the outer codec (used only
+    /// when smaller), leaving the writer unchanged. A writer built with
+    /// group checks keeps its codec choice from [`BatchOptions`].
+    pub fn encode(&self, codec: OuterCodec) -> Option<Vec<u8>> {
         if self.count == 0 {
             return None;
         }
+        let codec = if self.opts.group_crc {
+            self.opts.codec
+        } else {
+            codec
+        };
         let gc = self.group_crc();
         let mut body = Vec::with_capacity(self.body_len());
         put_uleb(&mut body, self.base_ts);
@@ -476,7 +488,7 @@ impl BatchWriter {
         let table = !nodes().is_empty();
         let mut bflags = if table { BATCH_TABLE } else { 0 } | if gc { BATCH_GROUP_CRC } else { 0 };
         let mut packed = Vec::new();
-        match self.opts.codec {
+        match codec {
             OuterCodec::None => {}
             OuterCodec::LzLite => super::lz_lite::compress(&body, &mut packed),
             #[cfg(not(feature = "batch-zstd"))]
@@ -484,9 +496,9 @@ impl BatchWriter {
             #[cfg(feature = "batch-zstd")]
             OuterCodec::Zstd => {
                 packed.resize(body.len(), 0);
-                match zstd_safe::compress(&mut packed[..], &body, 1) {
-                    Ok(n) => packed.truncate(n),
-                    Err(_) => packed.clear(),
+                match crate::zstd_codec::compress(&body, &mut packed[..], 1) {
+                    Some(n) => packed.truncate(n),
+                    None => packed.clear(),
                 }
             }
         }
@@ -494,7 +506,7 @@ impl BatchWriter {
             && packed.len() + crate::wire_format::uleb128_size(body.len() as u64) < body.len();
         let mut out = Vec::with_capacity(body.len() + 8);
         if use_codec {
-            bflags |= self.opts.codec.bits();
+            bflags |= codec.bits();
         }
         put(&mut out, &[BATCH_MARKER, bflags]);
         if table {
@@ -789,7 +801,7 @@ pub fn unpack_batch(
                 #[cfg(feature = "batch-zstd")]
                 {
                     owned.resize(raw, 0);
-                    let n = zstd_safe::decompress(&mut owned[..], src).map_err(|_| BAD)?;
+                    let n = crate::zstd_codec::decompress(src, &mut owned[..]).ok_or(BAD)?;
                     if n != raw {
                         return Err(BAD);
                     }

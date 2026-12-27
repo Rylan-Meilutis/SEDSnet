@@ -266,6 +266,41 @@ pub const RELIABLE_MAX_END_TO_END_ACK_CACHE: usize =
         None => MAX_RECENT_RX_IDS,
     };
 
+/// Longest a data frame waits in a side's delta batch (`batch-delta`); 0, the
+/// default, turns batching off, so a node batches only once it sets a delay
+/// (50 ms is the radio downlink budget). Acks, discovery, time sync and every
+/// frame at or above [`BATCH_BYPASS_PRIORITY`] never wait.
+pub const BATCH_MAX_DELAY_MS: u32 = match option_env!("BATCH_MAX_DELAY_MS") {
+    Some(val) => parse_usize(val) as u32,
+    None => 0,
+};
+
+/// Largest batch frame in bytes, before the side's own `max_frame_bytes`
+/// (the smaller wins; 0 = only the side's limit).
+pub const BATCH_MAX_BYTES: usize = match option_env!("BATCH_MAX_BYTES") {
+    Some(val) => parse_usize(val),
+    None => 160,
+};
+
+/// Frames whose transport priority is at least this are sent at once, never
+/// batched (commands, receipts, urgent types, acks).
+pub const BATCH_BYPASS_PRIORITY: u32 = match option_env!("BATCH_BYPASS_PRIORITY") {
+    Some(val) => parse_usize(val) as u32,
+    None => 128,
+};
+
+/// Smallest batch (items) given the zstd outer codec when every peer and
+/// this node can use it; smaller batches use lz-lite. 0 = never zstd.
+pub const BATCH_ZSTD_MIN_ITEMS: usize = match option_env!("BATCH_ZSTD_MIN_ITEMS") {
+    Some(val) => parse_usize(val),
+    None => 32,
+};
+
+static RUNTIME_BATCH_MAX_DELAY_MS: AtomicU32 = AtomicU32::new(BATCH_MAX_DELAY_MS);
+static RUNTIME_BATCH_MAX_BYTES: AtomicUsize = AtomicUsize::new(BATCH_MAX_BYTES);
+static RUNTIME_BATCH_BYPASS_PRIORITY: AtomicU32 = AtomicU32::new(BATCH_BYPASS_PRIORITY);
+static RUNTIME_BATCH_ZSTD_MIN_ITEMS: AtomicUsize = AtomicUsize::new(BATCH_ZSTD_MIN_ITEMS);
+
 static RUNTIME_PAYLOAD_COMPRESS_THRESHOLD: AtomicUsize =
     AtomicUsize::new(PAYLOAD_COMPRESS_THRESHOLD);
 static RUNTIME_STATIC_STRING_LENGTH: AtomicUsize = AtomicUsize::new(STATIC_STRING_LENGTH);
@@ -295,6 +330,14 @@ pub struct RuntimeTuningConfig {
     pub reliable_max_return_routes: usize,
     pub reliable_max_end_to_end_pending: usize,
     pub reliable_max_end_to_end_ack_cache: usize,
+    /// See [`BATCH_MAX_DELAY_MS`]; 0 = no batching.
+    pub batch_max_delay_ms: u32,
+    /// See [`BATCH_BYPASS_PRIORITY`].
+    pub batch_bypass_priority: u32,
+    /// See [`BATCH_MAX_BYTES`].
+    pub batch_max_bytes: usize,
+    /// See [`BATCH_ZSTD_MIN_ITEMS`].
+    pub batch_zstd_min_items: usize,
 }
 
 impl Default for RuntimeTuningConfig {
@@ -311,6 +354,10 @@ impl Default for RuntimeTuningConfig {
             reliable_max_return_routes: RELIABLE_MAX_RETURN_ROUTES,
             reliable_max_end_to_end_pending: RELIABLE_MAX_END_TO_END_PENDING,
             reliable_max_end_to_end_ack_cache: RELIABLE_MAX_END_TO_END_ACK_CACHE,
+            batch_max_delay_ms: BATCH_MAX_DELAY_MS,
+            batch_bypass_priority: BATCH_BYPASS_PRIORITY,
+            batch_max_bytes: BATCH_MAX_BYTES,
+            batch_zstd_min_items: BATCH_ZSTD_MIN_ITEMS,
         }
     }
 }
@@ -348,6 +395,10 @@ pub fn set_runtime_tuning_config(cfg: RuntimeTuningConfig) -> TelemetryResult<()
         .store(cfg.reliable_max_end_to_end_pending, Ordering::Relaxed);
     RUNTIME_RELIABLE_MAX_END_TO_END_ACK_CACHE
         .store(cfg.reliable_max_end_to_end_ack_cache, Ordering::Relaxed);
+    RUNTIME_BATCH_MAX_DELAY_MS.store(cfg.batch_max_delay_ms, Ordering::Relaxed);
+    RUNTIME_BATCH_BYPASS_PRIORITY.store(cfg.batch_bypass_priority, Ordering::Relaxed);
+    RUNTIME_BATCH_MAX_BYTES.store(cfg.batch_max_bytes, Ordering::Relaxed);
+    RUNTIME_BATCH_ZSTD_MIN_ITEMS.store(cfg.batch_zstd_min_items, Ordering::Relaxed);
     Ok(())
 }
 
@@ -364,7 +415,31 @@ pub fn runtime_tuning_config() -> RuntimeTuningConfig {
         reliable_max_return_routes: runtime_reliable_max_return_routes(),
         reliable_max_end_to_end_pending: runtime_reliable_max_end_to_end_pending(),
         reliable_max_end_to_end_ack_cache: runtime_reliable_max_end_to_end_ack_cache(),
+        batch_max_delay_ms: runtime_batch_max_delay_ms(),
+        batch_bypass_priority: runtime_batch_bypass_priority(),
+        batch_max_bytes: runtime_batch_max_bytes(),
+        batch_zstd_min_items: runtime_batch_zstd_min_items(),
     }
+}
+
+#[inline]
+pub fn runtime_batch_max_delay_ms() -> u32 {
+    RUNTIME_BATCH_MAX_DELAY_MS.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_batch_bypass_priority() -> u32 {
+    RUNTIME_BATCH_BYPASS_PRIORITY.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_batch_max_bytes() -> usize {
+    RUNTIME_BATCH_MAX_BYTES.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn runtime_batch_zstd_min_items() -> usize {
+    RUNTIME_BATCH_ZSTD_MIN_ITEMS.load(Ordering::Relaxed)
 }
 
 #[inline]

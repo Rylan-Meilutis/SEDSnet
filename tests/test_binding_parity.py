@@ -147,6 +147,11 @@ C_ONLY = {
 FEATURE_GATED = {
     "Router.set_latest_value_side": "latest-value-egress",
     "Relay.set_latest_value_side": "latest-value-egress",
+    "Router.flush_side_batches": "batch-delta",
+    "Router.side_batch_pending": "batch-delta",
+    "init_zstd_workspace": "zstd-workspace",
+    "release_zstd_workspace": "zstd-workspace",
+    "zstd_workspace_sizes": "zstd-workspace",
 }
 
 

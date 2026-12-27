@@ -21,6 +21,10 @@ fn runtime_tuning_to_pydict(py: Python<'_>, cfg: RuntimeTuningConfig) -> PyResul
         "reliable_max_end_to_end_ack_cache",
         cfg.reliable_max_end_to_end_ack_cache,
     )?;
+    out.set_item("batch_max_delay_ms", cfg.batch_max_delay_ms)?;
+    out.set_item("batch_bypass_priority", cfg.batch_bypass_priority)?;
+    out.set_item("batch_max_bytes", cfg.batch_max_bytes)?;
+    out.set_item("batch_zstd_min_items", cfg.batch_zstd_min_items)?;
     Ok(out.unbind())
 }
 
@@ -65,7 +69,11 @@ pub fn runtime_tuning_config_py(py: Python<'_>) -> PyResult<Py<PyDict>> {
     reliable_max_pending=None,
     reliable_max_return_routes=None,
     reliable_max_end_to_end_pending=None,
-    reliable_max_end_to_end_ack_cache=None
+    reliable_max_end_to_end_ack_cache=None,
+    batch_max_delay_ms=None,
+    batch_bypass_priority=None,
+    batch_max_bytes=None,
+    batch_zstd_min_items=None
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn set_runtime_tuning_config_py(
@@ -81,6 +89,10 @@ pub fn set_runtime_tuning_config_py(
     reliable_max_return_routes: Option<usize>,
     reliable_max_end_to_end_pending: Option<usize>,
     reliable_max_end_to_end_ack_cache: Option<usize>,
+    batch_max_delay_ms: Option<u32>,
+    batch_bypass_priority: Option<u32>,
+    batch_max_bytes: Option<usize>,
+    batch_zstd_min_items: Option<usize>,
 ) -> PyResult<Py<PyDict>> {
     let mut cfg = runtime_tuning_config();
     if let Some(v) = payload_compress_threshold {
@@ -115,6 +127,18 @@ pub fn set_runtime_tuning_config_py(
     }
     if let Some(v) = reliable_max_end_to_end_ack_cache {
         cfg.reliable_max_end_to_end_ack_cache = v;
+    }
+    if let Some(v) = batch_max_delay_ms {
+        cfg.batch_max_delay_ms = v;
+    }
+    if let Some(v) = batch_bypass_priority {
+        cfg.batch_bypass_priority = v;
+    }
+    if let Some(v) = batch_max_bytes {
+        cfg.batch_max_bytes = v;
+    }
+    if let Some(v) = batch_zstd_min_items {
+        cfg.batch_zstd_min_items = v;
     }
     set_runtime_tuning_config(cfg).map_err(py_err_from)?;
     runtime_tuning_to_pydict(py, cfg)

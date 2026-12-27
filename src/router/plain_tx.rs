@@ -164,6 +164,23 @@ impl Router {
         } else {
             bytes.clone()
         };
+        // A relay batches transit frames per egress side too.
+        #[cfg(feature = "batch-delta")]
+        if self.batch_wanted(admission, ty, priority, service) {
+            let offer = PackedFrameOffer {
+                ty,
+                priority,
+                service,
+            };
+            let PackedFrameOutcome {
+                result,
+                attempts_total,
+                sent_bytes,
+            } = self.batch_or_offer(admission, &admission.handler, send_bytes, offer, admitted);
+            result?;
+            self.note_side_tx_complete(side, ty, sent_bytes, relayed, attempts_total, started_ms);
+            return Ok(());
+        }
         let frames = self.encode_side_transport_frames_known(
             side,
             admission.opts.clone(),

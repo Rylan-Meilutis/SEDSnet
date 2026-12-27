@@ -548,7 +548,7 @@ impl Router {
                     }
                     Err(error) => Err(error.clone()),
                 };
-                let completion = self.complete_hop_offer(dst, ty, seq, &bytes, &result, true);
+                let completion = self.complete_hop_offer(dst, ty, seq, &bytes, &result, true, 0);
                 match result {
                     Err(error) if Self::is_transient_tx_error(&error) => {
                         completion?;

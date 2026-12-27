@@ -128,6 +128,10 @@ tuning.reliable_max_pending = 96;
 tuning.reliable_max_return_routes = 96;
 tuning.reliable_max_end_to_end_pending = 96;
 tuning.reliable_max_end_to_end_ack_cache = 256;
+tuning.batch_max_delay_ms = 50;      /* 0 = no batching */
+tuning.batch_bypass_priority = 128;
+tuning.batch_max_bytes = 160;
+tuning.batch_zstd_min_items = 32;
 seds_set_runtime_tuning_config(&tuning);
 
 seds_set_runtime_device_identifier("GROUND_STATION", 14);
@@ -146,6 +150,12 @@ seds_router_set_sender_id(router, "FC26_MAIN", 9);
 seds_router_configure_address(router, 2, 0x10203040); /* 0=dynamic, 1=requested, 2=static */
 seds_router_configure_timesync(router, true, 2, 100, 5000, 2000, 2000);
 ```
+
+With SEDSnet built with `SEDSNET_BATCH_DELTA=ON`, the router batches data frames on every side
+whose live peers all advertise batch decoding; the `batch_*` fields above are the only settings.
+Acks, discovery, time sync and frames at or above `batch_bypass_priority` never wait. With
+`SEDSNET_ZSTD_WORKSPACE=ON`, call `seds_init_zstd_workspace` once at start-up so zstd contexts come
+from SEDSnet's allocator; the node advertises zstd decoding only when that call succeeded.
 
 `MAX_STACK_PAYLOAD` is the remaining compile-time capacity limit because it changes the inline
 payload type layout. Runtime tuning can reduce active static string/binary sizes and other limits,

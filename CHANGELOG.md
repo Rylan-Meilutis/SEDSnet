@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Router-owned delta batching (feature `batch-delta`, CMake
+  `SEDSNET_BATCH_DELTA`): on every side whose live peers all advertise
+  `LINK_CAPABILITY_BATCH_DELTA`, data frames wait up to `batch_max_delay_ms`
+  (default 0 = off; 50 ms is the radio budget) and leave together in one `0x6A` frame of at most
+  `batch_max_bytes` (default 160) and the side's `max_frame_bytes`. Frames at
+  or above `batch_bypass_priority` (default 128: acks, discovery, time sync,
+  urgent types, commands) never wait. Outer codec per batch: lz-lite, or zstd
+  (`batch-zstd`) from `batch_zstd_min_items` (default 32) when both ends can.
+  Relays batch their own egress. New runtime fields in
+  `RuntimeTuningConfig` / `SedsRuntimeTuningConfig` / Python
+  `set_runtime_tuning_config`; `Router::flush_side_batches`,
+  `Router::side_batch_pending` (C `seds_router_flush_side_batches`,
+  `seds_router_side_batch_pending`).
+- zstd contexts from SEDSnet's allocator (feature `zstd-workspace`, CMake
+  `SEDSNET_ZSTD_WORKSPACE`): `zstd_codec::init_zstd_workspace` (C
+  `seds_init_zstd_workspace`) reserves fixed decoder and encoder contexts once
+  through zstd's static-context API, sized by an encoder `window_log`; zstd no
+  longer calls the C `malloc`. The node advertises zstd decoding only with a
+  decoder context and compresses only with an encoder context.
+
+### Changed
+
+- With `honest-codec-caps` (implied by the features above), embedded nodes
+  advertise zstd payload decoding only when they can do it.
+
 ## 10.0.1
 
 ### Fixed

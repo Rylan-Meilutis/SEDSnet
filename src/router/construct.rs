@@ -75,6 +75,8 @@ impl Router {
                 side_transport: Default::default(),
                 #[cfg(sedsnet_fec_rx)]
                 fec: Default::default(),
+                #[cfg(feature = "batch-delta")]
+                batch_tx: Default::default(),
                 local_services: local_services_enabled.then(|| {
                     Box::new(LocalServicesState {
                         #[cfg(feature = "std")]
@@ -185,6 +187,8 @@ impl Router {
             timesync_heard: Default::default(),
             #[cfg(sedsnet_fec_rx)]
             fec_flags: Default::default(),
+            #[cfg(feature = "batch-delta")]
+            batch_pending: core::sync::atomic::AtomicBool::new(false),
             origin_epoch,
             origin_seq: AtomicU32::new(0),
         }

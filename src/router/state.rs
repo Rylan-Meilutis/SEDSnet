@@ -29,6 +29,9 @@ pub(super) struct RouterInner {
     pub(super) side_transport: RouterMap<RouterSideId, Box<SideTransportState>>,
     #[cfg(sedsnet_fec_rx)]
     pub(super) fec: RouterMap<RouterSideId, Box<super::fec_side::FecSideState>>,
+    /// Delta batches waiting per side (`batch-delta`).
+    #[cfg(feature = "batch-delta")]
+    pub(super) batch_tx: RouterMap<RouterSideId, super::batch_tx::PendingBatch>,
     pub(super) local_services: Option<Box<LocalServicesState>>,
     pub(super) local_address: AddressBookEntry,
     pub(super) address_book: OrdMap<String, Box<AddressBookEntry>>,

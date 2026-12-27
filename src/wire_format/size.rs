@@ -190,7 +190,7 @@ pub(super) mod payload_compression {
         let mut out = vec![0u8; max_output];
         // Use default-level behavior for better compression ratio on typical telemetry payloads.
         let level: CompressionLevel = 1;
-        let written = zstd_safe::compress(&mut out[..], input, level).ok()?;
+        let written = crate::zstd_codec::compress(input, &mut out[..], level)?;
         out.truncate(written);
         Some(out)
     }
@@ -206,8 +206,8 @@ pub(super) mod payload_compression {
     ///   does not match `expected_len`.
     pub fn decompress(compressed: &[u8], expected_len: usize) -> Result<Vec<u8>, TelemetryError> {
         let mut out = vec![0u8; expected_len];
-        let written = zstd_safe::decompress(&mut out[..], compressed)
-            .map_err(|_| TelemetryError::Unpack("decompression failed"))?;
+        let written = crate::zstd_codec::decompress(compressed, &mut out[..])
+            .ok_or(TelemetryError::Unpack("decompression failed"))?;
         if written != expected_len {
             return Err(TelemetryError::Unpack("decompressed size mismatch"));
         }

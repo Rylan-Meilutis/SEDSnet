@@ -52,13 +52,19 @@ fec-decode-xor = []
 # where this node can decode it (std builds by default; embedded builds after
 # `routing_config::set_zstd_decode_capable(true)`). Off: unchanged behaviour.
 honest-codec-caps = []
-# Prototype delta batches (src/wire_bundle/batch.rs): same-stream delta
-# items plus an optional outer codec (lz-lite or zstd), received on every
-# side; advertised with LINK_CAPABILITY_BATCH_*. Opt-in; off by default.
+# Delta batches (src/wire_bundle/batch.rs, src/router/batch_tx.rs): the
+# router batches data frames per side when every live peer advertises
+# LINK_CAPABILITY_BATCH_DELTA and `batch_max_delay_ms` is set (runtime tuning,
+# 0 = off by default); received on every side. lz-lite outer codec.
 batch-delta = ["honest-codec-caps", "compact-bundle"]
-# The zstd outer codec for delta batches (encode and decode). Decoding needs a
-# zstd decoder context (about 31 KB of C heap on 32-bit targets).
+# The zstd outer codec for delta batches (encode and decode), for batches of
+# `batch_zstd_min_items` or more. On embedded targets use `zstd-workspace`.
 batch-zstd = ["batch-delta"]
+# zstd contexts from SEDSnet's allocator, sized once by
+# `zstd_codec::init_zstd_workspace` (static-context API, zstd never mallocs).
+# Embedded nodes then decode/encode zstd only when that call reserved the
+# context, and advertise exactly that. See src/zstd_codec.rs.
+zstd-workspace = ["honest-codec-caps", "zstd-safe/experimental"]
 compact-packet-store = []
 compact-packet-compression = ["compact-packet-store", "zstd-safe/experimental"]
 

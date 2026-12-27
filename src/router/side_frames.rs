@@ -140,7 +140,7 @@ impl Router {
         self.payload_for_transport_side_at(side, raw, self.clock.now_ms())
     }
 
-    fn payload_for_transport_side_at(
+    pub(super) fn payload_for_transport_side_at(
         &self,
         side: RouterSideId,
         raw: crate::SharedBytes,

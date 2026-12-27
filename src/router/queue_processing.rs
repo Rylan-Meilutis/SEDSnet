@@ -386,6 +386,8 @@ impl Router {
     /// If `timeout_ms == 0`, drains the queue fully.
     fn process_tx_queue_with_timeout_impl(&self, timeout_ms: u32) -> TelemetryResult<()> {
         self.expire_side_chunks();
+        #[cfg(feature = "batch-delta")]
+        self.batch_flush_due();
         let start = self.clock.now_ms();
         let mut busy = PassBusySides::default();
         loop {
@@ -523,6 +525,8 @@ impl Router {
         // even when the remainder of the pass was idle. One TX/RX pair is
         // atomic for fairness; a slow handler may overrun the deadline.
         let receive_first = !self.cfg.role.local_services();
+        #[cfg(feature = "batch-delta")]
+        self.batch_flush_due();
         let start = self.clock.now_ms();
         // One clock reading serves a pass's timeout and transmit decisions
         // until work that can run callbacks (received items) intervenes; the

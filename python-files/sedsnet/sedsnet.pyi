@@ -570,6 +570,10 @@ def set_runtime_tuning_config(
     reliable_max_return_routes: Optional[int] = None,
     reliable_max_end_to_end_pending: Optional[int] = None,
     reliable_max_end_to_end_ack_cache: Optional[int] = None,
+    batch_max_delay_ms: Optional[int] = None,
+    batch_bypass_priority: Optional[int] = None,
+    batch_max_bytes: Optional[int] = None,
+    batch_zstd_min_items: Optional[int] = None,
 ) -> Dict[str, int]: ...
 
 # --- E2E cryptography (keys are bytes or bytearray, never str; never logged) ---

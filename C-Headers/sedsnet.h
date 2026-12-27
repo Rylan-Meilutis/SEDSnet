@@ -206,6 +206,14 @@ typedef struct SedsRuntimeTuningConfig
     size_t reliable_max_return_routes;
     size_t reliable_max_end_to_end_pending;
     size_t reliable_max_end_to_end_ack_cache;
+    /* Delta batching (SEDSnet built with batch-delta): longest a data frame
+     * waits for a batch (0 = off), the transport priority from which frames
+     * never wait, the largest batch frame (0 = the side's max_frame_bytes),
+     * and the smallest batch given zstd (0 = never). */
+    uint32_t batch_max_delay_ms;
+    uint32_t batch_bypass_priority;
+    size_t batch_max_bytes;
+    size_t batch_zstd_min_items;
 } SedsRuntimeTuningConfig;
 
 #define SEDS_NAME_LITERAL(s_) ((SedsName){ (s_), sizeof(s_) - 1U })
@@ -1175,6 +1183,28 @@ int32_t seds_frame_priority(const uint8_t *frame, size_t len);
  * return refuses that frame only. Returns how many frames `each` accepted, or a negative
  * status for a malformed bundle. */
 int32_t seds_compact_bundle_unpack(const uint8_t *bundle, size_t len, SedsTransmitFn each, void *user);
+#endif
+/* Delta batching (SEDSnet built with SEDSNET_BATCH_DELTA). The router
+ * batches data frames per side by itself, from the peers' capability bits
+ * and the batch_* fields of SedsRuntimeTuningConfig; nothing else to call. */
+#if defined(SEDS_ENABLE_BATCH_DELTA) && SEDS_ENABLE_BATCH_DELTA
+/* Send every side's waiting batch now (for example before sleeping). */
+int32_t seds_router_flush_side_batches(SedsRouter *r);
+/* Frames waiting in a side's batch, or a negative status. */
+int32_t seds_router_side_batch_pending(SedsRouter *r, uint32_t side_id);
+#endif
+/* zstd contexts from SEDSnet's allocator (SEDSNET_ZSTD_WORKSPACE). Without
+ * a decoder context the node neither decodes zstd nor advertises it; without
+ * an encoder context it never compresses with zstd. window_log 10..17 sizes
+ * the encoder (matches reach back 2^window_log bytes). */
+#if defined(SEDS_ENABLE_ZSTD_WORKSPACE) && SEDS_ENABLE_ZSTD_WORKSPACE
+/* Bytes the contexts would take; either out pointer may be NULL. */
+int32_t seds_zstd_workspace_sizes(bool decode, bool encode, uint32_t window_log,
+                                  size_t *decoder_bytes, size_t *encoder_bytes);
+/* Reserve the contexts (replacing earlier ones). */
+int32_t seds_init_zstd_workspace(bool decode, bool encode, uint32_t window_log);
+/* Free them; the node stops advertising zstd decoding. */
+void seds_release_zstd_workspace(void);
 #endif
 /* Packet FEC (SEDSnet 9.0). A side sends r repair frames after every block
  * of k frames it sends; a receiver rebuilds up to r lost frames per block.

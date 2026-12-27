@@ -9,6 +9,15 @@ set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export BATCH_FRAMES="$(realpath "$1")"
 TD="${CARGO_TARGET_DIR:-$HERE/target}/mcu-icount-batch"
+# zstd's C code with the flags SEDSnet's embedded builds use (build.py
+# embedded defaults), so context sizes and flash match the boards.
+export CFLAGS_thumbv7em_none_eabihf="-Oz -ffunction-sections -fdata-sections -DZSTD_DISABLE_ASM=1 \
+ -DZSTD_LEGACY_SUPPORT=0 -DZSTD_EXCLUDE_DFAST_BLOCK_COMPRESSOR -DZSTD_EXCLUDE_GREEDY_BLOCK_COMPRESSOR \
+ -DZSTD_EXCLUDE_LAZY_BLOCK_COMPRESSOR -DZSTD_EXCLUDE_LAZY2_BLOCK_COMPRESSOR \
+ -DZSTD_EXCLUDE_BTLAZY2_BLOCK_COMPRESSOR -DZSTD_EXCLUDE_BTOPT_BLOCK_COMPRESSOR \
+ -DZSTD_EXCLUDE_BTULTRA_BLOCK_COMPRESSOR -DHUF_FORCE_DECOMPRESS_X1=1 \
+ -DZSTD_FORCE_DECOMPRESS_SEQUENCES_SHORT=1 -DZSTD_DECODER_INTERNAL_BUFFER=1024 -DZSTD_NO_INLINE=1 \
+ -DZSTD_STRIP_ERROR_STRINGS=1 -DDYNAMIC_BMI2=0"
 run() { # features label
   (cd / && CARGO_TARGET_THUMBV7EM_NONE_EABIHF_RUSTFLAGS="-C link-arg=-Tlink.x" \
     cargo build --release --offline -q --manifest-path "$HERE/Cargo.toml" \
@@ -20,6 +29,9 @@ run() { # features label
   LOG=$(mktemp)
   qemu-system-arm -M mps2-an386 -nographic -semihosting -kernel "$ELF" \
     -accel tcg,one-insn-per-tb=on -d exec,nochain -D "$LOG" >/dev/null 2>&1 || true
+  # The workspace variant prints its zstd context sizes and batch bytes.
+  [ "$2" = workspace ] && timeout 300 qemu-system-arm -M mps2-an386 -nographic -semihosting \
+    -kernel "$ELF" 2>&1 | grep -a zstd || true
   python3 - "$LOG" "$M" "$2" <<'PY'
 import sys,re
 log,marker,label=sys.argv[1],int(sys.argv[2],16),sys.argv[3]
@@ -35,14 +47,14 @@ d=[marks[i+1]-marks[i] for i in range(len(marks)-1)]
 names=['bundle pack','bundle unpack']
 if label!='bundle':
     names+=['batch none pack','batch none unpack','batch lz-lite pack','batch lz-lite unpack']
-    if label=='zstd': names+=['batch zstd pack','batch zstd unpack']
+    if label in ('zstd','workspace'): names+=['batch zstd pack','batch zstd unpack']
 # d[0] empty loop; d[1..] cases in order; packing of batch cases happens
 # before its marker pair, so pack counts are the gap between pairs.
 print(f'markers: {len(marks)}')
 base=d[0]
 vals={'bundle pack':d[1],'bundle unpack':d[2]}
 j=3
-for c in (['none','lz-lite']+(['zstd'] if label=='zstd' else []) if label!='bundle' else []):
+for c in (['none','lz-lite']+(['zstd'] if label in ('zstd','workspace') else []) if label!='bundle' else []):
     vals[f'batch {c} pack']=d[j]; vals[f'batch {c} unpack']=d[j+1]; j+=2
 for k,v in vals.items():
     print(f'{k}: {(v-base)/items:.0f} instructions/item')
@@ -52,3 +64,4 @@ PY
 run "--no-default-features" bundle
 run "" batch
 run "--features zstd" zstd
+run "--features workspace" workspace

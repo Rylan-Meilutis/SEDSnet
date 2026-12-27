@@ -113,6 +113,29 @@ impl Router {
                 RouterItem::Packed(bytes),
             ) => {
                 let send_bytes = self.prepare_packed_for_remote(bytes.clone(), None)?;
+                #[cfg(feature = "batch-delta")]
+                if self.batch_wanted(admission, ty, priority, service) {
+                    let offer = PackedFrameOffer {
+                        ty,
+                        priority,
+                        service,
+                    };
+                    let PackedFrameOutcome {
+                        result,
+                        attempts_total,
+                        sent_bytes,
+                    } = self.batch_or_offer(admission, packed, send_bytes, offer, admitted);
+                    result?;
+                    self.note_side_tx_complete(
+                        side,
+                        ty,
+                        sent_bytes,
+                        relayed,
+                        attempts_total,
+                        started_ms,
+                    );
+                    return Ok(());
+                }
                 let frames = self.encode_side_transport_frames(side, opts, send_bytes)?;
                 let PackedFrameOutcome {
                     result,
@@ -241,6 +264,29 @@ impl Router {
                     return Ok(());
                 }
                 let owned = self.pack_packet_for_router(pkt, None)?;
+                #[cfg(feature = "batch-delta")]
+                if self.batch_wanted(admission, ty, priority, service) {
+                    let offer = PackedFrameOffer {
+                        ty,
+                        priority,
+                        service,
+                    };
+                    let PackedFrameOutcome {
+                        result,
+                        attempts_total,
+                        sent_bytes,
+                    } = self.batch_or_offer(admission, packed, owned, offer, admitted);
+                    result?;
+                    self.note_side_tx_complete(
+                        side,
+                        ty,
+                        sent_bytes,
+                        relayed,
+                        attempts_total,
+                        started_ms,
+                    );
+                    return Ok(());
+                }
                 let frames = self.encode_side_transport_frames(side, opts, owned)?;
                 let PackedFrameOutcome {
                     result,

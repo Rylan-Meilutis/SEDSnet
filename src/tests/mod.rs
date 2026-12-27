@@ -111,7 +111,7 @@ impl Clock for UnixClock {
 }
 
 #[cfg(feature = "batch-delta")]
-mod batch_delta;
+pub(crate) mod batch_delta;
 #[cfg(feature = "batch-delta")]
 mod batch_delta_report;
 mod compression_memory_tests;

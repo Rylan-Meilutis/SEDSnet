@@ -38,11 +38,24 @@ pub extern "C" fn telemetryFree(_: *mut core::ffi::c_void) {}
 pub extern "C" fn telemetry_panic_hook(_: *const u8, _: usize) {
     exit(1)
 }
-// zstd's C code allocates with malloc/free/calloc.
+// zstd's C code allocates with malloc/free/calloc. With `workspace` it must
+// never call them: they fail loudly instead.
+#[cfg(feature = "workspace")]
+#[unsafe(no_mangle)]
+pub extern "C" fn malloc(_: usize) -> *mut core::ffi::c_void {
+    exit(9)
+}
+#[cfg(feature = "workspace")]
+#[unsafe(no_mangle)]
+pub extern "C" fn calloc(_: usize, _: usize) -> *mut core::ffi::c_void {
+    exit(9)
+}
+#[cfg(not(feature = "workspace"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn malloc(size: usize) -> *mut core::ffi::c_void {
     telemetryMalloc(size)
 }
+#[cfg(not(feature = "workspace"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn calloc(n: usize, size: usize) -> *mut core::ffi::c_void {
     let p = telemetryMalloc(n * size);
@@ -53,6 +66,69 @@ pub extern "C" fn calloc(n: usize, size: usize) -> *mut core::ffi::c_void {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn free(_: *mut core::ffi::c_void) {}
+
+/// Print a line on the semihosting console (QEMU stdout).
+#[cfg(feature = "workspace")]
+fn print(line: &str) {
+    let mut bytes = alloc::vec::Vec::with_capacity(line.len() + 2);
+    bytes.extend_from_slice(line.as_bytes());
+    bytes.extend_from_slice(b"\n\0");
+    unsafe {
+        core::arch::asm!("bkpt 0xAB", inout("r0") 0x04u32 => _, in("r1") bytes.as_ptr() as u32);
+    }
+}
+
+/// Context sizes for this target, then fixed contexts for the zstd cases.
+#[cfg(feature = "workspace")]
+fn workspace() {
+    use sedsnet::zstd_codec::{ZstdWorkspaceConfig, init_zstd_workspace, zstd_workspace_sizes};
+    let dec = zstd_workspace_sizes(&ZstdWorkspaceConfig {
+        decode: true,
+        encode: false,
+        ..ZstdWorkspaceConfig::default()
+    })
+    .unwrap_or_else(|_| exit(7));
+    print(&alloc::format!(
+        "zstd decoder context: {} B",
+        dec.decoder_bytes
+    ));
+    for window_log in 10..=17 {
+        for hash_log in [0, window_log - 3, window_log + 1] {
+            let Ok(enc) = zstd_workspace_sizes(&ZstdWorkspaceConfig {
+                decode: false,
+                encode: true,
+                window_log,
+                hash_log,
+                ..ZstdWorkspaceConfig::default()
+            }) else {
+                continue;
+            };
+            print(&alloc::format!(
+                "zstd encoder context, window_log {window_log}, hash_log {}: {} B",
+                if hash_log == 0 {
+                    window_log - 1
+                } else {
+                    hash_log
+                },
+                enc.encoder_bytes
+            ));
+        }
+    }
+    let window_log = option_env!("ZSTD_WINDOW_LOG")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(11);
+    init_zstd_workspace(&ZstdWorkspaceConfig {
+        decode: true,
+        encode: true,
+        window_log,
+        ..ZstdWorkspaceConfig::default()
+    })
+    .unwrap_or_else(|_| exit(8));
+    print(&alloc::format!(
+        "zstd cases use window_log {window_log}, hash_log {}",
+        window_log - 1
+    ));
+}
 
 fn exit(code: u32) -> ! {
     let block = [0x20026u32, code];
@@ -105,6 +181,8 @@ fn main() -> ! {
         exit(4);
     }
     let groups: Vec<&[&[u8]]> = fr.chunks(ITEMS).take(K).collect();
+    #[cfg(feature = "workspace")]
+    workspace();
     marker(0);
     for g in &groups {
         black_box(g);
@@ -138,6 +216,12 @@ fn main() -> ! {
             for g in &groups {
                 batches.push(pack(codec, g));
             }
+            #[cfg(feature = "workspace")]
+            print(&alloc::format!(
+                "zstd-run bytes for {} batches of {ITEMS}, {codec:?}: {}",
+                batches.len(),
+                batches.iter().map(Vec::len).sum::<usize>()
+            ));
             case += 1;
             marker(case);
             for b in &batches {

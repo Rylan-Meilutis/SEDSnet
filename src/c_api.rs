@@ -63,6 +63,8 @@ use crate::crypto::{
 use crate::relay::{Relay, RelayConfig, RelaySideId, RelaySideOptions};
 
 #[cfg(feature = "compact-bundle")]
+#[cfg(any(feature = "batch-delta", feature = "zstd-workspace"))]
+mod batch;
 mod compact_bundle;
 mod crypto;
 #[cfg(sedsnet_fec_rx)]

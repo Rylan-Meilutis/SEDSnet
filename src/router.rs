@@ -122,6 +122,8 @@ mod reliable_timeouts;
 mod reliable_tx;
 
 // Side transport framing and side TX/RX.
+#[cfg(feature = "batch-delta")]
+mod batch_tx;
 mod fec_side;
 mod plain_tx;
 mod side_events;
@@ -267,6 +269,9 @@ pub struct Router {
     /// Sides sending FEC repairs and sides receiving them.
     #[cfg(sedsnet_fec_rx)]
     fec_flags: fec_side::FecSideFlags,
+    /// Whether any side has a delta batch waiting (one load per pass).
+    #[cfg(feature = "batch-delta")]
+    batch_pending: core::sync::atomic::AtomicBool,
     /// Boot epoch stamped on every reliable frame this router originates.
     origin_epoch: u16,
     /// Last origin sequence stamped (see `wire_format::ReliableOrigin`).
@@ -561,6 +566,10 @@ mod side_busy_skip;
 #[cfg(all(test, feature = "std"))]
 #[path = "tests/unroutable_backoff.rs"]
 mod unroutable_backoff;
+
+#[cfg(all(test, feature = "std", feature = "batch-delta"))]
+#[path = "tests/batch_router.rs"]
+mod batch_router_tests;
 
 #[cfg(all(test, feature = "std", feature = "compact-bundle"))]
 #[path = "tests/compact_bundle.rs"]

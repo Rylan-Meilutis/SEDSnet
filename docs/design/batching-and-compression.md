@@ -1,8 +1,11 @@
-# Batching and compression (design, phase 1)
+# Batching and compression (design, phases 1 and 2)
 
-Status: design plus a feature-gated prototype (`batch-delta`, `batch-zstd`,
-`honest-codec-caps`). Nothing changes while these features are off; no board or
-station change is part of phase 1.
+Status: phase 2 is implemented behind features (`batch-delta`, `batch-zstd`,
+`zstd-workspace`, `honest-codec-caps`): the router batches by itself, per side,
+and zstd runs on embedded targets from SEDSnet's own allocator. Nothing changes
+while these features are off. No board or station change is part of this work;
+section 15 lists what each board needs. Rylan's decisions (2026-12-26) are in
+section 13.
 
 The request was:
 
@@ -309,6 +312,12 @@ did before.
 
 ## 6. Batching policy
 
+The phase-1 proposal follows. Section 14 is what phase 2 built: router-wide
+runtime values instead of per-side options, priority 128 as the bypass line
+(so commands of schema priority 200 never wait), no flush behind a bypass
+frame (the waiting batch keeps its delay, and the bypass frame goes first),
+and no turn trigger yet.
+
 Per side (`SideOptions`, phase 2): `max_delay_ms`, `max_bytes` (the side's
 MTU, 160 B on radio), `max_items` (≤ 64), `codec`.
 
@@ -399,6 +408,8 @@ payload) plus a queue slot. Proposal, phase 4, on top of `compact-packet-store`:
 
 ## 9. Per-board plan
 
+Phase-1 table; section 15 has the phase 2 table (batching and zstd per board).
+
 Flash free in the newest local builds, as text+data against the app slot
 in the linker script; refresh these numbers before enabling anything. RAM
 is mostly static pools, so the column gives the pools that SEDSnet
@@ -483,26 +494,265 @@ zstd stays off on boards because it gains nothing on their payloads.
 3. **Phase 4**: compact queue storage (§8), measured with the existing
    memory-pressure tests and the RF queue budget.
 
-## 13. Decisions for Rylan
+## 13. Decisions (Rylan, 2026-12-26)
 
-1. **Outer codec**: lz-lite everywhere batching runs (recommended), with
-   zstd only on DAQ, H7 and GS links with large batches. Or no outer codec
-   at all; inner alone is ~90 % of the gain.
-2. **Radio downlink delay budget**: 20 ms (−7 % vs today), 50 ms (−32 %,
-   recommended) or 100 ms (−41 %). Or batch only what is waiting at each
-   radio turn.
-3. **Where batching runs first**: RF radio downlink only (recommended);
-   CAN stays on templates; FC gets nothing.
-4. **RF flash**: inner + lz-lite needs ~7 KB and RF has ~5 KB. Approve
-   freeing flash on RF (e.g. dropping the zstd compressor as on VB).
-5. **Honest caps on boards**: boards stop advertising zstd payload decoding
-   (they cannot do it today). Approve as the default for every embedded
-   build.
-6. **Replace radio templates with batches** on the downlink (stateless,
-   larger savings), or keep templates for items that leave alone.
-7. **Radio frame cap**: keep 160 B (collision loss) or raise it. Larger
-   frames help the inner layer and lz-lite a little and make loss bursts
-   larger.
-8. **Phase 4 go-ahead**: compact queue storage.
-9. Optional, outside the SDK: send raw sensor counts (int16) instead of
-   scaled floats for high-rate streams (≈ 2× smaller payloads).
+1. **Outer codec: lz-lite.** zstd is kept, for batches of 32 items or more
+   where both ends can (section 15).
+2. **Delay budget: 50 ms.** ABORT, commands, acks and time sync never wait.
+3. **Scope: every board and every link at once, owned by SEDSnet.** The
+   router decides per link from the capability bits and runtime values;
+   boards only set values (section 14). Not per-board code.
+4. **Phase 4, compact queue storage: approved**, after phase 2 (section 16).
+5. **zstd stays, on every board it can run on.** The next boards (STM32U5,
+   STM32H7) have the RAM and flash; the current boards are the dry run.
+   Contexts come from SEDSnet's allocator, sized per board, and the bits
+   say only what a node can do (section 15).
+6. **Radio frame cap: 160 B** unless the data says otherwise. It does not:
+   at 50 ms the FC mix fills about 8 items per 160 B batch, so a larger cap
+   would mostly enlarge loss bursts.
+
+The earlier open questions (RF flash, replacing radio templates, raw sensor
+counts) are answered by these: a side whose peers decode batches sends
+batches (templates remain for frames that leave alone), and flash is listed
+per board in section 15.
+
+## 14. Phase 2: the router batches by itself
+
+Batching is a SEDSnet feature, not board code. It works like payload
+compression: the router decides per link from the negotiated capability bits
+and a few runtime values, and a board only builds SEDSnet with the feature and
+sets `batch_max_delay_ms` (50) in `SedsRuntimeTuningConfig`, next to the
+`payload_compress_threshold` line it already has. The delay defaults to 0
+(off) so that a build with the feature behaves exactly as before until the
+board opts in; the full test suite passes that way with every feature on.
+
+**Build switches** (Cargo feature / CMake option):
+
+| feature | CMake | what it adds |
+|---|---|---|
+| `batch-delta` | `SEDSNET_BATCH_DELTA` | router batching on every side; receives `0x6A`; lz-lite outer codec; advertises `BATCH_DELTA \| BATCH_LZ` |
+| `batch-zstd` | `SEDSNET_BATCH_ZSTD` | the zstd outer codec for large batches; advertises `BATCH_ZSTD` when this node can decode zstd |
+| `zstd-workspace` | `SEDSNET_ZSTD_WORKSPACE` | zstd contexts from SEDSnet's allocator (section 15) |
+
+**Runtime values** (`RuntimeTuningConfig`, C `SedsRuntimeTuningConfig`,
+Python `set_runtime_tuning_config`); defaults can also be set at build time
+with the environment variable of the same name in capitals:
+
+| field | default | meaning |
+|---|---|---|
+| `batch_max_delay_ms` | 0 (off) | longest a data frame waits; 0 turns batching off. Boards set 50 (Rylan's budget) |
+| `batch_bypass_priority` | 128 | frames at or above this transport priority never wait |
+| `batch_max_bytes` | 160 | largest batch frame; the side's `max_frame_bytes` also applies (the smaller wins); 0 = only the side's limit |
+| `batch_zstd_min_items` | 32 | batches with at least this many items use zstd when both ends can; 0 = never |
+
+**Where it sits.** Every first offer of a frame to a packed side goes through
+one decision (`Router::batch_wanted`, src/router/batch_tx.rs): local sends,
+relay transit (`plain_tx.rs`) and hop-reliable first offers (`hop_offer.rs`).
+It is decided before the frame is encoded for the side, so a batched frame
+never advances the side's header-template history. A frame joins the side's
+pending batch when:
+
+1. `batch_max_delay_ms` is not 0;
+2. its transport priority is below `batch_bypass_priority`. Acks and
+   discovery (255), time sync and network control (254) and urgent types such
+   as ABORT (255 through `set_type_scheduling_class`) are always above the
+   default line, and so are commands with a schema priority of 128 or more
+   (today's command types use 200);
+3. its type is not an ordered reliable type: ordered streams (today's
+   commands among them) keep exactly their present order and pacing. With
+   batching on for every router, the two-path simulations
+   (`multipath_sim`: ordered bursts and ordered failover over an umbilical
+   and a radio) delivered late or not at all within the run when ordered
+   frames waited, so they never wait;
+4. it is not part of a latest-value turn (`latest-value-egress`), and the
+   side is not an application-bundled side (`compact-bundle`);
+5. every live hop-local peer of the side advertises `BATCH_DELTA`, as for
+   payload compression; one peer without it stops batching on that side, and
+   a batch already waiting is sent first;
+6. it is canonical and unsealed, and fits the frame budget. A sealed or
+   oversized frame of a batched type flushes the waiting batch first, so its
+   type keeps its order, then goes out alone.
+
+Everything else goes out at once, exactly as without the feature; the waiting
+batch keeps waiting.
+
+**When a batch leaves.** When the next frame would not fit
+(`batch_max_bytes`, the side's `max_frame_bytes`, 64 items), when fewer than
+6 bytes of room are left, when its oldest frame has waited
+`batch_max_delay_ms` (checked on every queue service pass:
+`process_tx_queue*`, `process_all_queues*`, `periodic`, one atomic load when
+nothing waits), or when the application calls `flush_side_batches()`
+(`seds_router_flush_side_batches`). A batch of one frame leaves as that frame,
+through the side's normal encoding (templates included), so a lone frame never
+costs more than today.
+
+**Outer codec per batch.** zstd when every peer advertises `BATCH_ZSTD`, this
+node can encode zstd, and the batch has `batch_zstd_min_items` or more items;
+else lz-lite when every peer advertises `BATCH_LZ`; else none. Either codec is
+used only when the result is smaller.
+
+**Backpressure.** A side callback that refuses a batch keeps it pending; the
+next pass tries again. A new frame that needs the space then gets the
+refusal and stays queued, like any refused frame. A frame in a batch counts
+as handed to the side, so hop-reliable retransmission covers a batch that
+never leaves.
+
+**Reliability, acks, dedupe, relays.** Unchanged per item (section 7). Hop
+sequences are committed before a reliable frame joins a batch, and the writer
+keeps each type's sequences in order. Acks are bypass frames. A relay unpacks
+received batches into frames, routes each one, and batches again on each
+egress side under that side's own negotiation.
+
+**The rest of the suite with batching on.** With every feature on and the
+delay at its default (0) all 1,379 tests pass. Built with
+`BATCH_MAX_DELAY_MS=50`, so that every router in every test batches, 10 of
+1,191 library tests fail, all for the same reason: they assert that a data
+frame leaves in the same call or pass (`route_plan_cache`, `side_busy_skip`,
+`unroutable_backoff`, frozen clocks), and it now waits up to 50 ms. The
+two-path simulations, relays, reliable delivery, receipts and time sync all
+pass that way.
+
+**Tests** (src/tests/batch_router.rs, real discovery between routers, manual
+clock): data waits for the delay and arrives in one batch; a command sent
+while data waits arrives at once, alone; full batches leave without waiting
+and stay within the budget; reliable items survive the loss of a whole
+batch, arrive exactly once and are all acked; ordered frames go out at once
+while data waits; duplicate batches
+deliver each item once; a refused batch stays pending until the side takes it;
+a relay batches its own egress; a peer without the bit gets single frames.
+
+## 15. zstd on embedded targets
+
+zstd allocated its contexts with the C `malloc` for every call. On the boards
+that is the newlib heap (1.2 KB free on VB), so every attempt failed after
+using about 4.5 KB of stack, and the boards' capability bits claimed decoding
+they could not do.
+
+With `zstd-workspace` every zstd call goes through `src/zstd_codec.rs`:
+
+- `init_zstd_workspace(&ZstdWorkspaceConfig { decode, encode, window_log, level })`
+  (C `seds_init_zstd_workspace(decode, encode, window_log)`) reserves the
+  contexts once, from SEDSnet's allocator (`telemetryMalloc`), through zstd's
+  static-context API (`ZSTD_initStaticDCtx` / `ZSTD_initStaticCCtx`): zstd
+  never allocates anything itself. `zstd_workspace_sizes` (C
+  `seds_zstd_workspace_sizes`) reports the bytes without reserving them.
+- The encoder's window, hash and chain tables follow `window_log` (10 to 17);
+  inputs larger than the window still compress, with shorter matches.
+- Honest bits: the node advertises zstd payload decoding (`0x40`) and zstd
+  batch decoding (`BATCH_ZSTD`) only after a decoder context was reserved; it
+  compresses with zstd only with an encoder context. Without either it sends
+  plain payloads and lz-lite batches, which every peer decodes.
+- Hosts (`std`) without a workspace keep zstd's own allocation, as before.
+
+Measured on Cortex-M4 (QEMU mps2-an386) with the C flags SEDSnet's embedded
+builds use (`build.py`: fast strategy only, `ZSTD_DECODER_INTERNAL_BUFFER=1024`,
+size-optimised; `tools/mcu-icount-batch/count.sh`, variant `workspace`):
+
+**RAM per context** (zstd's estimators on the target, 8-byte aligned):
+
+| context | bytes |
+|---|---|
+| decoder (any frame, one-shot into a buffer of the exact size) | 31,288 |
+| encoder, `window_log` 10, `hash_log` 9 (smallest useful) | 27,896 |
+| encoder, `window_log` 10, `hash_log` 7 | 26,360 |
+| encoder, `window_log` 11, `hash_log` 10 (default) | 33,784 |
+| encoder, `window_log` 12, `hash_log` 11 | 45,560 |
+| encoder, `window_log` 13, `hash_log` 12 | 69,112 |
+| encoder, `window_log` 14, `hash_log` 13 | 116,216 |
+| encoder, `window_log` 16 | 300,536 |
+
+About 25 KB of every encoder is fixed (entropy tables, block state,
+sequence store); the hash table is the part `hash_log` sets. Batches are at
+most 4 KB and payloads rarely larger, so `window_log` 10 or 11 loses little:
+matches in telemetry are short and near.
+
+**CPU per item** (8 batches of 16 FC-mix items, opt-level z, fat LTO):
+
+| codec | pack | unpack |
+|---|---|---|
+| none (inner layer only) | 7,710 | 4,347 |
+| lz-lite | 9,362 | 4,815 |
+| zstd, static contexts (`window_log` 11) | 13,895 | 4,407 |
+| zstd, malloc contexts (before) | 14,244 | 4,409 |
+
+zstd decoding costs no more than lz-lite per item; encoding costs about
+50 % more than lz-lite. At 16 items zstd saved 0.6 % (2,634 against 2,650
+bytes for 128 items) and lz-lite 9.6 % (2,396), as section 2.4 predicts:
+zstd pays from about 32 items.
+
+**Flash** (same image, text): bundles only 39,896; plus batches and lz-lite
+47,252 (+7,356); plus zstd through zstd's malloc calls 111,688 (+64,436:
+level-1 compressor and decoder, zstd built without C LTO); with static
+contexts 120,596 (+8,908 more, for the static-context and estimator entry
+points). The board images already link zstd (measured in their ELFs: about
+18.7 KB of compressor and 18 KB of decoder on RF, PB, GW and DAQ; the FC
+links only the decoder, about 11.6 KB; VB's compressor is now stubbed out),
+so on those boards zstd costs RAM, not new code, apart from the static
+entry points.
+
+**Which boards can run zstd** (flash free from the newest local builds;
+RAM from the SEDSnet pools; G4 = STM32G491, 112 KB SRAM, almost all
+statically allocated):
+
+| board | flash free | zstd code linked now | decode (31.3 KB RAM) | encode (27.9 KB RAM, `window_log` 10) | what it needs |
+|---|---|---|---|---|---|
+| FC (H523) | ~2.5 KB (14.3 KB in the 12-18 build) | decoder only | RAM yes (272 KB SRAM, pools 48 + 92 KB); flash for the static entry points (a few KB) is the limit | no: the compressor (about 19 KB) does not fit | free ~4 KB of flash, then `SEDSNET_ZSTD_WORKSPACE` and `seds_init_zstd_workspace(true, false, 10)` with 31.3 KB from its pools. Speed: decoding only runs for zstd frames it receives; nothing else changes |
+| RF (G4) | 5.2 KB | both | only by giving 31.3 KB of its 64 KB TX pool (or 19 KB emergency pool plus some TX) | no: 59 KB for both does not fit in 112 KB next to its queues | decode only, if its queue budget can lose 31 KB; batching with lz-lite is the better use of its RAM |
+| VB (G4) | ~28 KB after the stub (55c5e28) | decoder (compressor stubbed) | no: TX pool 40 KB + 16 KB emergency | no | nothing; stays lz-lite |
+| AB (G4) | 6.2 KB | both | possible: 31.3 KB of its 83 KB TX pool | no | decode only, by shrinking its TX pool to about 52 KB |
+| PB (G4) | ~54 KB | both | possible: 31.3 KB of its 64 KB TX pool | not next to the decoder | decode only, as AB |
+| GW (G4) | 32.4 KB | both | possible: from its 64 + 16 KB pools | not next to the decoder | decode only; it relays, so decoding lets it pass zstd frames on as plain ones |
+| DAQ (U585) | ~945 KB | both | yes (768 KB RAM) | yes, even `window_log` 12-13 | `SEDSNET_ZSTD_WORKSPACE`, `seds_init_zstd_workspace(true, true, 11)` and `SEDSNET_BATCH_ZSTD` |
+| H7 (H735) | ~230 KB | (not checked) | yes (564 KB RAM) | yes | as DAQ |
+
+The next boards (STM32U5 and STM32H7) are in the DAQ and H7 rows: both
+contexts fit with room to spare.
+
+**Batching per board.** Every board needs the same two lines: SEDSnet built
+with `SEDSNET_BATCH_DELTA=ON`, and `tuning.batch_max_delay_ms = 50;` next to
+its `payload_compress_threshold` line in telemetry.c. The cost is about
+7.4 KB of flash for the batch writer, reader and lz-lite (measured, fat LTO)
+plus about 3 KB of router code (estimated from the unlinked library), so
+about 10 KB, plus the compact-bundle code that `batch-delta` needs if the
+board does not build it already. RAM: one pending batch per side, a few
+hundred bytes to about 1 KB while it waits.
+
+A side batches only while every live peer on it decodes batches, so on the
+shared CAN bus one board without the feature keeps the whole bus on single
+frames. "All boards at once" therefore means every board on a bus, the FC
+included:
+
+| board | flash free | batching needs |
+|---|---|---|
+| FC | ~2.5 KB | ~10 KB more flash. It cannot encode zstd anyway, so its decoder is the only zstd it keeps; something else must give way (a review of its largest symbols). Without it, CAN stays on single frames |
+| RF | 5.2 KB | stub its zstd compressor as VB did (RF cannot hold an encoder context next to its queues, so the 18.7 KB compressor is dead code): frees room for batching |
+| VB | ~28 KB (after 55c5e28) | fits |
+| AB | 6.2 KB | as RF: stub the compressor (frees ~18.7 KB), then fits |
+| PB | ~54 KB | fits |
+| GW | 32.4 KB | fits |
+| DAQ, H7 | hundreds of KB | fit; also `SEDSNET_BATCH_ZSTD` |
+| GS backend | host | build its SEDSnet with `batch-delta` (and `batch-zstd`) so it decodes; it batches only if it sets a delay |
+
+The gain depends on the frame size: the radio's 160 B carries about 8 FC-mix
+items per batch at 50 ms; a 64 B CAN FD frame carries 2 or 3, where header
+templates already do almost as well. The router needs no per-link setting
+for this: a batch of one leaves as the plain (templated) frame.
+
+## 16. Phase 4 plan: compact queue storage (approved)
+
+Order of work after phase 2:
+
+1. **Stream table** in `compact-packet-store`: one refcounted static header
+   per stream (flags, type, source, epoch, endpoints, contract), keyed like
+   the batch writer's streams.
+2. **Slim queue items**: per-packet fields only (timestamp delta to the
+   stream base, nonce, reliable header, origin delta, packet ID) plus the
+   payload. No XOR between items, so removal, coalescing, eviction and
+   retransmission never re-encode a neighbour.
+3. **Rebuild on dequeue** with the batch decoder's field code; the cached
+   packet ID serves dedupe and receipts without a rebuild.
+4. **Batch straight from slim items**: the batch writer takes the slim form
+   directly (no canonical rebuild for batched frames).
+5. **Measure** with the memory-pressure tests and RF's queue budget: expected
+   2 to 2.5 times the items in the same RAM. Gate: no slowdown on the FC's
+   queue paths (QEMU instruction counts before and after).

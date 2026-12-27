@@ -85,10 +85,15 @@ fn c_abi_runtime_tuning_config_roundtrips_current_values() {
         reliable_max_return_routes: 0,
         reliable_max_end_to_end_pending: 0,
         reliable_max_end_to_end_ack_cache: 0,
+        batch_max_delay_ms: 0,
+        batch_bypass_priority: 0,
+        batch_max_bytes: 0,
+        batch_zstd_min_items: 0,
     };
     assert_eq!(seds_get_runtime_tuning_config(&mut cfg), 0);
     assert!(cfg.static_string_length > 0);
     assert!(cfg.reliable_max_pending > 0);
+    assert_eq!(cfg.batch_max_bytes, crate::config::BATCH_MAX_BYTES);
     assert_eq!(seds_set_runtime_tuning_config(&cfg), 0);
     assert_eq!(seds_get_runtime_tuning_config(ptr::null_mut()), -10);
     assert_eq!(seds_set_runtime_tuning_config(ptr::null()), -10);

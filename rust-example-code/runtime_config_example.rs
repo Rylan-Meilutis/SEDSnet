@@ -23,6 +23,10 @@ fn main() -> TelemetryResult<()> {
     tuning.reliable_max_return_routes = 96;
     tuning.reliable_max_end_to_end_pending = 96;
     tuning.reliable_max_end_to_end_ack_cache = 256;
+    tuning.batch_max_delay_ms = 50; // 0 = no delta batching (batch-delta builds)
+    tuning.batch_bypass_priority = 128;
+    tuning.batch_max_bytes = 160;
+    tuning.batch_zstd_min_items = 32;
     set_runtime_tuning_config(tuning)?;
 
     // Per-router/relay queue-owned memory budget. RX, TX, reliable buffers, recent IDs,

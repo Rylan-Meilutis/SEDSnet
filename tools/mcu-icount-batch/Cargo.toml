@@ -12,6 +12,9 @@ default = ["batch"]
 # Without `batch` only compact bundles are linked (the flash baseline).
 batch = ["sedsnet/batch-delta"]
 zstd = ["batch", "sedsnet/batch-zstd"]
+# zstd through fixed contexts from SEDSnet's allocator (no C malloc):
+# prints the context sizes per encoder window, then counts the same cases.
+workspace = ["zstd", "sedsnet/zstd-workspace"]
 
 [dependencies]
 sedsnet = { package = "SEDSnet", path = "../..", default-features = false, features = ["embedded", "compact-bundle"] }

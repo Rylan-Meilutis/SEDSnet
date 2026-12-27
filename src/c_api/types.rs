@@ -70,6 +70,10 @@ pub struct SedsRuntimeTuningConfig {
     pub reliable_max_return_routes: usize,
     pub reliable_max_end_to_end_pending: usize,
     pub reliable_max_end_to_end_ack_cache: usize,
+    pub batch_max_delay_ms: u32,
+    pub batch_bypass_priority: u32,
+    pub batch_max_bytes: usize,
+    pub batch_zstd_min_items: usize,
 }
 
 impl From<RuntimeTuningConfig> for SedsRuntimeTuningConfig {
@@ -86,6 +90,10 @@ impl From<RuntimeTuningConfig> for SedsRuntimeTuningConfig {
             reliable_max_return_routes: cfg.reliable_max_return_routes,
             reliable_max_end_to_end_pending: cfg.reliable_max_end_to_end_pending,
             reliable_max_end_to_end_ack_cache: cfg.reliable_max_end_to_end_ack_cache,
+            batch_max_delay_ms: cfg.batch_max_delay_ms,
+            batch_bypass_priority: cfg.batch_bypass_priority,
+            batch_max_bytes: cfg.batch_max_bytes,
+            batch_zstd_min_items: cfg.batch_zstd_min_items,
         }
     }
 }
@@ -104,6 +112,10 @@ impl From<SedsRuntimeTuningConfig> for RuntimeTuningConfig {
             reliable_max_return_routes: cfg.reliable_max_return_routes,
             reliable_max_end_to_end_pending: cfg.reliable_max_end_to_end_pending,
             reliable_max_end_to_end_ack_cache: cfg.reliable_max_end_to_end_ack_cache,
+            batch_max_delay_ms: cfg.batch_max_delay_ms,
+            batch_bypass_priority: cfg.batch_bypass_priority,
+            batch_max_bytes: cfg.batch_max_bytes,
+            batch_zstd_min_items: cfg.batch_zstd_min_items,
         }
     }
 }
