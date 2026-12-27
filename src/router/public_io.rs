@@ -95,6 +95,10 @@ impl Router {
         if !crc_verified && crate::wire_bundle::is_bundle(bytes) {
             return self.rx_compact_bundle(bytes, side, false);
         }
+        #[cfg(feature = "batch-delta")]
+        if !crc_verified && crate::wire_bundle::batch::is_batch(bytes) {
+            return self.rx_delta_batch(bytes, side, false);
+        }
         let Some(decoded) = self.decode_side_transport_frame_inner(side, bytes, crc_verified)?
         else {
             return Ok(());

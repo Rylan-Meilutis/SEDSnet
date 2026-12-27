@@ -48,6 +48,17 @@ fec-xor = ["fec"]
 # lost frame per block from any peer's repairs (row 0, XOR), never sends
 # repairs. Superseded by `fec` / `fec-xor` when either is also enabled.
 fec-decode-xor = []
+# Honest link capability bits: payload compression (zstd) is advertised only
+# where this node can decode it (std builds by default; embedded builds after
+# `routing_config::set_zstd_decode_capable(true)`). Off: unchanged behaviour.
+honest-codec-caps = []
+# Prototype delta batches (src/wire_bundle/batch.rs): same-stream delta
+# items plus an optional outer codec (lz-lite or zstd), received on every
+# side; advertised with LINK_CAPABILITY_BATCH_*. Opt-in; off by default.
+batch-delta = ["honest-codec-caps", "compact-bundle"]
+# The zstd outer codec for delta batches (encode and decode). Decoding needs a
+# zstd decoder context (about 31 KB of C heap on 32-bit targets).
+batch-zstd = ["batch-delta"]
 compact-packet-store = []
 compact-packet-compression = ["compact-packet-store", "zstd-safe/experimental"]
 

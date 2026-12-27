@@ -110,6 +110,10 @@ impl Clock for UnixClock {
     }
 }
 
+#[cfg(feature = "batch-delta")]
+mod batch_delta;
+#[cfg(feature = "batch-delta")]
+mod batch_delta_report;
 mod compression_memory_tests;
 mod zstd_frame_golden;
 

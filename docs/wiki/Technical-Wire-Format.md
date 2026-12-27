@@ -237,6 +237,7 @@ side-transport kind. There is no `SDT` magic (SEDSnet 6 spent three bytes on it)
 | `0x62`, `0x63`, `0x66`, `0x67` | BUNDLE | see [Compact bundles](#compact-bundles) |
 | `0x68` | REPAIR | FEC repair: block, k, (r << 4) \| j, 2-byte tags, parity, CRC32; see [Packet-FEC](Packet-FEC#wire-format-sedsnet-90-standard) |
 | `0x69` | PIECE | slice of a REPAIR split to the side's `max_frame_bytes`: block, k, (r << 4) \| j, ULEB128 offset, [body length], slice, CRC32 |
+| `0x6A` | DELTA BATCH | prototype, feature `batch-delta` only: frames grouped by stream with per-item header and payload deltas, optional outer codec; design notes in the repository at `docs/design/batching-and-compression.md` |
 | `0x70`..`0x73` | COMPACT | template id and generation, timestamp delta, [size], [nonce], payload, CRC32 |
 
 Other values are reserved and rejected. First bytes `0xE0`..`0xFF` are never used by any SEDSnet

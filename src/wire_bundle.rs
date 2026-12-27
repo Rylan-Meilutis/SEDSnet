@@ -57,6 +57,11 @@
 
 use crate::side_transport::{crc32_bytes, read_uleb128_local, write_uleb128_local};
 
+#[cfg(feature = "batch-delta")]
+pub mod batch;
+#[cfg(feature = "batch-delta")]
+pub mod lz_lite;
+
 // Out-of-line writers: inlined Vec growth at every field cost the RF image
 // about a kilobyte.
 #[inline(never)]

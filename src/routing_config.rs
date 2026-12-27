@@ -230,8 +230,21 @@ impl SideOptions {
         {
             flags |= discovery::LINK_CAPABILITY_CRYPTO;
         }
+        #[cfg(not(feature = "honest-codec-caps"))]
         {
             flags |= discovery::LINK_CAPABILITY_PAYLOAD_COMPRESSION;
+        }
+        #[cfg(feature = "honest-codec-caps")]
+        if zstd_decode_capable() {
+            flags |= discovery::LINK_CAPABILITY_PAYLOAD_COMPRESSION;
+        }
+        #[cfg(feature = "batch-delta")]
+        {
+            flags |= discovery::LINK_CAPABILITY_BATCH_DELTA | discovery::LINK_CAPABILITY_BATCH_LZ;
+            #[cfg(feature = "batch-zstd")]
+            if zstd_decode_capable() {
+                flags |= discovery::LINK_CAPABILITY_BATCH_ZSTD;
+            }
         }
         // An AUTO side starts with repairs off (a compact-bundle AUTO side is
         // a radio and sends from the start, like `FecParams::RADIO`).
@@ -254,6 +267,31 @@ impl SideOptions {
                 as u32,
         }
     }
+}
+
+#[cfg(feature = "honest-codec-caps")]
+static ZSTD_DECODE_CAPABLE: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(cfg!(feature = "std"));
+
+/// Declare whether this node can decode zstd (feature `honest-codec-caps`).
+///
+/// Decoding allocates a zstd decoder context (about 31 KB on 32-bit
+/// targets) from the C heap. Hosted (`std`) builds start capable; embedded
+/// builds start incapable and should call this with `true` only after
+/// giving the C heap room for that context. Discovery then advertises
+/// [`discovery::LINK_CAPABILITY_PAYLOAD_COMPRESSION`] (and, with
+/// `batch-delta`, [`discovery::LINK_CAPABILITY_BATCH_ZSTD`]) honestly, and
+/// peers send this node compressed payloads only while it does. Call it at
+/// start-up, before sides are added.
+#[cfg(feature = "honest-codec-caps")]
+pub fn set_zstd_decode_capable(capable: bool) {
+    ZSTD_DECODE_CAPABLE.store(capable, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether this node advertises zstd decoding (see [`set_zstd_decode_capable`]).
+#[cfg(feature = "honest-codec-caps")]
+pub fn zstd_decode_capable() -> bool {
+    ZSTD_DECODE_CAPABLE.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// Immutable internal presets for the shared engine. Public compatibility

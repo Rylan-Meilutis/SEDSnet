@@ -205,6 +205,15 @@ pub const LINK_CAPABILITY_FEC: u32 = 0x0000_0080;
 /// or `fec-decode-xor`). A [`crate::fec::FecParams::AUTO`] side sends repairs
 /// or probes only to a single hop-local peer that sets it.
 pub const LINK_CAPABILITY_FEC_DECODE: u32 = 0x0000_0100;
+/// Decodes delta batches (`0x6A`, feature `batch-delta`) without an outer
+/// codec. Decode capability only: whether a node also sends them is its own
+/// configuration.
+pub const LINK_CAPABILITY_BATCH_DELTA: u32 = 0x0000_0200;
+/// Decodes delta batches whose body uses the lz-lite outer codec.
+pub const LINK_CAPABILITY_BATCH_LZ: u32 = 0x0000_0400;
+/// Decodes delta batches whose body uses the zstd outer codec (needs a zstd
+/// decoder context: about 31 KB on 32-bit targets).
+pub const LINK_CAPABILITY_BATCH_ZSTD: u32 = 0x0000_0800;
 
 pub const LINK_PROFILE_CANONICAL: u8 = 0;
 pub const LINK_PROFILE_TEMPLATE: u8 = 1;

@@ -174,6 +174,27 @@ impl Router {
         Ok(())
     }
 
+    /// Receive each canonical frame of a delta batch (feature `batch-delta`),
+    /// like [`Self::rx_compact_bundle`].
+    #[cfg(feature = "batch-delta")]
+    #[inline(never)]
+    pub(super) fn rx_delta_batch(
+        &self,
+        bytes: &[u8],
+        side: RouterSideId,
+        queued: bool,
+    ) -> TelemetryResult<()> {
+        crate::wire_bundle::batch::unpack_batch(bytes, &mut |frame| {
+            let _ = if queued {
+                self.rx_packed_queue_from_side_frame(frame, side, true)
+            } else {
+                self.rx_packed_from_side_frame(frame, side, true)
+            };
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     /// Enqueue packed bytes for RX processing with an explicit ingress side.
     #[inline]
     pub fn rx_packed_queue_from_side(
@@ -198,6 +219,11 @@ impl Router {
         if !crc_verified && crate::wire_bundle::is_bundle(bytes) {
             self.ensure_side_ingress_enabled(side)?;
             return self.rx_compact_bundle(bytes, side, true);
+        }
+        #[cfg(feature = "batch-delta")]
+        if !crc_verified && crate::wire_bundle::batch::is_batch(bytes) {
+            self.ensure_side_ingress_enabled(side)?;
+            return self.rx_delta_batch(bytes, side, true);
         }
         // The ingress check rides on the decoder's first lock.
         let decoded = self.decode_side_transport_frame_with(side, bytes, crc_verified, true);
