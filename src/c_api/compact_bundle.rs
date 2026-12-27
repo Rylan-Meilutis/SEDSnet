@@ -1,5 +1,6 @@
 //! Compact bundle links, frame helpers and the node table.
 
+#[cfg(feature = "compact-bundle")]
 use super::*;
 
 /// Switch a side to (1) or from (0) compact bundles.
