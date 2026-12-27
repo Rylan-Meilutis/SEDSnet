@@ -654,3 +654,25 @@ fn a_batch_rebuilding_too_much_payload_is_refused() {
     assert!(result.is_err(), "refused");
     assert_eq!(rebuilt, 0, "nothing delivered");
 }
+
+/// Defence in depth for the router, which never batches reliable types: a
+/// writer with `refuse_reliable` refuses a frame with a reliable header and
+/// stays usable; the default writer still takes it.
+#[test]
+fn a_writer_refusing_reliable_frames_refuses_them() {
+    use crate::wire_bundle::batch::RELIABLE_REFUSED;
+    let ts = 1_767_225_607_518u64;
+    let reliable = frame(gps(), "FC", ts, f32_payload(&[1.0, 2.0, 3.0]), 0, Some(7));
+    let plain = frame(imu(), "FC", ts, f32_payload(&[0.0; 6]), 0, None);
+    let mut w = BatchWriter::new(BatchOptions {
+        refuse_reliable: true,
+        ..BatchOptions::default()
+    });
+    assert_eq!(w.try_push(&reliable), Err(RELIABLE_REFUSED));
+    assert!(w.is_empty());
+    assert!(w.try_push(&plain).unwrap());
+    assert_eq!(w.try_push(&reliable), Err(RELIABLE_REFUSED));
+    assert_eq!(w.count(), 1);
+    let mut open = BatchWriter::new(BatchOptions::default());
+    assert!(open.try_push(&reliable).unwrap());
+}

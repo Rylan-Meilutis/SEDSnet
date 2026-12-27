@@ -897,6 +897,35 @@ def _apply_env_overrides(env: dict[str, str], overrides: dict[str, str]) -> None
         print(redact_output(f"info: env override: {k}={v}", env))
 
 
+# The CMake combination SEDSNET_ZSTD_WORKSPACE on, SEDSNET_COMPACT_BUNDLE
+# and SEDSNET_BATCH_DELTA off (batch-delta implies compact-bundle): every C
+# function the header declares for it must link (a feature gate once left
+# them declared but unbuilt).
+C_FEATURE_LINK_FEATURES = "std,timesync,zstd-workspace"
+C_FEATURE_LINK_DEFINES = ("-DSEDS_ENABLE_ZSTD_WORKSPACE=1",)
+
+
+def run_c_feature_link_check(env: dict[str, str], repo_root: Path) -> None:
+    """Build the staticlib with C_FEATURE_LINK_FEATURES in its own target
+    folder, link tests/c-link/feature_link_check.c against it and run it."""
+    cc = env.get("CC") or shutil.which("cc") or shutil.which("gcc")
+    if os.name == "nt" or not cc:
+        _skip("C feature link check: no Unix C compiler on this host.")
+        return
+    target_dir = cargo_target_directory(repo_root, env=env) / "c-feature-link"
+    link_env = env.copy()
+    link_env["CARGO_TARGET_DIR"] = str(target_dir)
+    run_cmd(["cargo", "build", "--lib", "--no-default-features", "--features", C_FEATURE_LINK_FEATURES],
+            env=link_env, repo_root=repo_root,
+            title="C feature link check: staticlib with " + C_FEATURE_LINK_FEATURES)
+    exe = target_dir / "feature_link_check"
+    run_cmd([cc, "-std=c11", "-Wall", "-Werror", *C_FEATURE_LINK_DEFINES,
+             "-I", str(repo_root / "C-Headers"), str(repo_root / "tests" / "c-link" / "feature_link_check.c"),
+             str(target_dir / "debug" / "libsedsnet.a"), "-lpthread", "-ldl", "-lm", "-o", str(exe)],
+            env=env, repo_root=repo_root, title="C feature link check: link")
+    run_cmd([str(exe)], env=env, repo_root=repo_root, title="C feature link check: run")
+
+
 def cargo_bench_smoke_cmd() -> list[str]:
     cmd = [
         "cargo",
@@ -1138,6 +1167,8 @@ def main(argv: list[str], *, _qualification_profile: list[str] | None = None,
                     release_build=release_build,
                 )
             _success("Minimal std feature combination checks passed.")
+            run_c_feature_link_check(env, repo_root)
+            _success("C feature link check passed.")
 
         runner_name, test_cmds = test_runner_cmds(
             env=env,

@@ -44,9 +44,20 @@ class BuildCliTests(unittest.TestCase):
         self.assertEqual(sum(c[:2] == ['cargo', 'clippy'] for c in commands), 6 + len(minimal))
         self.assertEqual(sum('embedded_memory_behavior_test' in c for c in commands), 2)
         self.assertEqual(sum('packet_packing_memory' in c for c in commands), 1)
+        # The zstd workspace without compact bundles or batching links from C.
+        link_builds = [c for c in commands if c[:3] == ['cargo', 'build', '--lib']]
+        self.assertEqual(len(link_builds), 1)
+        link_features = set(link_builds[0][link_builds[0].index('--features') + 1].split(','))
+        self.assertIn('zstd-workspace', link_features)
+        self.assertFalse(link_features & {'compact-bundle', 'batch-delta', 'batch-zstd'})
+        link = [c for c in commands if any(str(a).endswith('feature_link_check.c') for a in c)]
+        self.assertEqual(len(link), 1)
+        self.assertIn('-DSEDS_ENABLE_ZSTD_WORKSPACE=1', link[0])
+        self.assertEqual(sum(str(c[0]).endswith('feature_link_check') for c in commands), 1)
         self.assertEqual(sum('packet_routing_memory' in c for c in commands), 1)
         self.assertEqual(sum(c[:2] == ['cargo', 'bench'] for c in commands), 1)
-        self.assertEqual(sum(c[:2] == ['cargo', 'build'] for c in commands), 2)
+        # Two embedded cross builds and the C feature link check's staticlib.
+        self.assertEqual(sum(c[:2] == ['cargo', 'build'] for c in commands), 3)
         self.assertEqual(bindings.call_count, 2)
         python = [c for c in commands if any(str(v).endswith('python_test_runner.py') for v in c)]
         self.assertEqual(len(python), 2)

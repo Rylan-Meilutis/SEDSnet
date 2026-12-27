@@ -43,21 +43,37 @@ pub(crate) fn message_delivery_meta(data_type: DataType) -> (ReliableMode, u8) {
     }
 }
 
-/// Whether a type carries safety traffic by its schema: an `Error`-class
-/// type or a type named `ABORT`. Such types never wait in a delta batch,
-/// whatever scheduling class the application set.
+/// Schema priority from which a type is a command: its frames never wait
+/// in a delta batch, whatever `batch_bypass_priority` the application set
+/// and whatever priority a single frame was sent with.
+pub const COMMAND_SCHEMA_PRIORITY: u8 = 128;
+
+/// Whether a type's schema keeps its frames out of delta batches: safety
+/// traffic (an `Error`-class type or a type named `ABORT`) or a command
+/// (schema priority at least [`COMMAND_SCHEMA_PRIORITY`], or a name ending
+/// in `_COMMAND`). Applies whatever scheduling class the application set.
 #[cfg(feature = "batch-delta")]
-pub(crate) fn message_is_safety_class(data_type: DataType) -> bool {
+pub(crate) fn message_never_batches(data_type: DataType) -> bool {
     #[cfg(feature = "std")]
     {
-        delivery_meta_cache::get(data_type).safety
+        delivery_meta_cache::get(data_type).never_batch
     }
     #[cfg(not(feature = "std"))]
     {
         embedded_type_definition(data_type).is_some_and(|def| {
-            matches!(def.element.message_type(), MessageClass::Error) || def.name == "ABORT"
+            schema_never_batches(def.element.message_type(), def.name, def.priority)
         })
     }
+}
+
+/// See [`message_never_batches`].
+#[cfg_attr(not(feature = "batch-delta"), allow(dead_code))]
+fn schema_never_batches(class: MessageClass, name: &str, priority: u8) -> bool {
+    matches!(class, MessageClass::Error)
+        || name == "ABORT"
+        || priority >= COMMAND_SCHEMA_PRIORITY
+        || name == "COMMAND"
+        || name.ends_with("_COMMAND")
 }
 
 /// A type's end-to-end cryptography policy (`PreferOff` when unknown).
@@ -78,7 +94,8 @@ pub(crate) fn message_e2e_policy(data_type: DataType) -> E2eEncryptionPolicy {
 #[cfg(feature = "std")]
 mod delivery_meta_cache {
     use super::{
-        DataType, E2eEncryptionPolicy, MessageClass, ReliableMode, registry, schema_generation,
+        DataType, E2eEncryptionPolicy, ReliableMode, registry, schema_generation,
+        schema_never_batches,
     };
     use core::cell::Cell;
 
@@ -87,9 +104,9 @@ mod delivery_meta_cache {
         pub(super) reliable: ReliableMode,
         pub(super) priority: u8,
         pub(super) e2e_encryption: E2eEncryptionPolicy,
-        /// `Error` class or named `ABORT`.
+        /// See [`super::message_never_batches`].
         #[cfg_attr(not(feature = "batch-delta"), allow(dead_code))]
-        pub(super) safety: bool,
+        pub(super) never_batch: bool,
     }
 
     #[derive(Clone, Copy)]
@@ -137,14 +154,17 @@ mod delivery_meta_cache {
                 reliable: meta.reliable,
                 priority: meta.priority,
                 e2e_encryption: meta.e2e_encryption,
-                safety: matches!(meta.element.message_type(), MessageClass::Error)
-                    || &*meta.name == "ABORT",
+                never_batch: schema_never_batches(
+                    meta.element.message_type(),
+                    &meta.name,
+                    meta.priority,
+                ),
             })
             .unwrap_or(DeliveryMeta {
                 reliable: ReliableMode::None,
                 priority: 0,
                 e2e_encryption: E2eEncryptionPolicy::PreferOff,
-                safety: false,
+                never_batch: false,
             });
         let _ = CACHE.try_with(|cache| {
             let mut slots = cache.get();

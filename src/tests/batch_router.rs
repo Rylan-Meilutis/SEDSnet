@@ -776,3 +776,77 @@ fn the_waiting_type_bits_follow_the_batches() {
     a.router.flush_side_batches();
     assert_eq!(a.router.batch_types.load(Ordering::Relaxed), 0);
 }
+
+fn plain_type(name: &str, reliable: ReliableMode, priority: u8) -> DataType {
+    crate::tests::ensure_common_test_schema();
+    DataType::try_named(name).unwrap_or_else(|| {
+        crate::config::register_data_type(
+            name,
+            MessageElement::Static(1, MessageDataType::UInt8, MessageClass::Data),
+            &[DataEndpoint::named("RADIO")],
+            reliable,
+            priority,
+        )
+        .unwrap()
+    })
+}
+
+/// Commands never batch by their type, not only by the priority a frame
+/// carries against `batch_bypass_priority`: an unreliable type with a
+/// command's schema priority (a DAC command, say) and a type named as a
+/// command are exempt; ordinary data is not.
+#[test]
+fn command_types_are_exempt_by_type() {
+    use super::batch_tx::batch_exempt_type;
+    let dac = plain_type("BR_TEST_DAC_SET", ReliableMode::None, 200);
+    let named = plain_type("BR_TEST_SET_COMMAND", ReliableMode::None, 10);
+    let line = plain_type("BR_TEST_PRIORITY_LINE", ReliableMode::None, 128);
+    let below = plain_type("BR_TEST_PRIORITY_BELOW", ReliableMode::None, 127);
+    let commanded = plain_type("BR_TEST_COMMANDED", ReliableMode::None, 10);
+    for ty in [dac, named, line] {
+        assert!(batch_exempt_type(ty), "{ty:?}");
+    }
+    for ty in [below, commanded, data_ty()] {
+        assert!(!batch_exempt_type(ty), "{ty:?}");
+    }
+}
+
+/// A type with a small fixed id, which the exempt cache keeps (named
+/// types get hashed ids above its range).
+fn small_id_type(id: u32, name: &str, reliable: ReliableMode, priority: u8) -> DataType {
+    crate::tests::ensure_common_test_schema();
+    DataType::try_named(name).unwrap_or_else(|| {
+        crate::config::register_data_type_id(
+            DataType(id),
+            name,
+            MessageElement::Static(1, MessageDataType::UInt8, MessageClass::Data),
+            &[DataEndpoint::named("RADIO")],
+            reliable,
+            priority,
+        )
+        .unwrap()
+    })
+}
+
+/// A cached "not exempt" (as a stale entry would read once the 15-bit
+/// generation in the cache wrapped) cannot make a reliable or command type
+/// batch: the cached answer is confirmed against the type's schema.
+#[test]
+fn a_stale_cached_answer_fails_toward_exempt() {
+    use super::batch_tx::{batch_exempt_type, cache_not_exempt_for_test};
+    let ordered = small_id_type(0x7A31, "BR_TEST_SMALL_ORDERED", ReliableMode::Ordered, 10);
+    let unordered = small_id_type(
+        0x7A32,
+        "BR_TEST_SMALL_UNORDERED",
+        ReliableMode::Unordered,
+        10,
+    );
+    let dac = small_id_type(0x7A33, "BR_TEST_SMALL_DAC_SET", ReliableMode::None, 200);
+    let data = small_id_type(0x7A34, "BR_TEST_SMALL_DATA", ReliableMode::None, 10);
+    for ty in [ordered, unordered, dac] {
+        cache_not_exempt_for_test(ty);
+        assert!(batch_exempt_type(ty), "{ty:?}");
+    }
+    cache_not_exempt_for_test(data);
+    assert!(!batch_exempt_type(data));
+}

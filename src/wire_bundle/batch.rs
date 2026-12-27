@@ -57,6 +57,11 @@ use crate::TelemetryResult;
 use crate::side_transport::crc32_bytes;
 use alloc::vec::Vec;
 
+/// [`BatchWriter::try_push`]'s refusal of a reliable frame under
+/// [`BatchOptions::refuse_reliable`].
+pub const RELIABLE_REFUSED: crate::TelemetryError =
+    crate::TelemetryError::Io("reliable frame not batched");
+
 /// First byte of a delta batch.
 pub const BATCH_MARKER: u8 = 0x6A;
 /// `bflags`: records may use the node table (a 16-bit check follows).
@@ -120,6 +125,11 @@ pub struct BatchOptions {
     /// table is not negotiated: a receiver whose table differs rejects the
     /// batch, so the router's own batches never use it.
     pub node_table: bool,
+    /// Refuse frames carrying a reliable header ([`BatchWriter::try_push`]
+    /// returns an error). The router sets it: it never batches reliable
+    /// types, and this keeps a frame that slipped past its type checks from
+    /// waiting behind its own retransmission timer.
+    pub refuse_reliable: bool,
 }
 
 impl Default for BatchOptions {
@@ -129,6 +139,7 @@ impl Default for BatchOptions {
             group_crc: false,
             max_raw_bytes: MAX_BATCH_RAW,
             node_table: true,
+            refuse_reliable: false,
         }
     }
 }
@@ -401,9 +412,14 @@ impl BatchWriter {
     }
 
     /// Append `frame` when it fits: `Ok(true)` when added, `Ok(false)` when
-    /// it would not fit.
+    /// it would not fit. An error: not a canonical frame, or a reliable one
+    /// under [`BatchOptions::refuse_reliable`].
     pub fn try_push(&mut self, frame: &[u8]) -> TelemetryResult<bool> {
         let c = super::parse_canonical(frame).ok_or(BAD)?;
+        let reliable = c.flags & F_RELIABLE != 0;
+        if reliable && self.opts.refuse_reliable {
+            return Err(RELIABLE_REFUSED);
+        }
         let payload = self.payload + c.payload.len();
         let over = payload > MAX_BATCH_PAYLOAD;
         #[cfg(test)]
@@ -417,7 +433,6 @@ impl BatchWriter {
         // header joins its stream's latest group only when no frame of its
         // type with a reliable header went to another group since, so the
         // receiver sees each type's sequences in order.
-        let reliable = c.flags & F_RELIABLE != 0;
         let found = self
             .groups
             .iter()

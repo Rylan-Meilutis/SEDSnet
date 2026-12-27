@@ -11,10 +11,12 @@
 //!
 //! Never batched, so never delayed, whatever the application configured:
 //! frames of reliable types (ordered or unordered), frames of `Error`-class
-//! types or of a type named `ABORT`, frames of urgent types
+//! types or of a type named `ABORT`, frames of command types (schema
+//! priority at least [`crate::config::COMMAND_SCHEMA_PRIORITY`] or a name
+//! ending in `_COMMAND`), frames of urgent types
 //! ([`crate::set_type_scheduling_class`]), frames at or above
-//! `batch_bypass_priority` (acks, discovery, time sync, commands with a high
-//! schema priority), frames of a latest-value turn, sealed frames and frames
+//! `batch_bypass_priority` (acks, discovery, time sync), frames carrying a
+//! reliable header, frames of a latest-value turn, sealed frames and frames
 //! too large for a batch. Those go out at once; the pending batch keeps
 //! waiting, except that a frame whose type already waits in the batch
 //! flushes the batch first, so a type's frames keep their order.
@@ -62,6 +64,9 @@ impl PendingBatch {
                 max_raw_bytes: budget,
                 // The node table is not negotiated between peers.
                 node_table: false,
+                // Reliable types never batch (`batch_exempt_type`); the
+                // writer refuses any reliable frame that got this far.
+                refuse_reliable: true,
             }),
             first_ms: now,
             frames: Vec::new(),
@@ -88,7 +93,8 @@ impl PendingBatch {
 /// SEDSnet's own control types (acks, discovery, time sync, managed
 /// variables), reliable types (their acks, retransmission timers and
 /// round-trip samples assume the frame left when it was offered), safety
-/// types by schema (`Error` class, `ABORT`) and urgent types.
+/// and command types by schema ([`crate::config::message_never_batches`])
+/// and urgent types.
 fn batch_exempt_type_uncached(ty: DataType) -> bool {
     is_internal_control_type(ty)
         || matches!(
@@ -100,14 +106,27 @@ fn batch_exempt_type_uncached(ty: DataType) -> bool {
         )
         || crate::is_reliable_type(ty)
         || crate::type_is_urgent(ty)
-        || crate::config::message_is_safety_class(ty)
+        || crate::config::message_never_batches(ty)
+}
+
+/// The schema checks a cached "not exempt" answer is confirmed with, so a
+/// stale entry (the cache keeps 15 bits of the schema generation) can only
+/// err toward sending a frame at once: reliable and command types.
+#[inline]
+fn batch_exempt_by_delivery_meta(ty: DataType) -> bool {
+    let (reliable, priority) = crate::config::message_delivery_meta(ty);
+    !matches!(reliable, crate::ReliableMode::None)
+        || priority >= crate::config::COMMAND_SCHEMA_PRIORITY
 }
 
 /// Exempt flags by type, so a frame costs one atomic load instead of a
 /// schema lookup and a name compare. Slot word: `id << 16 | generation << 1
 /// | exempt` for type ids below 65536 (others are looked up each time);
 /// the schema generation (low 15 bits) retires entries when the schema or
-/// the urgent table changes.
+/// the urgent table changes. A cached "exempt" is trusted; a cached "not
+/// exempt" is confirmed against the type's delivery fields (one cached
+/// lookup), so 32768 schema changes cannot make a reliable or command type
+/// batch.
 static EXEMPT_CACHE: [core::sync::atomic::AtomicU32; 32] =
     [const { core::sync::atomic::AtomicU32::new(u32::MAX) }; 32];
 
@@ -121,11 +140,21 @@ pub(super) fn batch_exempt_type(ty: DataType) -> bool {
     let slot = &EXEMPT_CACHE[usize::from(id) % EXEMPT_CACHE.len()];
     let word = slot.load(Ordering::Relaxed);
     if word != u32::MAX && word & !1 == tag {
-        return word & 1 != 0;
+        return word & 1 != 0 || batch_exempt_by_delivery_meta(ty);
     }
     let exempt = batch_exempt_type_uncached(ty);
     slot.store(tag | u32::from(exempt), Ordering::Relaxed);
     exempt
+}
+
+/// Store a cached "not exempt" for `ty` under the current generation, as
+/// a stale entry 32768 schema changes old would look.
+#[cfg(test)]
+pub(super) fn cache_not_exempt_for_test(ty: DataType) {
+    let id = u16::try_from(ty.0).expect("small test type id");
+    let generation = crate::config::schema_generation() & 0x7FFF;
+    EXEMPT_CACHE[usize::from(id) % EXEMPT_CACHE.len()]
+        .store((u32::from(id) << 16) | (generation << 1), Ordering::Relaxed);
 }
 
 /// A type's bit in `Router::batch_types` (32 bits: no 64-bit atomics on

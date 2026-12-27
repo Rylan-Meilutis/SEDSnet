@@ -560,7 +560,11 @@ side's header-template history. A frame joins the side's pending batch when:
 1. `batch_max_delay_ms` is not 0;
 2. its type is not exempt. Exempt whatever the configuration, decided by
    SEDSnet from the schema so that no board setting can get it wrong (the
-   answer is cached per type, so a frame costs one atomic load):
+   answer is cached per type and schema generation, so a frame costs one
+   atomic load; the cache keeps only 15 bits of the generation, so a cached
+   "not exempt" is confirmed against the type's reliability and schema
+   priority, one more cached lookup, and a stale entry can only send a frame
+   at once):
    - SEDSnet's own control types: acks, discovery, time sync, schema
      transfer and managed variables;
    - reliable types, ordered or unordered. Their hop sequences, acks,
@@ -575,6 +579,12 @@ side's header-template history. A frame joins the side's pending batch when:
      `set_type_scheduling_class`, which only some nodes do; without this rule
      an auto-ABORT from a valve or actuator board, or one passing through a
      relay, would have waited in a batch;
+   - command types: schema priority at least `COMMAND_SCHEMA_PRIORITY`
+     (128) or a name ending in `_COMMAND`. Commands of schema priority 200
+     are also above the default bypass line, but a node that raises
+     `batch_bypass_priority`, or a frame sent with a lower priority than its
+     schema's, must not delay one; an unreliable command (a DAC set-point,
+     say) is not caught by the reliable rule;
    - urgent types (`set_type_scheduling_class` with a negative class);
 3. its transport priority is below `batch_bypass_priority`, which counts as
    at most 254 whatever it is set to: acks and
@@ -586,8 +596,11 @@ side's header-template history. A frame joins the side's pending batch when:
 5. every live hop-local peer of the side advertises `BATCH_DELTA`, as for
    payload compression; one peer without it stops batching on that side, and
    a batch already waiting is sent first;
-6. it is canonical and unsealed, and fits the frame budget and the payload
-   bound (below).
+6. it is canonical and unsealed, carries no reliable header, and fits the
+   frame budget and the payload bound (below). The router's batch writer
+   refuses reliable frames itself (`BatchOptions::refuse_reliable`), as a
+   second line behind rule 2: such a frame goes out alone after the waiting
+   batch.
 
 Everything else goes out at once, exactly as without the feature; the waiting
 batch keeps waiting, with one exception that keeps each type in order: a
@@ -662,7 +675,9 @@ tests side by side in one process, is unaffected.
 clock): data waits for the delay and arrives in one batch; a command sent
 while data waits arrives at once, alone; full batches leave without waiting
 and stay within the budget; reliable (ordered and unordered) frames go out at
-once while data waits; ABORT-shaped frames (unordered reliable, priority 0,
+once while data waits; command types (by schema priority or name) and a
+stale cached "not exempt" for reliable and command types are exempt by type;
+ABORT-shaped frames (unordered reliable, priority 0,
 `Error` class, no scheduling class) and `Error`-class unreliable frames never
 wait, on the sender or on a relay holding a batch; a due batch leaves after
 the queued command; an addressed frame boosted past the line sends the
@@ -671,7 +686,8 @@ busy side keeps its batch, a broken one drops and counts it; batches carry no
 node table; the next deadline counts down; removing a side forgets its
 batch; a batch whose peers went away leaves as single frames; a relay
 batches its own egress; a peer without the bit gets single frames.
-src/tests/batch_delta.rs adds the payload bound for the writer and a batch,
+src/tests/batch_delta.rs adds a writer that refuses reliable frames, the
+payload bound for the writer and a batch,
 built without the bound, that would rebuild 128 KiB, and lz_lite tests a length near
 `usize::MAX`.
 

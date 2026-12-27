@@ -597,3 +597,19 @@ fn assert_topology_json_shape(doc: &Value, local_sender: &str) {
             .all(Value::is_u64)
     );
 }
+
+/// The zstd workspace C functions are built whenever `zstd-workspace` is,
+/// also without `compact-bundle` and `batch-delta` (they were once gated on
+/// `compact-bundle` too, leaving the header's declarations unresolved).
+#[cfg(feature = "zstd-workspace")]
+#[test]
+fn zstd_workspace_c_functions_build_without_compact_bundle() {
+    let (mut dec, mut enc) = (0usize, 0usize);
+    assert_eq!(
+        super::batch::seds_zstd_workspace_sizes(true, true, 11, &mut dec, &mut enc),
+        0
+    );
+    assert!(dec > 0 && enc > 0);
+    let _: extern "C" fn(bool, bool, u32) -> i32 = super::batch::seds_init_zstd_workspace;
+    let _: extern "C" fn() = super::batch::seds_release_zstd_workspace;
+}
