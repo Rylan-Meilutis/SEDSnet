@@ -15,7 +15,9 @@
   commands). A due batch leaves after the frames already queued in the same
   service pass; a frame that skips the batch sends waiting frames of its type
   first; batches never use the node table; one batch rebuilds at most 8 KiB
-  of payload. Outer codec per batch: lz-lite, or zstd
+  of payload. SEDSnet's own control types (acks, discovery, time sync,
+  schema, managed variables) are exempt by type, and the bypass line counts
+  as at most 254. Router ingress refuses group-check batches. Outer codec per batch: lz-lite, or zstd
   (`batch-zstd`) from `batch_zstd_min_items` (default 32) when both ends can.
   Relays batch their own egress. New runtime fields in
   `RuntimeTuningConfig` / `SedsRuntimeTuningConfig` / Python

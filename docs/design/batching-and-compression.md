@@ -548,7 +548,7 @@ with the environment variable of the same name in capitals:
 |---|---|---|
 | `batch_max_delay_ms` | 0 (off) | longest a data frame waits; 0 turns batching off. Boards set 50 (Rylan's budget) |
 | `batch_bypass_priority` | 128 | frames at or above this transport priority never wait |
-| `batch_max_bytes` | 160 | largest batch frame; the side's `max_frame_bytes` also applies (the smaller wins); 0 = only the side's limit |
+| `batch_max_bytes` | 160 | largest batch frame; the side's `max_frame_bytes` also applies (the smaller wins); 0 = only the side's limit, and the build default (`BATCH_MAX_BYTES`) when the side has none |
 | `batch_zstd_min_items` | 32 | batches with at least this many items use zstd when both ends can; 0 = never |
 
 **Where it sits.** Every first offer of a data frame to a packed side goes
@@ -559,7 +559,10 @@ side's header-template history. A frame joins the side's pending batch when:
 
 1. `batch_max_delay_ms` is not 0;
 2. its type is not exempt. Exempt whatever the configuration, decided by
-   SEDSnet from the schema so that no board setting can get it wrong:
+   SEDSnet from the schema so that no board setting can get it wrong (the
+   answer is cached per type, so a frame costs one atomic load):
+   - SEDSnet's own control types: acks, discovery, time sync, schema
+     transfer and managed variables;
    - reliable types, ordered or unordered. Their hop sequences, acks,
      retransmission timers and round-trip samples assume that a frame left
      when it was offered. With ordered frames waiting, the two-path
@@ -573,7 +576,8 @@ side's header-template history. A frame joins the side's pending batch when:
      an auto-ABORT from a valve or actuator board, or one passing through a
      relay, would have waited in a batch;
    - urgent types (`set_type_scheduling_class` with a negative class);
-3. its transport priority is below `batch_bypass_priority`: acks and
+3. its transport priority is below `batch_bypass_priority`, which counts as
+   at most 254 whatever it is set to: acks and
    discovery (255) and time sync and network control (254) are always above
    the default line, and so are commands with a schema priority of 128 or
    more and small addressed byte frames (boosted to 254);
@@ -601,7 +605,9 @@ waited `batch_max_delay_ms`, or when the application calls
 checked at the end of every queue service pass (`process_tx_queue*`,
 `process_all_queues*`, `periodic`; one atomic load when nothing waits), after
 the frames the pass took from the queue, so a due batch never takes the link
-ahead of an ABORT or a command already queued. `next_batch_deadline_ms()`
+ahead of an ABORT or a command already queued. A pass that is busy for long
+(a large queue drained with no timeout, slow side callbacks) therefore delays
+a due batch by up to that pass's length; full batches still leave at once. `next_batch_deadline_ms()`
 (`seds_router_next_batch_deadline_ms`) tells a service loop how long it may
 sleep before a batch is due. A batch of one frame leaves as that frame,
 through the side's normal encoding (templates included), so a lone frame
@@ -622,6 +628,11 @@ without a bound a 4 KiB batch could make a receiver rebuild 64 large frames
 (a crafted 3,994 B batch rebuilt 250,816 B). One batch carries at most
 8 KiB of payload summed over its rebuilt frames: the writer stops there and
 the reader rejects a batch that goes past it before delivering anything.
+
+**Group-check batches.** No router writes them (`BATCH_GROUP_CRC`), and
+delivering the intact groups of a damaged one means buffering rebuilt
+frames, so router ingress refuses them whole; the wire format keeps the
+flag for other writers.
 
 **Backpressure and errors.** A side callback that refuses a batch as busy
 keeps it pending (what was already sent of a batch leaving frame by frame is

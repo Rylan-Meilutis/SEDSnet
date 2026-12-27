@@ -539,6 +539,65 @@ fn router_receives_every_frame_of_a_batch() {
     }
 }
 
+/// Routers never write group-check batches, and a damaged one would make
+/// the receiver buffer rebuilt frames: router ingress refuses them whole.
+#[test]
+fn router_ingress_refuses_group_check_batches() {
+    use crate::router::{EndpointHandler, Router, RouterConfig, RouterSideOptions};
+    use std::sync::Mutex;
+    crate::tests::ensure_common_test_schema();
+    let seen: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
+    let s = seen.clone();
+    let cfg = RouterConfig::new([EndpointHandler::new_packet_handler(
+        DataEndpoint::named("RADIO"),
+        move |pkt: &Packet| {
+            s.lock().unwrap().push(pkt.timestamp());
+            Ok(())
+        },
+    )])
+    .with_sender("GS");
+    let router = Router::new_with_clock(cfg, Box::new(|| 100));
+    let side = router.add_side_packed_with_options(
+        "radio",
+        |_| Ok(()),
+        RouterSideOptions::default().with_point_to_point(),
+    );
+    let ts0 = 1_767_225_607_518u64;
+    let frames: Vec<Vec<u8>> = (0..4u64)
+        .map(|i| {
+            frame(
+                imu(),
+                "FC",
+                ts0 + i * 10,
+                f32_payload(&[i as f32; 6]),
+                0,
+                None,
+            )
+        })
+        .collect();
+    let refs: Vec<&[u8]> = frames.iter().map(Vec::as_slice).collect();
+    let batch = pack_batch(
+        &refs,
+        BatchOptions {
+            group_crc: true,
+            node_table: false,
+            ..BatchOptions::default()
+        },
+    )
+    .unwrap();
+    assert_ne!(batch[1] & BATCH_GROUP_CRC, 0);
+    assert!(router.rx_packed_from_side(&batch, side).is_err());
+    let _ = router.rx_packed_queue_from_side(&batch, side);
+    router.process_all_queues().unwrap();
+    // Damaged too: still refused, nothing buffered or delivered.
+    let mut damaged = batch.clone();
+    let mid = damaged.len() / 2;
+    damaged[mid] ^= 0xFF;
+    assert!(router.rx_packed_from_side(&damaged, side).is_err());
+    router.process_all_queues().unwrap();
+    assert!(seen.lock().unwrap().is_empty());
+}
+
 /// Large frames with one incompressible payload and a steady step.
 fn large_repeats(n: usize, size: usize) -> Vec<Vec<u8>> {
     let ts0 = 1_767_225_607_518u64;

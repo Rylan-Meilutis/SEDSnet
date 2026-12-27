@@ -189,6 +189,8 @@ impl Router {
             fec_flags: Default::default(),
             #[cfg(feature = "batch-delta")]
             batch_pending: core::sync::atomic::AtomicBool::new(false),
+            #[cfg(feature = "batch-delta")]
+            batch_types: core::sync::atomic::AtomicU32::new(0),
             origin_epoch,
             origin_seq: AtomicU32::new(0),
         }

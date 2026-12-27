@@ -272,6 +272,10 @@ pub struct Router {
     /// Whether any side has a delta batch waiting (one load per pass).
     #[cfg(feature = "batch-delta")]
     batch_pending: core::sync::atomic::AtomicBool,
+    /// Bit `type id % 32` set while a frame of that type may wait in some
+    /// side's batch (false positives only cost a look under the lock).
+    #[cfg(feature = "batch-delta")]
+    batch_types: core::sync::atomic::AtomicU32,
     /// Boot epoch stamped on every reliable frame this router originates.
     origin_epoch: u16,
     /// Last origin sequence stamped (see `wire_format::ReliableOrigin`).

@@ -184,6 +184,14 @@ impl Router {
         side: RouterSideId,
         queued: bool,
     ) -> TelemetryResult<()> {
+        // No router writes group-check batches, and delivering the intact
+        // groups of a damaged one would buffer rebuilt frames: refuse them.
+        if bytes
+            .get(1)
+            .is_some_and(|f| f & crate::wire_bundle::batch::BATCH_GROUP_CRC != 0)
+        {
+            return Err(TelemetryError::Unpack("group-check batch"));
+        }
         crate::wire_bundle::batch::unpack_batch(bytes, &mut |frame| {
             let _ = if queued {
                 self.rx_packed_queue_from_side_frame(frame, side, true)

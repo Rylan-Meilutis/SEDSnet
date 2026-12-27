@@ -732,3 +732,47 @@ fn a_batch_whose_peers_went_away_leaves_as_single_frames() {
     assert!(frames.iter().all(|f| !is_batch(f)));
     assert_eq!(a.router.side_batch_pending(a.side), 0);
 }
+
+/// Exemption by type, not only by priority: SEDSnet's control types never
+/// wait whatever `batch_bypass_priority` says; an urgent class set later
+/// takes effect at once through the per-type cache.
+#[test]
+fn control_and_urgent_types_are_exempt_by_type() {
+    use super::batch_tx::batch_exempt_type;
+    let _ = (data_ty(), fault_plain_ty());
+    for ty in [
+        DataType::ReliableAck,
+        DataType::DiscoveryAnnounce,
+        DataType::ManagedVariableValue,
+        fault_plain_ty(),
+        unordered_ty(),
+    ] {
+        assert!(batch_exempt_type(ty), "{ty:?}");
+    }
+    let ty = bd_type(
+        "BR_TEST_LATER_URGENT",
+        MessageElement::Static(1, MessageDataType::UInt8, MessageClass::Data),
+        ReliableMode::None,
+    );
+    assert!(!batch_exempt_type(data_ty()));
+    assert!(!batch_exempt_type(ty));
+    assert!(!batch_exempt_type(ty), "cached answer");
+    assert!(crate::set_type_scheduling_class(ty, -1));
+    assert!(batch_exempt_type(ty), "urgent now");
+    assert!(crate::set_type_scheduling_class(ty, 1));
+    assert!(!batch_exempt_type(ty));
+}
+
+#[test]
+fn the_waiting_type_bits_follow_the_batches() {
+    enable();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let (a, _b) = pair(&clock, 192);
+    assert_eq!(a.router.batch_types.load(Ordering::Relaxed), 0);
+    send(&a, data_ty(), T0, 1.0);
+    a.router.process_all_queues().unwrap();
+    let bit = 1u32 << (data_ty().as_u32() % 32);
+    assert_ne!(a.router.batch_types.load(Ordering::Relaxed) & bit, 0);
+    a.router.flush_side_batches();
+    assert_eq!(a.router.batch_types.load(Ordering::Relaxed), 0);
+}

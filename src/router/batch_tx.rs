@@ -85,14 +85,54 @@ impl PendingBatch {
 }
 
 /// A type whose frames never wait in a batch, whatever the configuration:
-/// reliable types (their acks, retransmission timers and round-trip samples
-/// assume the frame left when it was offered), safety types by schema
-/// (`Error` class, `ABORT`) and urgent types.
-#[inline]
-pub(super) fn batch_exempt_type(ty: DataType) -> bool {
-    crate::is_reliable_type(ty)
+/// SEDSnet's own control types (acks, discovery, time sync, managed
+/// variables), reliable types (their acks, retransmission timers and
+/// round-trip samples assume the frame left when it was offered), safety
+/// types by schema (`Error` class, `ABORT`) and urgent types.
+fn batch_exempt_type_uncached(ty: DataType) -> bool {
+    is_internal_control_type(ty)
+        || matches!(
+            ty,
+            DataType::ManagedVariableRequest
+                | DataType::ManagedVariableValue
+                | DataType::DiscoverySchema
+                | DataType::DiscoverySchemaRequest
+        )
+        || crate::is_reliable_type(ty)
         || crate::type_is_urgent(ty)
         || crate::config::message_is_safety_class(ty)
+}
+
+/// Exempt flags by type, so a frame costs one atomic load instead of a
+/// schema lookup and a name compare. Slot word: `id << 16 | generation << 1
+/// | exempt` for type ids below 65536 (others are looked up each time);
+/// the schema generation (low 15 bits) retires entries when the schema or
+/// the urgent table changes.
+static EXEMPT_CACHE: [core::sync::atomic::AtomicU32; 32] =
+    [const { core::sync::atomic::AtomicU32::new(u32::MAX) }; 32];
+
+#[inline]
+pub(super) fn batch_exempt_type(ty: DataType) -> bool {
+    let Ok(id) = u16::try_from(ty.0) else {
+        return batch_exempt_type_uncached(ty);
+    };
+    let generation = crate::config::schema_generation() & 0x7FFF;
+    let tag = (u32::from(id) << 16) | (generation << 1);
+    let slot = &EXEMPT_CACHE[usize::from(id) % EXEMPT_CACHE.len()];
+    let word = slot.load(Ordering::Relaxed);
+    if word != u32::MAX && word & !1 == tag {
+        return word & 1 != 0;
+    }
+    let exempt = batch_exempt_type_uncached(ty);
+    slot.store(tag | u32::from(exempt), Ordering::Relaxed);
+    exempt
+}
+
+/// A type's bit in `Router::batch_types` (32 bits: no 64-bit atomics on
+/// Cortex-M4).
+#[inline]
+fn type_bit(ty: DataType) -> u32 {
+    1 << (ty.0 % 32)
 }
 
 /// Which outer codecs every live peer of a side decodes, or `None` when
@@ -124,7 +164,8 @@ fn batch_budget(opts: &RouterSideOptions) -> usize {
     let cap = crate::config::runtime_batch_max_bytes();
     let side = opts.max_frame_bytes;
     let budget = match (cap, side) {
-        (0, 0) => MAX_BATCH_RAW,
+        // Neither limits it: the build default, not the 4 KiB maximum.
+        (0, 0) => crate::config::BATCH_MAX_BYTES.max(MIN_ITEM_ROOM * 8),
         (0, s) => s,
         (c, 0) => c,
         (c, s) => c.min(s),
@@ -145,7 +186,9 @@ impl Router {
         service: EgressService,
     ) -> bool {
         if crate::config::runtime_batch_max_delay_ms() == 0
-            || u32::from(priority) >= crate::config::runtime_batch_bypass_priority()
+            // 255 and 254 (acks, discovery, time sync, boosted small
+            // controls) never wait, whatever the setting.
+            || u32::from(priority) >= crate::config::runtime_batch_bypass_priority().min(254)
             || batch_exempt_type(ty)
         {
             return false;
@@ -176,7 +219,8 @@ impl Router {
         handler: &RouterTxHandlerFn,
         ty: DataType,
     ) -> TelemetryResult<()> {
-        if !self.batch_pending.load(Ordering::Relaxed) {
+        // One load when no frame of this type can be waiting.
+        if self.batch_types.load(Ordering::Relaxed) & type_bit(ty) == 0 {
             return Ok(());
         }
         self.batch_flush_for_type(admission, handler, ty)
@@ -289,6 +333,7 @@ impl Router {
                     }
                     pending.frames.push((frame.clone(), ty));
                     pending.priority = pending.priority.max(priority);
+                    self.batch_types.fetch_or(type_bit(ty), Ordering::Relaxed);
                     let full = pending.writer.count() >= MAX_BATCH_ITEMS
                         || pending.writer.raw_len() + MIN_ITEM_ROOM > pending.budget;
                     self.batch_pending.store(true, Ordering::Relaxed);
@@ -361,10 +406,21 @@ impl Router {
             }
         }
         let st = self.state.lock();
-        self.batch_pending
-            .store(!st.batch_tx.is_empty(), Ordering::Relaxed);
+        self.batch_note_waiting_locked(&st);
         drop(st);
         result.map_err(|(err, _)| err)
+    }
+
+    /// Recompute the waiting flags from the batches left (under the lock).
+    pub(super) fn batch_note_waiting_locked(&self, st: &RouterInner) {
+        let types = st
+            .batch_tx
+            .values()
+            .flat_map(|p| p.frames.iter())
+            .fold(0u32, |bits, (_, ty)| bits | type_bit(*ty));
+        self.batch_types.store(types, Ordering::Relaxed);
+        self.batch_pending
+            .store(!st.batch_tx.is_empty(), Ordering::Relaxed);
     }
 
     /// Send a batch: as one batch frame when every live peer still decodes

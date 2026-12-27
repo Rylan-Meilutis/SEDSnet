@@ -241,10 +241,7 @@ impl Router {
             #[cfg(feature = "batch-delta")]
             {
                 st.batch_tx.remove(&side);
-                self.batch_pending.store(
-                    !st.batch_tx.is_empty(),
-                    core::sync::atomic::Ordering::Relaxed,
-                );
+                self.batch_note_waiting_locked(&st);
             }
             st.reliable_return_routes.retain(|_, route| {
                 if route.side != side {
