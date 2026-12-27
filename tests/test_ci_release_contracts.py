@@ -52,10 +52,11 @@ class CiReleaseContracts(unittest.TestCase):
                 workflow = (REPO_ROOT / path).read_text(encoding="utf-8")
                 before_full_gate = workflow.split("python3 publish_crates.py", 1)[0]
                 self.assertIn("cargo fmt --all --check", before_full_gate)
-                self.assertIn(
-                    "cargo fmt --check --manifest-path tools/mcu-icount/Cargo.toml",
-                    before_full_gate,
-                )
+                for tool in ("mcu-icount", "mcu-icount-batch"):
+                    self.assertIn(
+                        f"cargo fmt --check --manifest-path tools/{tool}/Cargo.toml",
+                        before_full_gate,
+                    )
 
     def test_release_gate_checks_experimental_storage(self) -> None:
         for quick in (False, True):

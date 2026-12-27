@@ -51,6 +51,7 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo fmt --check --manifest-path tools/mcu-icount/Cargo.toml
+          cargo fmt --check --manifest-path tools/mcu-icount-batch/Cargo.toml
 
       - name: Test and check release packages
         run: python3 publish_crates.py

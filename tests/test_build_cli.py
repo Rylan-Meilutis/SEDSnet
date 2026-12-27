@@ -27,7 +27,7 @@ class BuildCliTests(unittest.TestCase):
         profiles = [set(c[c.index('--features') + 1].split(',')) for c in native]
         self.assertIn('ingress-target-filter', profiles[0])
         self.assertNotIn('compact-packet-compression', profiles[0])
-        self.assertEqual(profiles[1] - profiles[0], {'compact-packet-compression', 'fair-admission', 'latest-value-egress'})
+        self.assertEqual(profiles[1] - profiles[0], {'compact-packet-compression', 'fair-admission', 'latest-value-egress', 'batch-zstd', 'zstd-workspace'})
         minimal = [c[c.index('--features') + 1] for c in commands
                    if c[:2] == ['cargo', 'clippy'] and '--no-default-features' in c
                    and c[c.index('--features') + 1].split(',')[0] == 'std']
@@ -36,6 +36,8 @@ class BuildCliTests(unittest.TestCase):
         self.assertIn('std,timesync', minimal)
         self.assertIn('std,compact-bundle', minimal)
         self.assertIn('std,latest-value-egress', minimal)
+        for batching in ('std,batch-delta', 'std,batch-zstd', 'std,zstd-workspace', 'std,honest-codec-caps'):
+            self.assertIn(batching, minimal)
         self.assertTrue(all('--all-targets' in c and c[-2:] == ['-D', 'warnings'] for c in commands
                             if c[:2] == ['cargo', 'clippy'] and '--no-default-features' in c
                             and c[c.index('--features') + 1].split(',')[0] == 'std'))
@@ -88,7 +90,7 @@ class BuildCliTests(unittest.TestCase):
     def test_matrix_selects_storage_profiles_and_keeps_common_features(self):
         profiles = build.qualification_profiles(['compact-packet-store', 'fair-admission', 'ingress-target-filter'])
         self.assertEqual(profiles, [['ingress-target-filter'],
-            ['ingress-target-filter', 'compact-packet-compression', 'fair-admission', 'latest-value-egress']])
+            ['ingress-target-filter', 'compact-packet-compression', 'fair-admission', 'latest-value-egress', 'batch-zstd', 'zstd-workspace']])
 
     def test_latest_feature_is_off_in_reference_and_on_in_compact_profile(self):
         profiles = build.qualification_profiles(['latest-value-egress'])

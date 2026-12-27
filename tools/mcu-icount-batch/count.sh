@@ -29,9 +29,20 @@ run() { # features label
   LOG=$(mktemp)
   qemu-system-arm -M mps2-an386 -nographic -semihosting -kernel "$ELF" \
     -accel tcg,one-insn-per-tb=on -d exec,nochain -D "$LOG" >/dev/null 2>&1 || true
-  # The workspace variant prints its zstd context sizes and batch bytes.
-  [ "$2" = workspace ] && timeout 300 qemu-system-arm -M mps2-an386 -nographic -semihosting \
-    -kernel "$ELF" 2>&1 | grep -a zstd || true
+  # The workspace variant prints its zstd context sizes and batch bytes; it
+  # exits with 9 if zstd ever called malloc or calloc.
+  if [ "$2" = workspace ]; then
+    OUT=$(mktemp)
+    status=0
+    timeout 300 qemu-system-arm -M mps2-an386 -nographic -semihosting \
+      -kernel "$ELF" >"$OUT" 2>&1 || status=$?
+    grep -a zstd "$OUT" || true
+    rm -f "$OUT"
+    if [ "$status" -ne 0 ]; then
+      echo "workspace run failed with status $status (9: zstd called malloc)" >&2
+      exit 1
+    fi
+  fi
   python3 - "$LOG" "$M" "$2" <<'PY'
 import sys,re
 log,marker,label=sys.argv[1],int(sys.argv[2],16),sys.argv[3]

@@ -42,9 +42,14 @@ MINIMAL_STD_FEATURE_SETS = (
     "std,fec",
     "std,fec-xor",
     "std,fec-decode-xor",
+    "std,honest-codec-caps",
+    "std,batch-delta",
+    "std,batch-zstd",
+    "std,zstd-workspace",
+    "std,batch-zstd,zstd-workspace",
 )
 
-FEATURE_OPTIONS = ("embedded", "python", "timesync", "fair-admission", "ingress-target-filter", "compact-packet-store", "compact-packet-compression", "latest-value-egress", "compact-bundle", "zstd-lean", "path-estimation", "fec", "fec-xor", "fec-decode-xor")
+FEATURE_OPTIONS = ("embedded", "python", "timesync", "fair-admission", "ingress-target-filter", "compact-packet-store", "compact-packet-compression", "latest-value-egress", "compact-bundle", "zstd-lean", "path-estimation", "fec", "fec-xor", "fec-decode-xor", "honest-codec-caps", "batch-delta", "batch-zstd", "zstd-workspace")
 
 def qualification_profiles(features: list[str]) -> list[list[str]]:
     """Exercise feature-OFF normal storage and feature-ON compact/fair storage.
@@ -53,7 +58,7 @@ def qualification_profiles(features: list[str]) -> list[list[str]]:
     """
     storage = {"compact-packet-store", "compact-packet-compression", "fair-admission", "latest-value-egress"}
     common = list(dict.fromkeys(f for f in features if f not in storage))
-    return [common, [*common, "compact-packet-compression", "fair-admission", "latest-value-egress"]]
+    return [common, [*common, "compact-packet-compression", "fair-admission", "latest-value-egress", "batch-zstd", "zstd-workspace"]]
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build and validate SEDSnet with Cargo-style commands and flags.", allow_abbrev=False)
