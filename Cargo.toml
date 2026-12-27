@@ -88,6 +88,11 @@ path = "tests/c-system-test/c_system_test.rs"
 required-features = ["std", "timesync"]
 
 [[test]]
+name = "sole_reference_logger"
+path = "tests/sole_reference_logger.rs"
+required-features = ["std", "timesync"]
+
+[[test]]
 name = "timesync_system_test"
 path = "tests/rust-system-test/timesync_system_test.rs"
 required-features = ["std", "timesync"]
