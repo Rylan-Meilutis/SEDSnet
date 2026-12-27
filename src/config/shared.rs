@@ -43,6 +43,23 @@ pub(crate) fn message_delivery_meta(data_type: DataType) -> (ReliableMode, u8) {
     }
 }
 
+/// Whether a type carries safety traffic by its schema: an `Error`-class
+/// type or a type named `ABORT`. Such types never wait in a delta batch,
+/// whatever scheduling class the application set.
+#[cfg(feature = "batch-delta")]
+pub(crate) fn message_is_safety_class(data_type: DataType) -> bool {
+    #[cfg(feature = "std")]
+    {
+        delivery_meta_cache::get(data_type).safety
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        embedded_type_definition(data_type).is_some_and(|def| {
+            matches!(def.element.message_type(), MessageClass::Error) || def.name == "ABORT"
+        })
+    }
+}
+
 /// A type's end-to-end cryptography policy (`PreferOff` when unknown).
 pub(crate) fn message_e2e_policy(data_type: DataType) -> E2eEncryptionPolicy {
     #[cfg(feature = "std")]
@@ -60,7 +77,9 @@ pub(crate) fn message_e2e_policy(data_type: DataType) -> E2eEncryptionPolicy {
 /// uncached answer locked the registry and scanned its type list.
 #[cfg(feature = "std")]
 mod delivery_meta_cache {
-    use super::{DataType, E2eEncryptionPolicy, ReliableMode, registry, schema_generation};
+    use super::{
+        DataType, E2eEncryptionPolicy, MessageClass, ReliableMode, registry, schema_generation,
+    };
     use core::cell::Cell;
 
     #[derive(Clone, Copy)]
@@ -68,6 +87,9 @@ mod delivery_meta_cache {
         pub(super) reliable: ReliableMode,
         pub(super) priority: u8,
         pub(super) e2e_encryption: E2eEncryptionPolicy,
+        /// `Error` class or named `ABORT`.
+        #[cfg_attr(not(feature = "batch-delta"), allow(dead_code))]
+        pub(super) safety: bool,
     }
 
     #[derive(Clone, Copy)]
@@ -115,11 +137,14 @@ mod delivery_meta_cache {
                 reliable: meta.reliable,
                 priority: meta.priority,
                 e2e_encryption: meta.e2e_encryption,
+                safety: matches!(meta.element.message_type(), MessageClass::Error)
+                    || &*meta.name == "ABORT",
             })
             .unwrap_or(DeliveryMeta {
                 reliable: ReliableMode::None,
                 priority: 0,
                 e2e_encryption: E2eEncryptionPolicy::PreferOff,
+                safety: false,
             });
         let _ = CACHE.try_with(|cache| {
             let mut slots = cache.get();

@@ -153,7 +153,10 @@ seds_router_configure_timesync(router, true, 2, 100, 5000, 2000, 2000);
 
 With SEDSnet built with `SEDSNET_BATCH_DELTA=ON`, the router batches data frames on every side
 whose live peers all advertise batch decoding; the `batch_*` fields above are the only settings.
-Acks, discovery, time sync and frames at or above `batch_bypass_priority` never wait. With
+Acks, discovery, time sync and frames at or above `batch_bypass_priority` never wait, nor do
+reliable, `Error`-class, `ABORT` and urgent types. `seds_router_next_batch_deadline_ms` says how
+long the service loop may sleep before a batch is due (-1: none waits); call
+`seds_router_flush_side_batches` before freeing a router. With
 `SEDSNET_ZSTD_WORKSPACE=ON`, call `seds_init_zstd_workspace` once at start-up so zstd contexts come
 from SEDSnet's allocator; the node advertises zstd decoding only when that call succeeded.
 

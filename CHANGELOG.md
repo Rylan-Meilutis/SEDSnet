@@ -8,15 +8,22 @@
   `SEDSNET_BATCH_DELTA`): on every side whose live peers all advertise
   `LINK_CAPABILITY_BATCH_DELTA`, data frames wait up to `batch_max_delay_ms`
   (default 0 = off; 50 ms is the radio budget) and leave together in one `0x6A` frame of at most
-  `batch_max_bytes` (default 160) and the side's `max_frame_bytes`. Frames at
-  or above `batch_bypass_priority` (default 128: acks, discovery, time sync,
-  urgent types, commands) never wait. Outer codec per batch: lz-lite, or zstd
+  `batch_max_bytes` (default 160) and the side's `max_frame_bytes`. Never
+  waiting, whatever the configuration: reliable types (ordered or unordered),
+  `Error`-class types, types named `ABORT`, urgent types, and frames at or
+  above `batch_bypass_priority` (default 128: acks, discovery, time sync,
+  commands). A due batch leaves after the frames already queued in the same
+  service pass; a frame that skips the batch sends waiting frames of its type
+  first; batches never use the node table; one batch rebuilds at most 8 KiB
+  of payload. Outer codec per batch: lz-lite, or zstd
   (`batch-zstd`) from `batch_zstd_min_items` (default 32) when both ends can.
   Relays batch their own egress. New runtime fields in
   `RuntimeTuningConfig` / `SedsRuntimeTuningConfig` / Python
   `set_runtime_tuning_config`; `Router::flush_side_batches`,
-  `Router::side_batch_pending` (C `seds_router_flush_side_batches`,
-  `seds_router_side_batch_pending`).
+  `Router::side_batch_pending`, `Router::next_batch_deadline_ms` (C
+  `seds_router_flush_side_batches`, `seds_router_side_batch_pending`,
+  `seds_router_next_batch_deadline_ms`). Batches still waiting when a router
+  is dropped are dropped with it: flush before shutting down.
 - zstd contexts from SEDSnet's allocator (feature `zstd-workspace`, CMake
   `SEDSNET_ZSTD_WORKSPACE`): `zstd_codec::init_zstd_workspace` (C
   `seds_init_zstd_workspace`) reserves fixed decoder and encoder contexts once
@@ -25,6 +32,12 @@
   decoder context and compresses only with an encoder context.
 
 ### Changed
+
+- `SedsRuntimeTuningConfig` grows by four fields at its end
+  (`batch_max_delay_ms`, `batch_bypass_priority`, `batch_max_bytes`,
+  `batch_zstd_min_items`): C code must be rebuilt against the new header, and
+  code that fills the struct field by field must start from
+  `seds_get_runtime_tuning_config` so the new fields keep their defaults.
 
 - With `honest-codec-caps` (implied by the features above), embedded nodes
   advertise zstd payload decoding only when they can do it.

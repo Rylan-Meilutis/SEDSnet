@@ -385,9 +385,16 @@ impl Router {
     /// Process packets in the transmit queue for up to `timeout_ms` milliseconds.
     /// If `timeout_ms == 0`, drains the queue fully.
     fn process_tx_queue_with_timeout_impl(&self, timeout_ms: u32) -> TelemetryResult<()> {
-        self.expire_side_chunks();
+        let result = self.process_tx_queue_pass(timeout_ms);
+        // Due delta batches leave after the pass's queued frames, so a batch
+        // never takes the link ahead of an ABORT or command already waiting.
         #[cfg(feature = "batch-delta")]
         self.batch_flush_due();
+        result
+    }
+
+    fn process_tx_queue_pass(&self, timeout_ms: u32) -> TelemetryResult<()> {
+        self.expire_side_chunks();
         let start = self.clock.now_ms();
         let mut busy = PassBusySides::default();
         loop {
@@ -520,13 +527,19 @@ impl Router {
         &self,
         timeout_ms: u32,
     ) -> TelemetryResult<()> {
+        let result = self.process_all_queues_pass(timeout_ms);
+        // After the pass's queued frames, as in the transmit-only pass.
+        #[cfg(feature = "batch-delta")]
+        self.batch_flush_due();
+        result
+    }
+
+    fn process_all_queues_pass(&self, timeout_ms: u32) -> TelemetryResult<()> {
         // Share the deadline between directions. Splitting a 1 ms budget in
         // half rounded TX down to zero and serviced only one transmit item,
         // even when the remainder of the pass was idle. One TX/RX pair is
         // atomic for fairness; a slow handler may overrun the deadline.
         let receive_first = !self.cfg.role.local_services();
-        #[cfg(feature = "batch-delta")]
-        self.batch_flush_due();
         let start = self.clock.now_ms();
         // One clock reading serves a pass's timeout and transmit decisions
         // until work that can run callbacks (received items) intervenes; the

@@ -316,7 +316,9 @@ The phase-1 proposal follows. Section 14 is what phase 2 built: router-wide
 runtime values instead of per-side options, priority 128 as the bypass line
 (so commands of schema priority 200 never wait), no flush behind a bypass
 frame (the waiting batch keeps its delay, and the bypass frame goes first),
-and no turn trigger yet.
+and no turn trigger yet. After review, reliable types (ordered and
+unordered), `Error`-class and `ABORT` types never wait either, and a due
+batch leaves after the frames already queued.
 
 Per side (`SideOptions`, phase 2): `max_delay_ms`, `max_bytes` (the side's
 MTU, 160 B on radio), `max_items` (≤ 64), `codec`.
@@ -353,6 +355,10 @@ for the radio downlink: 50 ms (8 items per FC-mix batch, −32 % vs templates).
 20 ms is the conservative choice (3 items, −7 %).
 
 ## 7. Reliable delivery, acks, dedupe, ordering, relays
+
+Phase 2 note: reliable types never join a router batch (section 14), so the
+per-item acks and retransmission below apply to batches built by other
+writers; the router's own batches carry best-effort data only.
 
 - **Transparent container.** The receiver rebuilds canonical frames byte for
   byte, with the same packet ID, origin and hop reliable header. Every frame
@@ -545,81 +551,118 @@ with the environment variable of the same name in capitals:
 | `batch_max_bytes` | 160 | largest batch frame; the side's `max_frame_bytes` also applies (the smaller wins); 0 = only the side's limit |
 | `batch_zstd_min_items` | 32 | batches with at least this many items use zstd when both ends can; 0 = never |
 
-**Where it sits.** Every first offer of a frame to a packed side goes through
-one decision (`Router::batch_wanted`, src/router/batch_tx.rs): local sends,
-relay transit (`plain_tx.rs`) and hop-reliable first offers (`hop_offer.rs`).
-It is decided before the frame is encoded for the side, so a batched frame
-never advances the side's header-template history. A frame joins the side's
-pending batch when:
+**Where it sits.** Every first offer of a data frame to a packed side goes
+through one decision (`Router::batch_wanted`, src/router/batch_tx.rs): local
+sends and relay transit (`side_tx.rs`, `plain_tx.rs`). It is decided before
+the frame is encoded for the side, so a batched frame never advances the
+side's header-template history. A frame joins the side's pending batch when:
 
 1. `batch_max_delay_ms` is not 0;
-2. its transport priority is below `batch_bypass_priority`. Acks and
-   discovery (255), time sync and network control (254) and urgent types such
-   as ABORT (255 through `set_type_scheduling_class`) are always above the
-   default line, and so are commands with a schema priority of 128 or more
-   (today's command types use 200);
-3. its type is not an ordered reliable type: ordered streams (today's
-   commands among them) keep exactly their present order and pacing. With
-   batching on for every router, the two-path simulations
-   (`multipath_sim`: ordered bursts and ordered failover over an umbilical
-   and a radio) delivered late or not at all within the run when ordered
-   frames waited, so they never wait;
+2. its type is not exempt. Exempt whatever the configuration, decided by
+   SEDSnet from the schema so that no board setting can get it wrong:
+   - reliable types, ordered or unordered. Their hop sequences, acks,
+     retransmission timers and round-trip samples assume that a frame left
+     when it was offered. With ordered frames waiting, the two-path
+     simulations (`multipath_sim`: ordered bursts and failover over an
+     umbilical and a radio) delivered late or not at all; with reliable
+     frames waiting, round-trip samples read as 0 and skewed the
+     umbilical-versus-radio choice;
+   - `Error`-class types and any type named `ABORT`. ABORT has schema
+     priority 0 and reaches the urgent band only when the application calls
+     `set_type_scheduling_class`, which only some nodes do; without this rule
+     an auto-ABORT from a valve or actuator board, or one passing through a
+     relay, would have waited in a batch;
+   - urgent types (`set_type_scheduling_class` with a negative class);
+3. its transport priority is below `batch_bypass_priority`: acks and
+   discovery (255) and time sync and network control (254) are always above
+   the default line, and so are commands with a schema priority of 128 or
+   more and small addressed byte frames (boosted to 254);
 4. it is not part of a latest-value turn (`latest-value-egress`), and the
    side is not an application-bundled side (`compact-bundle`);
 5. every live hop-local peer of the side advertises `BATCH_DELTA`, as for
    payload compression; one peer without it stops batching on that side, and
    a batch already waiting is sent first;
-6. it is canonical and unsealed, and fits the frame budget. A sealed or
-   oversized frame of a batched type flushes the waiting batch first, so its
-   type keeps its order, then goes out alone.
+6. it is canonical and unsealed, and fits the frame budget and the payload
+   bound (below).
 
 Everything else goes out at once, exactly as without the feature; the waiting
-batch keeps waiting.
+batch keeps waiting, with one exception that keeps each type in order: a
+frame that does not join while frames of its own type wait (a sealed or
+oversized frame, a frame boosted past the bypass line because it is
+addressed, a latest-value turn item) sends the batch first. If the side
+refuses that batch, the frame waits too and is retried like any refused
+frame.
 
 **When a batch leaves.** When the next frame would not fit
-(`batch_max_bytes`, the side's `max_frame_bytes`, 64 items), when fewer than
-6 bytes of room are left, when its oldest frame has waited
-`batch_max_delay_ms` (checked on every queue service pass:
-`process_tx_queue*`, `process_all_queues*`, `periodic`, one atomic load when
-nothing waits), or when the application calls `flush_side_batches()`
-(`seds_router_flush_side_batches`). A batch of one frame leaves as that frame,
-through the side's normal encoding (templates included), so a lone frame never
-costs more than today.
+(`batch_max_bytes`, the side's `max_frame_bytes`, 64 items, 8 KiB of rebuilt
+payload), when fewer than 6 bytes of room are left, when its oldest frame has
+waited `batch_max_delay_ms`, or when the application calls
+`flush_side_batches()` (`seds_router_flush_side_batches`). The delay is
+checked at the end of every queue service pass (`process_tx_queue*`,
+`process_all_queues*`, `periodic`; one atomic load when nothing waits), after
+the frames the pass took from the queue, so a due batch never takes the link
+ahead of an ABORT or a command already queued. `next_batch_deadline_ms()`
+(`seds_router_next_batch_deadline_ms`) tells a service loop how long it may
+sleep before a batch is due. A batch of one frame leaves as that frame,
+through the side's normal encoding (templates included), so a lone frame
+never costs more than today. Peers are checked again when a batch leaves:
+when no live peer of the side takes batches any more, its frames leave one
+by one. Batches still waiting when a router is dropped are dropped with it;
+flush before shutting down.
 
 **Outer codec per batch.** zstd when every peer advertises `BATCH_ZSTD`, this
 node can encode zstd, and the batch has `batch_zstd_min_items` or more items;
 else lz-lite when every peer advertises `BATCH_LZ`; else none. Either codec is
-used only when the result is smaller.
+used only when the result is smaller. Router batches never use the node table
+(`set_node_table`): it is not negotiated, and a receiver whose table differs
+rejects the batch.
 
-**Backpressure.** A side callback that refuses a batch keeps it pending; the
-next pass tries again. A new frame that needs the space then gets the
-refusal and stays queued, like any refused frame. A frame in a batch counts
-as handed to the side, so hop-reliable retransmission covers a batch that
-never leaves.
+**Payload bound.** A repeated payload costs one byte per item in a batch, so
+without a bound a 4 KiB batch could make a receiver rebuild 64 large frames
+(a crafted 3,994 B batch rebuilt 250,816 B). One batch carries at most
+8 KiB of payload summed over its rebuilt frames: the writer stops there and
+the reader rejects a batch that goes past it before delivering anything.
 
-**Reliability, acks, dedupe, relays.** Unchanged per item (section 7). Hop
-sequences are committed before a reliable frame joins a batch, and the writer
-keeps each type's sequences in order. Acks are bypass frames. A relay unpacks
-received batches into frames, routes each one, and batches again on each
-egress side under that side's own negotiation.
+**Backpressure and errors.** A side callback that refuses a batch as busy
+keeps it pending (what was already sent of a batch leaving frame by frame is
+not sent again); the next pass tries again. A new frame that needs the space
+then gets a busy refusal and stays queued, like any refused frame. Any other
+callback error drops the batch and counts one handler failure per frame, as
+for frames sent alone, so a broken link cannot hold a batch forever.
+
+**Reliability, acks, dedupe, relays.** Reliable frames never wait, so hop
+sequences, acks, retransmission and round-trip samples are exactly as
+without the feature. Items stay complete canonical frames, so receivers
+suppress duplicates per item. A relay unpacks received batches into frames,
+routes each one, and batches again on each egress side under that side's own
+negotiation; an ABORT passing through it never waits.
 
 **The rest of the suite with batching on.** With every feature on and the
-delay at its default (0) all 1,379 tests pass. Built with
-`BATCH_MAX_DELAY_MS=50`, so that every router in every test batches, 10 of
-1,191 library tests fail, all for the same reason: they assert that a data
-frame leaves in the same call or pass (`route_plan_cache`, `side_busy_skip`,
-`unroutable_backoff`, frozen clocks), and it now waits up to 50 ms. The
-two-path simulations, relays, reliable delivery, receipts and time sync all
-pass that way.
+delay at its default (0) the whole suite passes. Built with
+`BATCH_MAX_DELAY_MS=50`, so that every router in every test batches, the
+only failures are tests that assert that a data frame leaves in the same
+call or pass (`route_plan_cache`, `side_busy_skip`, `unroutable_backoff`,
+frozen clocks): it now waits up to 50 ms. The two-path simulations, relays,
+reliable delivery, receipts and time sync all pass that way. The batch tests
+set their delay for their own thread only, so plain `cargo test`, which runs
+tests side by side in one process, is unaffected.
 
 **Tests** (src/tests/batch_router.rs, real discovery between routers, manual
 clock): data waits for the delay and arrives in one batch; a command sent
 while data waits arrives at once, alone; full batches leave without waiting
-and stay within the budget; reliable items survive the loss of a whole
-batch, arrive exactly once and are all acked; ordered frames go out at once
-while data waits; duplicate batches
-deliver each item once; a refused batch stays pending until the side takes it;
-a relay batches its own egress; a peer without the bit gets single frames.
+and stay within the budget; reliable (ordered and unordered) frames go out at
+once while data waits; ABORT-shaped frames (unordered reliable, priority 0,
+`Error` class, no scheduling class) and `Error`-class unreliable frames never
+wait, on the sender or on a relay holding a batch; a due batch leaves after
+the queued command; an addressed frame boosted past the line sends the
+waiting frames of its type first; duplicate batches deliver each item once; a
+busy side keeps its batch, a broken one drops and counts it; batches carry no
+node table; the next deadline counts down; removing a side forgets its
+batch; a batch whose peers went away leaves as single frames; a relay
+batches its own egress; a peer without the bit gets single frames.
+src/tests/batch_delta.rs adds the payload bound for the writer and a batch,
+built without the bound, that would rebuild 128 KiB, and lz_lite tests a length near
+`usize::MAX`.
 
 ## 15. zstd on embedded targets
 

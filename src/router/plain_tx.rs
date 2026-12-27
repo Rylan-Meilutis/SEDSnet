@@ -181,6 +181,8 @@ impl Router {
             self.note_side_tx_complete(side, ty, sent_bytes, relayed, attempts_total, started_ms);
             return Ok(());
         }
+        #[cfg(feature = "batch-delta")]
+        self.batch_before_direct(admission, &admission.handler, ty)?;
         let frames = self.encode_side_transport_frames_known(
             side,
             admission.opts.clone(),

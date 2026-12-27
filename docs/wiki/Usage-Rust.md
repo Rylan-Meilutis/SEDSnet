@@ -143,8 +143,10 @@ With the `batch-delta` feature (CMake `SEDSNET_BATCH_DELTA`), the router batches
 every side whose live peers all advertise batch decoding: frames wait at most
 `batch_max_delay_ms` (0 turns batching off), a batch frame is at most `batch_max_bytes` and the
 side's `max_frame_bytes`, and frames whose transport priority is at least
-`batch_bypass_priority` (acks, discovery, time sync, urgent types, high-priority commands) never
-wait. Batches of `batch_zstd_min_items` or more use zstd when both ends can; smaller ones use
+`batch_bypass_priority` (acks, discovery, time sync, high-priority commands) never wait; nor do
+reliable types, `Error`-class types, types named `ABORT` and urgent types, whatever the settings.
+`Router::next_batch_deadline_ms()` says how long a service loop may sleep before a batch is due;
+call `Router::flush_side_batches()` before dropping a router, which drops waiting batches. Batches of `batch_zstd_min_items` or more use zstd when both ends can; smaller ones use
 lz-lite. Receiving needs no setting. See `docs/design/batching-and-compression.md`.
 
 Per-router and per-relay memory/identity settings:

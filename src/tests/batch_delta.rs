@@ -538,3 +538,60 @@ fn router_receives_every_frame_of_a_batch() {
         }
     }
 }
+
+/// Large frames with one incompressible payload and a steady step.
+fn large_repeats(n: usize, size: usize) -> Vec<Vec<u8>> {
+    let ts0 = 1_767_225_607_518u64;
+    let mut x = 0x2545_F491u32;
+    let payload: Vec<u8> = (0..size)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect();
+    (0..n as u64)
+        .map(|i| frame(blob(), "FC", ts0 + i * 10, payload.clone(), 0, None))
+        .collect()
+}
+
+#[test]
+fn the_writer_bounds_the_payload_a_batch_rebuilds() {
+    use crate::wire_bundle::batch::MAX_BATCH_PAYLOAD;
+    let frames = large_repeats(5, 2_000);
+    let mut w = BatchWriter::new(BatchOptions {
+        node_table: false,
+        ..BatchOptions::default()
+    });
+    let pushed = frames.iter().take_while(|f| w.try_push(f).unwrap()).count();
+    assert_eq!(pushed, MAX_BATCH_PAYLOAD / 2_000);
+    let batch = w.finish().unwrap();
+    assert!(batch.len() < 2_200, "repeats cost almost nothing");
+    assert_eq!(unpack_batch_frames(&batch).unwrap(), frames[..pushed]);
+}
+
+/// A batch whose repeated items would rebuild 64 frames of 2 KB each
+/// (128 KB from about 3 KB; built by a writer without the bound) is
+/// refused whole.
+#[test]
+fn a_batch_rebuilding_too_much_payload_is_refused() {
+    let frames = large_repeats(MAX_BATCH_ITEMS, 2_000);
+    let mut w = BatchWriter::new(BatchOptions {
+        node_table: false,
+        ..BatchOptions::default()
+    })
+    .unbounded();
+    for f in &frames {
+        assert!(w.try_push(f).unwrap(), "fits the 4 KiB raw budget");
+    }
+    let bomb = w.finish().unwrap();
+    assert!(bomb.len() <= crate::wire_bundle::batch::MAX_BATCH_RAW);
+    let mut rebuilt = 0usize;
+    let result = unpack_batch(&bomb, &mut |f| {
+        rebuilt += f.len();
+        Ok(())
+    });
+    assert!(result.is_err(), "refused");
+    assert_eq!(rebuilt, 0, "nothing delivered");
+}

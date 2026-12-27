@@ -6,7 +6,7 @@ use crate::tests::batch_delta::bd_type;
 use crate::wire_bundle::batch::is_batch;
 use crate::{MessageClass, MessageDataType, MessageElement, ReliableMode, TelemetryError};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 type Wire = Arc<Mutex<VecDeque<Vec<u8>>>>;
@@ -32,6 +32,37 @@ fn unordered_ty() -> DataType {
         ReliableMode::Unordered,
     )
 }
+/// ABORT-shaped without any scheduling class: unordered reliable, schema
+/// priority 0, `Error` class.
+fn fault_ty() -> DataType {
+    bd_fault("BR_TEST_FAULT", ReliableMode::Unordered)
+}
+/// An `Error`-class type that is not even reliable.
+fn fault_plain_ty() -> DataType {
+    bd_fault("BR_TEST_FAULT_PLAIN", ReliableMode::None)
+}
+fn bd_fault(name: &str, reliable: ReliableMode) -> DataType {
+    crate::tests::ensure_common_test_schema();
+    DataType::try_named(name).unwrap_or_else(|| {
+        crate::config::register_data_type(
+            name,
+            MessageElement::Static(1, MessageDataType::UInt8, MessageClass::Error),
+            &[DataEndpoint::named("RADIO")],
+            reliable,
+            0,
+        )
+        .unwrap()
+    })
+}
+/// A small byte type: an addressed frame of it is a "small frozen control"
+/// and gets a priority boost that a broadcast frame of it does not.
+fn small_ty() -> DataType {
+    bd_type(
+        "BR_TEST_SMALL",
+        MessageElement::Static(4, MessageDataType::UInt8, MessageClass::Data),
+        ReliableMode::None,
+    )
+}
 /// A command-like type: schema priority above the bypass threshold.
 fn command_ty() -> DataType {
     crate::tests::ensure_common_test_schema();
@@ -54,10 +85,11 @@ struct Node {
     seen: Arc<Mutex<Vec<(u32, u64)>>>,
 }
 
-/// A router named `name` whose one side writes to `out`; `refuse` makes its
-/// side callback refuse every frame.
-fn node(name: &str, clock: &Arc<AtomicU64>, max_frame: usize, refuse: Arc<AtomicBool>) -> Node {
+/// A router named `name` whose one side writes to `out`. `refuse`: 0 takes
+/// every frame, 1 refuses as busy (transient), 2 fails for good.
+fn node(name: &str, clock: &Arc<AtomicU64>, max_frame: usize, refuse: Arc<AtomicU8>) -> Node {
     let _ = (data_ty(), ordered_ty(), unordered_ty(), command_ty());
+    let _ = (fault_ty(), fault_plain_ty(), small_ty());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s = seen.clone();
     // Senders (names ending in A) have no endpoint of their own, like a
@@ -85,8 +117,10 @@ fn node(name: &str, clock: &Arc<AtomicU64>, max_frame: usize, refuse: Arc<Atomic
     let side = router.add_side_packed_with_options(
         "link",
         move |frame| {
-            if refuse.load(Ordering::Relaxed) {
-                return Err(TelemetryError::Io("side tx busy"));
+            match refuse.load(Ordering::Relaxed) {
+                1 => return Err(TelemetryError::Io("side tx busy")),
+                2 => return Err(TelemetryError::HandlerError("link broken")),
+                _ => {}
             }
             o.lock().unwrap().push_back(frame.to_vec());
             Ok(())
@@ -124,8 +158,8 @@ fn pump(a: &Node, b: &Node, log: &mut Vec<Vec<u8>>) {
 }
 
 fn pair(clock: &Arc<AtomicU64>, max_frame: usize) -> (Node, Node) {
-    let a = node("BR_A", clock, max_frame, Arc::new(AtomicBool::new(false)));
-    let b = node("BR_B", clock, max_frame, Arc::new(AtomicBool::new(false)));
+    let a = node("BR_A", clock, max_frame, Arc::new(AtomicU8::new(0)));
+    let b = node("BR_B", clock, max_frame, Arc::new(AtomicU8::new(0)));
     let mut log = Vec::new();
     for _ in 0..3 {
         a.router.announce_discovery().unwrap();
@@ -141,7 +175,16 @@ fn pair(clock: &Arc<AtomicU64>, max_frame: usize) -> (Node, Node) {
 
 fn send(n: &Node, ty: DataType, ts: u64, v: f32) {
     let len = match ty.as_u32() {
-        x if x == command_ty().as_u32() => 0,
+        x if x == command_ty().as_u32()
+            || x == fault_ty().as_u32()
+            || x == fault_plain_ty().as_u32() =>
+        {
+            0
+        }
+        x if x == small_ty().as_u32() => {
+            n.router.log_queue_ts(ty, ts, &[v as u8; 4]).unwrap();
+            return;
+        }
         x if x == ordered_ty().as_u32() || x == unordered_ty().as_u32() => 3,
         _ => 6,
     };
@@ -164,12 +207,11 @@ fn received(n: &Node, ty: DataType) -> Vec<u64> {
 
 const T0: u64 = 1_767_225_607_000;
 
-/// Batching is off by default: turn it on with the radio budget (each test
-/// runs in its own process under nextest).
+/// Batching is off by default: turn it on with the radio budget for this
+/// test's thread only (plain `cargo test` runs tests side by side in one
+/// process, and the other tests expect frames to leave at once).
 fn enable() {
-    let mut tuning = crate::config::runtime_tuning_config();
-    tuning.batch_max_delay_ms = 50;
-    crate::config::set_runtime_tuning_config(tuning).unwrap();
+    crate::config::set_test_batch_max_delay_ms(Some(50));
 }
 
 #[test]
@@ -247,42 +289,23 @@ fn full_batches_go_out_at_once_within_the_frame_budget() {
 }
 
 #[test]
-fn reliable_items_in_a_lost_batch_are_retransmitted_acked_and_delivered_once() {
+fn reliable_types_never_wait() {
     enable();
     let clock = Arc::new(AtomicU64::new(1_000));
     let (a, b) = pair(&clock, 192);
     let mut log = Vec::new();
-    for i in 0..6 {
-        send(&a, unordered_ty(), T0 + i * 10, i as f32);
-        send(&a, data_ty(), T0 + i * 10 + 5, i as f32);
+    send(&a, data_ty(), T0, 1.0);
+    for i in 0..3 {
+        send(&a, unordered_ty(), T0 + 1 + i, i as f32);
     }
-    // The whole first batch is lost on the wire.
-    a.router.process_all_queues().unwrap();
-    assert!(
-        a.router.side_batch_pending(a.side) >= 2,
-        "reliable items joined"
-    );
-    clock.fetch_add(60, Ordering::Relaxed);
-    a.router.process_all_queues().unwrap();
-    let lost: Vec<Vec<u8>> = a.out.lock().unwrap().drain(..).collect();
-    assert!(lost.iter().any(|f| is_batch(f)));
-    for _ in 0..30 {
-        clock.fetch_add(100, Ordering::Relaxed);
-        pump(&a, &b, &mut log);
-    }
+    pump(&a, &b, &mut log);
     let mut got = received(&b, unordered_ty());
     got.sort_unstable();
+    assert_eq!(got, vec![T0 + 1, T0 + 2, T0 + 3], "sent at once");
     assert_eq!(
-        got,
-        (0..6).map(|i| T0 + i * 10).collect::<Vec<_>>(),
-        "every reliable item exactly once"
-    );
-    let st = a.router.state.lock();
-    assert!(
-        st.reliable_tx
-            .get(&(a.side, unordered_ty().as_u32()))
-            .is_none_or(|s| s.sent.is_empty()),
-        "every item acked"
+        a.router.side_batch_pending(a.side),
+        1,
+        "only the data waits"
     );
 }
 
@@ -334,9 +357,9 @@ fn duplicate_batches_are_suppressed_per_item() {
 fn a_refused_batch_stays_pending_until_the_side_takes_it() {
     enable();
     let clock = Arc::new(AtomicU64::new(1_000));
-    let refuse = Arc::new(AtomicBool::new(false));
+    let refuse = Arc::new(AtomicU8::new(0));
     let a = node("BR_RA", &clock, 192, refuse.clone());
-    let b = node("BR_RB", &clock, 192, Arc::new(AtomicBool::new(false)));
+    let b = node("BR_RB", &clock, 192, Arc::new(AtomicU8::new(0)));
     let mut log = Vec::new();
     for _ in 0..3 {
         a.router.announce_discovery().unwrap();
@@ -349,91 +372,303 @@ fn a_refused_batch_stays_pending_until_the_side_takes_it() {
     send(&a, data_ty(), T0, 1.0);
     send(&a, data_ty(), T0 + 1, 2.0);
     a.router.process_all_queues().unwrap();
-    refuse.store(true, Ordering::Relaxed);
+    refuse.store(1, Ordering::Relaxed);
     clock.fetch_add(60, Ordering::Relaxed);
     a.router.process_all_queues().unwrap();
     assert_eq!(a.router.side_batch_pending(a.side), 2, "kept after refusal");
-    refuse.store(false, Ordering::Relaxed);
+    refuse.store(0, Ordering::Relaxed);
     pump(&a, &b, &mut log);
     assert_eq!(received(&b, data_ty()), vec![T0, T0 + 1]);
+}
+
+/// A -> R (two sides) -> B; every hop negotiates batching.
+struct Chain {
+    a: Node,
+    b: Node,
+    relay: Router,
+    ra: RouterSideId,
+    rb: RouterSideId,
+    to_a: Wire,
+    to_b: Wire,
+    /// Every frame the relay sent B.
+    b_in: Vec<Vec<u8>>,
+}
+
+impl Chain {
+    fn new(clock: &Arc<AtomicU64>) -> Self {
+        let a = node("BR_XA", clock, 192, Arc::new(AtomicU8::new(0)));
+        let b = node("BR_XB", clock, 192, Arc::new(AtomicU8::new(0)));
+        let c = clock.clone();
+        let relay = Router::new_with_clock(
+            RouterConfig::new([]).with_sender("BR_XR"),
+            Box::new(move || c.load(Ordering::Relaxed)),
+        );
+        let to_a: Wire = Arc::new(Mutex::new(VecDeque::new()));
+        let to_b: Wire = Arc::new(Mutex::new(VecDeque::new()));
+        let (ta, tb) = (to_a.clone(), to_b.clone());
+        let mut opts = RouterSideOptions::default().with_point_to_point();
+        opts.max_frame_bytes = 192;
+        let ra = relay.add_side_packed_with_options(
+            "a",
+            move |f| {
+                ta.lock().unwrap().push_back(f.to_vec());
+                Ok(())
+            },
+            opts.clone(),
+        );
+        let rb = relay.add_side_packed_with_options(
+            "b",
+            move |f| {
+                tb.lock().unwrap().push_back(f.to_vec());
+                Ok(())
+            },
+            opts,
+        );
+        let mut chain = Self {
+            a,
+            b,
+            relay,
+            ra,
+            rb,
+            to_a,
+            to_b,
+            b_in: Vec::new(),
+        };
+        for _ in 0..4 {
+            chain.a.router.announce_discovery().unwrap();
+            chain.b.router.announce_discovery().unwrap();
+            chain.relay.announce_discovery().unwrap();
+            chain.run(clock, 100);
+        }
+        chain.b_in.clear();
+        chain
+    }
+
+    /// Move frames until quiet, then advance the clock by `step`.
+    fn run(&mut self, clock: &Arc<AtomicU64>, step: u64) {
+        for _ in 0..32 {
+            for f in self.a.out.lock().unwrap().drain(..).collect::<Vec<_>>() {
+                let _ = self.relay.rx_packed_from_side(&f, self.ra);
+            }
+            for f in self.b.out.lock().unwrap().drain(..).collect::<Vec<_>>() {
+                let _ = self.relay.rx_packed_from_side(&f, self.rb);
+            }
+            self.relay.process_all_queues().unwrap();
+            for f in self.to_a.lock().unwrap().drain(..).collect::<Vec<_>>() {
+                let _ = self.a.router.rx_packed_from_side(&f, self.a.side);
+            }
+            for f in self.to_b.lock().unwrap().drain(..).collect::<Vec<_>>() {
+                self.b_in.push(f.clone());
+                let _ = self.b.router.rx_packed_from_side(&f, self.b.side);
+            }
+            self.a.router.process_all_queues().unwrap();
+            self.b.router.process_all_queues().unwrap();
+        }
+        clock.fetch_add(step, Ordering::Relaxed);
+    }
 }
 
 #[test]
 fn a_relay_unpacks_and_batches_again_per_side() {
     enable();
-    // A -> R (two sides) -> B; every hop negotiates batching.
     let clock = Arc::new(AtomicU64::new(1_000));
-    let a = node("BR_XA", &clock, 192, Arc::new(AtomicBool::new(false)));
-    let b = node("BR_XB", &clock, 192, Arc::new(AtomicBool::new(false)));
-    let c = clock.clone();
-    let relay = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("BR_XR"),
-        Box::new(move || c.load(Ordering::Relaxed)),
-    );
-    let to_a: Wire = Arc::new(Mutex::new(VecDeque::new()));
-    let to_b: Wire = Arc::new(Mutex::new(VecDeque::new()));
-    let (ta, tb) = (to_a.clone(), to_b.clone());
-    let mut opts = RouterSideOptions::default().with_point_to_point();
-    opts.max_frame_bytes = 192;
-    let ra = relay.add_side_packed_with_options(
-        "a",
-        move |f| {
-            ta.lock().unwrap().push_back(f.to_vec());
-            Ok(())
-        },
-        opts.clone(),
-    );
-    let rb = relay.add_side_packed_with_options(
-        "b",
-        move |f| {
-            tb.lock().unwrap().push_back(f.to_vec());
-            Ok(())
-        },
-        opts,
-    );
-    let mut b_in = Vec::new();
-    let run = |clock_step: u64, b_in: &mut Vec<Vec<u8>>| {
-        for _ in 0..32 {
-            for f in a.out.lock().unwrap().drain(..).collect::<Vec<_>>() {
-                let _ = relay.rx_packed_from_side(&f, ra);
-            }
-            for f in b.out.lock().unwrap().drain(..).collect::<Vec<_>>() {
-                let _ = relay.rx_packed_from_side(&f, rb);
-            }
-            relay.process_all_queues().unwrap();
-            for f in to_a.lock().unwrap().drain(..).collect::<Vec<_>>() {
-                let _ = a.router.rx_packed_from_side(&f, a.side);
-            }
-            for f in to_b.lock().unwrap().drain(..).collect::<Vec<_>>() {
-                b_in.push(f.clone());
-                let _ = b.router.rx_packed_from_side(&f, b.side);
-            }
-            a.router.process_all_queues().unwrap();
-            b.router.process_all_queues().unwrap();
-        }
-        clock.fetch_add(clock_step, Ordering::Relaxed);
-    };
-    for _ in 0..4 {
-        a.router.announce_discovery().unwrap();
-        b.router.announce_discovery().unwrap();
-        relay.announce_discovery().unwrap();
-        run(100, &mut b_in);
-    }
-    b_in.clear();
+    let mut chain = Chain::new(&clock);
     for i in 0..5 {
-        send(&a, data_ty(), T0 + i * 10, i as f32);
+        send(&chain.a, data_ty(), T0 + i * 10, i as f32);
     }
     for _ in 0..4 {
-        run(60, &mut b_in);
+        chain.run(&clock, 60);
     }
     assert_eq!(
-        received(&b, data_ty()),
+        received(&chain.b, data_ty()),
         (0..5).map(|i| T0 + i * 10).collect::<Vec<_>>()
     );
     assert!(
-        b_in.iter().any(|f| is_batch(f)),
+        chain.b_in.iter().any(|f| is_batch(f)),
         "the relay batched its egress too"
     );
+}
+
+/// ABORT-shaped traffic never waits, on the sender or on a relay, though
+/// no application called `set_type_scheduling_class` for it.
+#[test]
+fn fault_types_never_wait_even_without_a_scheduling_class() {
+    enable();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let (a, b) = pair(&clock, 192);
+    let mut log = Vec::new();
+    send(&a, data_ty(), T0, 1.0);
+    send(&a, fault_ty(), T0 + 1, 1.0);
+    send(&a, fault_plain_ty(), T0 + 2, 1.0);
+    pump(&a, &b, &mut log);
+    assert_eq!(received(&b, fault_ty()), vec![T0 + 1]);
+    assert_eq!(received(&b, fault_plain_ty()), vec![T0 + 2]);
+    assert_eq!(
+        a.router.side_batch_pending(a.side),
+        1,
+        "only the data waits"
+    );
+
+    let mut chain = Chain::new(&clock);
+    // The relay holds a data batch for B when the faults pass through it.
+    // A batches it first; once A's delay passes the relay holds it.
+    send(&chain.a, data_ty(), T0 + 10, 1.0);
+    chain.run(&clock, 60);
+    chain.run(&clock, 0);
+    assert_eq!(chain.relay.side_batch_pending(chain.rb), 1);
+    send(&chain.a, fault_ty(), T0 + 11, 1.0);
+    send(&chain.a, fault_plain_ty(), T0 + 12, 1.0);
+    chain.run(&clock, 0);
+    assert_eq!(received(&chain.b, fault_ty()), vec![T0 + 11]);
+    assert_eq!(received(&chain.b, fault_plain_ty()), vec![T0 + 12]);
+    assert!(
+        received(&chain.b, data_ty()).is_empty(),
+        "the data still waits"
+    );
+}
+
+#[test]
+fn a_due_batch_leaves_after_the_queued_commands() {
+    enable();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let (a, b) = pair(&clock, 192);
+    let mut log = Vec::new();
+    send(&a, data_ty(), T0, 1.0);
+    send(&a, data_ty(), T0 + 1, 2.0);
+    pump(&a, &b, &mut log);
+    assert_eq!(a.router.side_batch_pending(a.side), 2);
+    clock.fetch_add(60, Ordering::Relaxed);
+    // The batch is due and a command waits in the queue: the command first.
+    send(&a, command_ty(), T0 + 2, 7.0);
+    a.router.process_all_queues().unwrap();
+    let frames: Vec<Vec<u8>> = a.out.lock().unwrap().drain(..).collect();
+    assert!(frames.len() >= 2, "{} frames", frames.len());
+    assert!(!is_batch(&frames[0]), "the command leaves first");
+    assert!(is_batch(frames.last().unwrap()), "then the batch");
+}
+
+/// An addressed frame of a small byte type is boosted past the bypass
+/// line; broadcast frames of that type wait in the batch. The boosted
+/// frame sends the batch first, so the type's frames keep their order.
+#[test]
+fn a_frame_skipping_the_batch_sends_its_type_first() {
+    enable();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let (a, b) = pair(&clock, 192);
+    let mut log = Vec::new();
+    send(&a, small_ty(), T0, 1.0);
+    send(&a, small_ty(), T0 + 1, 2.0);
+    pump(&a, &b, &mut log);
+    assert_eq!(a.router.side_batch_pending(a.side), 2);
+    let pkt = crate::packet::Packet::new(
+        small_ty(),
+        &[DataEndpoint::named("RADIO")],
+        "BR_A",
+        T0 + 2,
+        Arc::<[u8]>::from([3u8; 4]),
+    )
+    .unwrap();
+    let pkt = a
+        .router
+        .prepare_targeted_packet(pkt, &["BR_B"])
+        .unwrap()
+        .into_packet();
+    a.router.tx_queue(pkt).unwrap();
+    pump(&a, &b, &mut log);
+    assert_eq!(received(&b, small_ty()), vec![T0, T0 + 1, T0 + 2]);
+    assert_eq!(a.router.side_batch_pending(a.side), 0);
+}
+
+#[test]
+fn a_batch_the_side_fails_for_good_is_dropped_and_counted() {
+    enable();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let refuse = Arc::new(AtomicU8::new(0));
+    let a = node("BR_FA", &clock, 192, refuse.clone());
+    let b = node("BR_FB", &clock, 192, Arc::new(AtomicU8::new(0)));
+    let mut log = Vec::new();
+    for _ in 0..3 {
+        a.router.announce_discovery().unwrap();
+        b.router.announce_discovery().unwrap();
+        pump(&a, &b, &mut log);
+        clock.fetch_add(100, Ordering::Relaxed);
+        pump(&a, &b, &mut log);
+    }
+    send(&a, data_ty(), T0, 1.0);
+    send(&a, data_ty(), T0 + 1, 2.0);
+    a.router.process_all_queues().unwrap();
+    assert_eq!(a.router.side_batch_pending(a.side), 2);
+    let failures = a.router.state.lock().total_handler_failures;
+    refuse.store(2, Ordering::Relaxed);
+    clock.fetch_add(60, Ordering::Relaxed);
+    a.router.process_all_queues().unwrap();
+    assert_eq!(a.router.side_batch_pending(a.side), 0, "not kept forever");
+    assert!(a.router.state.lock().total_handler_failures >= failures + 2);
+    // The side works again: new data goes through.
+    refuse.store(0, Ordering::Relaxed);
+    send(&a, data_ty(), T0 + 2, 3.0);
+    a.router.process_all_queues().unwrap();
+    clock.fetch_add(60, Ordering::Relaxed);
+    pump(&a, &b, &mut log);
+    assert_eq!(received(&b, data_ty()), vec![T0 + 2]);
+}
+
+/// The node table is not negotiated: a batch using it is undecodable for a
+/// peer whose table differs, so the router's batches never use it.
+#[test]
+fn router_batches_never_use_the_node_table() {
+    enable();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let (a, b) = pair(&clock, 192);
+    let mut log = Vec::new();
+    // The table every SEDS build shares (as the compact-bundle tests set
+    // it, so tests sharing a process see the same one); never cleared.
+    static NODES: [&str; 9] = ["GS", "RRLS", "RF", "FC", "PB", "AB", "VB", "GB", "DAQ"];
+    crate::wire_bundle::set_node_table(&NODES);
+    for i in 0..3 {
+        send(&a, data_ty(), T0 + i, i as f32);
+    }
+    a.router.process_all_queues().unwrap();
+    a.router.flush_side_batches();
+    let frames: Vec<Vec<u8>> = a.out.lock().unwrap().iter().cloned().collect();
+    let batch = frames.iter().find(|f| is_batch(f)).unwrap();
+    assert_eq!(
+        batch[1] & crate::wire_bundle::batch::BATCH_TABLE,
+        0,
+        "no node table"
+    );
+    pump(&a, &b, &mut log);
+    assert_eq!(received(&b, data_ty()), vec![T0, T0 + 1, T0 + 2]);
+}
+
+#[test]
+fn the_next_batch_deadline_tells_a_loop_how_long_it_may_sleep() {
+    enable();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let (a, _b) = pair(&clock, 192);
+    assert_eq!(a.router.next_batch_deadline_ms(), None);
+    send(&a, data_ty(), T0, 1.0);
+    a.router.process_all_queues().unwrap();
+    assert_eq!(a.router.next_batch_deadline_ms(), Some(50));
+    clock.fetch_add(20, Ordering::Relaxed);
+    assert_eq!(a.router.next_batch_deadline_ms(), Some(30));
+    clock.fetch_add(40, Ordering::Relaxed);
+    assert_eq!(a.router.next_batch_deadline_ms(), Some(0));
+    a.router.process_all_queues().unwrap();
+    assert_eq!(a.router.next_batch_deadline_ms(), None);
+}
+
+#[test]
+fn removing_a_side_forgets_its_batch() {
+    enable();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let (a, _b) = pair(&clock, 192);
+    send(&a, data_ty(), T0, 1.0);
+    a.router.process_all_queues().unwrap();
+    assert_eq!(a.router.side_batch_pending(a.side), 1);
+    a.router.remove_side(a.side).unwrap();
+    assert!(!a.router.batch_pending.load(Ordering::Relaxed));
+    assert_eq!(a.router.next_batch_deadline_ms(), None);
 }
 
 #[test]
@@ -442,7 +677,7 @@ fn peers_without_the_capability_get_single_frames() {
     // A peer that does not advertise BATCH_DELTA: frames go out alone.
     use crate::discovery;
     let clock = Arc::new(AtomicU64::new(1_000));
-    let a = node("BR_NA", &clock, 192, Arc::new(AtomicBool::new(false)));
+    let a = node("BR_NA", &clock, 192, Arc::new(AtomicU8::new(0)));
     let mut caps = RouterSideOptions::default().link_capabilities();
     caps.flags &= !(discovery::LINK_CAPABILITY_BATCH_DELTA
         | discovery::LINK_CAPABILITY_BATCH_LZ
@@ -475,4 +710,25 @@ fn peers_without_the_capability_get_single_frames() {
     assert_eq!(a.router.side_batch_pending(a.side), 0);
     let frames: Vec<Vec<u8>> = a.out.lock().unwrap().drain(..).collect();
     assert!(frames.len() >= 3 && frames.iter().all(|f| !is_batch(f)));
+}
+
+/// Peers can change while a batch waits: with no live peer that takes
+/// batches at departure, the waiting frames go out one by one.
+#[test]
+fn a_batch_whose_peers_went_away_leaves_as_single_frames() {
+    enable();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let (a, _b) = pair(&clock, 192);
+    send(&a, data_ty(), T0, 1.0);
+    send(&a, data_ty(), T0 + 1, 2.0);
+    a.router.process_all_queues().unwrap();
+    assert_eq!(a.router.side_batch_pending(a.side), 2);
+    a.out.lock().unwrap().clear();
+    // B falls silent for an hour.
+    clock.fetch_add(3_600_000, Ordering::Relaxed);
+    a.router.flush_side_batches();
+    let frames: Vec<Vec<u8>> = a.out.lock().unwrap().drain(..).collect();
+    assert_eq!(frames.len(), 2);
+    assert!(frames.iter().all(|f| !is_batch(f)));
+    assert_eq!(a.router.side_batch_pending(a.side), 0);
 }

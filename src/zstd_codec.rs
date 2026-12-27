@@ -14,6 +14,15 @@
 //! then say what this node can really do: decoding is advertised only when
 //! a decoder context exists, and this node compresses only with an encoder
 //! context. Hosts (`std`) without a workspace keep the one-shot calls.
+//!
+//! Locking: each context sits behind a [`crate::lock::RouterMutex`], which
+//! on embedded targets is the application's `telemetry_lock` /
+//! `telemetry_unlock`. zstd runs with that lock held, for as long as one
+//! (de)compression takes, so SEDSnet must not be entered from an interrupt
+//! handler that can preempt a holder of the lock (the router's ISR entry
+//! points only queue bytes and never run zstd). After
+//! [`release_zstd_workspace`] an embedded node no longer advertises zstd
+//! decoding; peers learn it from its next discovery announcement.
 
 #[cfg(feature = "zstd-workspace")]
 pub use workspace::*;

@@ -136,6 +136,8 @@ impl Router {
                     );
                     return Ok(());
                 }
+                #[cfg(feature = "batch-delta")]
+                self.batch_before_direct(admission, packed, ty)?;
                 let frames = self.encode_side_transport_frames(side, opts, send_bytes)?;
                 let PackedFrameOutcome {
                     result,
@@ -287,6 +289,8 @@ impl Router {
                     );
                     return Ok(());
                 }
+                #[cfg(feature = "batch-delta")]
+                self.batch_before_direct(admission, packed, ty)?;
                 let frames = self.encode_side_transport_frames(side, opts, owned)?;
                 let PackedFrameOutcome {
                     result,

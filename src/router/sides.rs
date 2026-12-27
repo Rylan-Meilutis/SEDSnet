@@ -239,7 +239,13 @@ impl Router {
             st.side_transport.remove(&side);
             self.fec_side_removed(&mut st, side);
             #[cfg(feature = "batch-delta")]
-            st.batch_tx.remove(&side);
+            {
+                st.batch_tx.remove(&side);
+                self.batch_pending.store(
+                    !st.batch_tx.is_empty(),
+                    core::sync::atomic::Ordering::Relaxed,
+                );
+            }
             st.reliable_return_routes.retain(|_, route| {
                 if route.side != side {
                     return true;

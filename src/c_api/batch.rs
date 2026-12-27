@@ -24,6 +24,21 @@ pub extern "C" fn seds_router_side_batch_pending(r: *mut SedsRouter, side_id: u3
     i32::try_from(n).unwrap_or(i32::MAX)
 }
 
+/// Milliseconds until the next waiting batch is due (0 when one is due
+/// now), -1 when no batch waits, or another negative status. A service loop
+/// may sleep this long before its next `seds_router_process_*` call.
+#[cfg(feature = "batch-delta")]
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_router_next_batch_deadline_ms(r: *mut SedsRouter) -> i64 {
+    if r.is_null() {
+        return i64::from(status_from_err(TelemetryError::BadArg));
+    }
+    match unsafe { &(*r).inner }.next_batch_deadline_ms() {
+        Some(ms) => i64::try_from(ms).unwrap_or(i64::MAX),
+        None => -1,
+    }
+}
+
 #[cfg(feature = "zstd-workspace")]
 fn workspace_config(
     decode: bool,

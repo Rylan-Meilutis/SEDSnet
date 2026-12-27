@@ -100,7 +100,7 @@ pub fn decompress(input: &[u8], raw_len: usize, out: &mut Vec<u8>) -> Option<()>
         off += 1;
         let lit = ext(&mut off, usize::from(token >> 4))?;
         let end = off.checked_add(lit)?;
-        if out.len() + lit > raw_len {
+        if out.len().checked_add(lit)? > raw_len {
             return None;
         }
         out.extend_from_slice(input.get(off..end)?);
@@ -113,7 +113,7 @@ pub fn decompress(input: &[u8], raw_len: usize, out: &mut Vec<u8>) -> Option<()>
                 .ok()?
                 .checked_add(1)?;
         let len = ext(&mut off, usize::from(token & 0x0F))?.checked_add(MIN_MATCH)?;
-        if dist > out.len() || out.len() + len > raw_len {
+        if dist > out.len() || out.len().checked_add(len)? > raw_len {
             return None;
         }
         let from = out.len() - dist;
@@ -186,5 +186,34 @@ mod tests {
         assert!(decompress(&[0x10, b'a', 5], 5, &mut d).is_none());
         // Trailing bytes.
         assert!(decompress(&[0x10, b'a', 0], 1, &mut d).is_none());
+    }
+
+    #[test]
+    fn huge_lengths_are_refused_without_overflow() {
+        fn uleb(mut v: u64, out: &mut Vec<u8>) {
+            loop {
+                let b = (v & 0x7F) as u8;
+                v >>= 7;
+                if v == 0 {
+                    out.push(b);
+                    return;
+                }
+                out.push(b | 0x80);
+            }
+        }
+        // One literal and a 100-byte match grow the output past the input
+        // offset; then a literal length near usize::MAX, and a match length
+        // near it.
+        let mut lit = vec![0x1F, b'a', 0];
+        uleb((100 - MIN_MATCH - 15) as u64, &mut lit);
+        let mut mat = lit.clone();
+        lit.push(0xF0);
+        uleb(usize::MAX as u64 - 50 - 15, &mut lit);
+        let mut d = Vec::new();
+        assert!(decompress(&lit, 1000, &mut d).is_none());
+        mat.push(0x0F);
+        mat.push(0);
+        uleb(usize::MAX as u64 - MIN_MATCH as u64 - 15 - 50, &mut mat);
+        assert!(decompress(&mat, 1000, &mut d).is_none());
     }
 }

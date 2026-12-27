@@ -5,29 +5,36 @@
 //! side's pending batch instead of going out alone. The batch goes out when
 //! the next frame would not fit (`batch_max_bytes`, the side's
 //! `max_frame_bytes`, 64 items), when its oldest frame has waited
-//! `batch_max_delay_ms`, or when the application calls
-//! [`Router::flush_side_batches`]. A batch of one frame goes out as that
-//! frame, through the side's usual encoding.
+//! `batch_max_delay_ms` (after the queued frames of the same service pass),
+//! or when the application calls [`Router::flush_side_batches`]. A batch of
+//! one frame goes out as that frame, through the side's usual encoding.
 //!
-//! Never batched, so never delayed: frames at or above
-//! `batch_bypass_priority` (acks, discovery, time sync, urgent types such as
-//! ABORT, and commands with a high schema priority), frames of ordered
-//! reliable types, frames of a latest-value turn, sealed frames and frames
-//! too large for a batch. Those
-//! go out at once; the pending batch keeps waiting, except that a frame of a
-//! batched type that cannot join flushes the batch first so that its type's
-//! order is kept.
+//! Never batched, so never delayed, whatever the application configured:
+//! frames of reliable types (ordered or unordered), frames of `Error`-class
+//! types or of a type named `ABORT`, frames of urgent types
+//! ([`crate::set_type_scheduling_class`]), frames at or above
+//! `batch_bypass_priority` (acks, discovery, time sync, commands with a high
+//! schema priority), frames of a latest-value turn, sealed frames and frames
+//! too large for a batch. Those go out at once; the pending batch keeps
+//! waiting, except that a frame whose type already waits in the batch
+//! flushes the batch first, so a type's frames keep their order.
 //!
-//! Every item stays a complete canonical frame: hop sequences, acks,
-//! retransmissions and duplicate suppression work per item exactly as for
-//! frames sent alone. A relay unpacks a received batch into its frames and
-//! batches again on each egress side under that side's negotiation.
+//! Items stay complete canonical frames, so a receiver's duplicate
+//! suppression works per item. A relay unpacks a received batch into its
+//! frames and batches again on each egress side under that side's
+//! negotiation. Batches never use the node table, which is not negotiated.
+//! A router dropped with batches pending drops them: call
+//! [`Router::flush_side_batches`] before shutting down.
 
 use super::*;
 use crate::wire_bundle::batch::{
     BatchOptions, BatchWriter, MAX_BATCH_ITEMS, MAX_BATCH_RAW, OuterCodec,
 };
 use core::sync::atomic::Ordering;
+
+/// The refusal a frame gets when it must wait for a batch the side has not
+/// taken yet: transient, so the frame is retried like any refused frame.
+const BATCH_BUSY: TelemetryError = TelemetryError::Io("side tx busy");
 
 /// Smallest useful room left for one more item; below it a batch goes out
 /// without waiting for its delay.
@@ -38,13 +45,54 @@ pub(super) struct PendingBatch {
     writer: BatchWriter,
     /// When the oldest item joined.
     first_ms: u64,
-    /// The first item and its type, sent alone when nothing else joined.
-    single: Option<(crate::SharedBytes, DataType)>,
+    /// The items in order, sent alone when only one joined or when the
+    /// side's peers no longer take batches.
+    frames: Vec<(crate::SharedBytes, DataType)>,
     /// Highest item priority, handed to priority-aware side callbacks.
     priority: u8,
     budget: usize,
-    lz: bool,
-    zstd: bool,
+}
+
+impl PendingBatch {
+    fn new(budget: usize, now: u64) -> Self {
+        Self {
+            writer: BatchWriter::new(BatchOptions {
+                codec: OuterCodec::None,
+                group_crc: false,
+                max_raw_bytes: budget,
+                // The node table is not negotiated between peers.
+                node_table: false,
+            }),
+            first_ms: now,
+            frames: Vec::new(),
+            priority: 0,
+            budget,
+        }
+    }
+
+    /// The items from `from` on, as a batch of their own.
+    fn rest(&self, from: usize) -> Self {
+        let mut rest = Self::new(self.budget, self.first_ms);
+        rest.priority = self.priority;
+        for (frame, ty) in &self.frames[from..] {
+            // Items of a batch that fitted fit again; one that does not is
+            // still sent alone from `frames`.
+            let _ = rest.writer.try_push(frame);
+            rest.frames.push((frame.clone(), *ty));
+        }
+        rest
+    }
+}
+
+/// A type whose frames never wait in a batch, whatever the configuration:
+/// reliable types (their acks, retransmission timers and round-trip samples
+/// assume the frame left when it was offered), safety types by schema
+/// (`Error` class, `ABORT`) and urgent types.
+#[inline]
+pub(super) fn batch_exempt_type(ty: DataType) -> bool {
+    crate::is_reliable_type(ty)
+        || crate::type_is_urgent(ty)
+        || crate::config::message_is_safety_class(ty)
 }
 
 /// Which outer codecs every live peer of a side decodes, or `None` when
@@ -86,9 +134,9 @@ fn batch_budget(opts: &RouterSideOptions) -> usize {
 
 impl Router {
     /// Whether a frame of `priority` bound for this side may wait in its
-    /// batch: batching is on, the frame is not a bypass frame, and every
-    /// live peer of the side decodes batches (or a batch already waits).
-    /// Cheap; decided before the frame is encoded for the side.
+    /// batch: batching is on, neither the frame nor its type is exempt, and
+    /// every live peer of the side decodes batches (or a batch already
+    /// waits). Cheap; decided before the frame is encoded for the side.
     pub(super) fn batch_wanted(
         &self,
         admission: &SideTxAdmission<'_>,
@@ -98,9 +146,7 @@ impl Router {
     ) -> bool {
         if crate::config::runtime_batch_max_delay_ms() == 0
             || u32::from(priority) >= crate::config::runtime_batch_bypass_priority()
-            // Ordered streams (commands among them) never wait: their
-            // order and pacing stay exactly as without batching.
-            || matches!(reliable_mode(ty), crate::ReliableMode::Ordered)
+            || batch_exempt_type(ty)
         {
             return false;
         }
@@ -118,6 +164,44 @@ impl Router {
             || batch_link_locked(&st, admission.side, self.clock.now_ms()).is_some()
     }
 
+    /// Before a frame that does not join goes out alone: when frames of its
+    /// type wait in the side's batch, send the batch first, so the type's
+    /// frames keep their order (a per-frame priority boost or a
+    /// latest-value turn can make one frame of a batched type skip the
+    /// batch). A batch the side refuses makes the frame wait too.
+    #[inline]
+    pub(super) fn batch_before_direct(
+        &self,
+        admission: &SideTxAdmission<'_>,
+        handler: &RouterTxHandlerFn,
+        ty: DataType,
+    ) -> TelemetryResult<()> {
+        if !self.batch_pending.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        self.batch_flush_for_type(admission, handler, ty)
+    }
+
+    #[inline(never)]
+    fn batch_flush_for_type(
+        &self,
+        admission: &SideTxAdmission<'_>,
+        handler: &RouterTxHandlerFn,
+        ty: DataType,
+    ) -> TelemetryResult<()> {
+        let waiting = self
+            .state
+            .lock()
+            .batch_tx
+            .get(&admission.side)
+            .is_some_and(|p| p.frames.iter().any(|(_, t)| *t == ty));
+        if waiting {
+            self.batch_flush_side(admission, handler)
+                .map_err(|_| BATCH_BUSY)?;
+        }
+        Ok(())
+    }
+
     /// Put a canonical frame in its side's batch when it can join, else
     /// send it as usual: the outcome of either.
     pub(super) fn batch_or_offer(
@@ -128,32 +212,15 @@ impl Router {
         offer: PackedFrameOffer,
         admitted: &mut bool,
     ) -> PackedFrameOutcome {
-        self.batch_or_offer_flagged(admission, handler, frame, offer, admitted)
-            .0
-    }
-
-    /// [`Self::batch_or_offer`], also telling whether the frame joined a
-    /// batch (it then leaves up to `batch_max_delay_ms` later).
-    pub(super) fn batch_or_offer_flagged(
-        &self,
-        admission: &SideTxAdmission<'_>,
-        handler: &RouterTxHandlerFn,
-        frame: crate::SharedBytes,
-        offer: PackedFrameOffer,
-        admitted: &mut bool,
-    ) -> (PackedFrameOutcome, bool) {
         let len = frame.len();
-        let outcome = match self.batch_offer(admission, handler, &frame, offer.ty, offer.priority) {
+        match self.batch_offer(admission, handler, &frame, offer.ty, offer.priority) {
             Ok(true) => {
                 *admitted = true;
-                return (
-                    PackedFrameOutcome {
-                        result: Ok(()),
-                        attempts_total: 1,
-                        sent_bytes: len,
-                    },
-                    true,
-                );
+                PackedFrameOutcome {
+                    result: Ok(()),
+                    attempts_total: 1,
+                    sent_bytes: len,
+                }
             }
             Ok(false) => {
                 match self.encode_side_transport_frames(
@@ -176,14 +243,13 @@ impl Router {
                 attempts_total: 0,
                 sent_bytes: 0,
             },
-        };
-        (outcome, false)
+        }
     }
 
     /// Offer a canonical frame to `side`'s batch. `Ok(true)`: it joined (it
     /// counts as handed to the side). `Ok(false)`: send it as usual now.
-    /// An error is the side callback's refusal while flushing; the frame
-    /// was not taken and the caller retries it like any refused frame.
+    /// An error is transient: the batch ahead of the frame was refused, the
+    /// frame was not taken and the caller retries it like any refused frame.
     fn batch_offer(
         &self,
         admission: &SideTxAdmission<'_>,
@@ -203,35 +269,25 @@ impl Router {
         for _ in 0..2 {
             let now = self.clock.now_ms();
             let mut st = self.state.lock();
-            let Some((lz, zstd)) = batch_link_locked(&st, side, now) else {
+            if batch_link_locked(&st, side, now).is_none() {
                 let pending = st.batch_tx.contains_key(&side);
                 drop(st);
                 if pending {
-                    self.batch_flush_side(admission, handler)?;
+                    self.batch_flush_side(admission, handler)
+                        .map_err(|_| BATCH_BUSY)?;
                 }
                 return Ok(false);
-            };
-            let pending = st.batch_tx.entry(side).or_insert_with(|| PendingBatch {
-                writer: BatchWriter::new(BatchOptions {
-                    codec: OuterCodec::None,
-                    group_crc: false,
-                    max_raw_bytes: budget,
-                }),
-                first_ms: now,
-                single: None,
-                priority: 0,
-                budget,
-                lz,
-                zstd,
-            });
-            pending.lz = lz;
-            pending.zstd = zstd;
+            }
+            let pending = st
+                .batch_tx
+                .entry(side)
+                .or_insert_with(|| PendingBatch::new(budget, now));
             match pending.writer.try_push(frame) {
                 Ok(true) => {
-                    if pending.writer.count() == 1 {
+                    if pending.frames.is_empty() {
                         pending.first_ms = now;
-                        pending.single = Some((frame.clone(), ty));
                     }
+                    pending.frames.push((frame.clone(), ty));
                     pending.priority = pending.priority.max(priority);
                     let full = pending.writer.count() >= MAX_BATCH_ITEMS
                         || pending.writer.raw_len() + MIN_ITEM_ROOM > pending.budget;
@@ -251,7 +307,8 @@ impl Router {
                 }
                 Ok(false) => {
                     drop(st);
-                    self.batch_flush_side(admission, handler)?;
+                    self.batch_flush_side(admission, handler)
+                        .map_err(|_| BATCH_BUSY)?;
                 }
                 Err(_) => {
                     // Sealed or otherwise not batchable: keep its type's
@@ -262,7 +319,8 @@ impl Router {
                     }
                     drop(st);
                     if !empty {
-                        self.batch_flush_side(admission, handler)?;
+                        self.batch_flush_side(admission, handler)
+                            .map_err(|_| BATCH_BUSY)?;
                     }
                     return Ok(false);
                 }
@@ -271,7 +329,9 @@ impl Router {
         Ok(false)
     }
 
-    /// Send `side`'s pending batch now. A refusal keeps it pending.
+    /// Send `side`'s pending batch now. A transient refusal keeps what was
+    /// not sent pending; any other error drops the batch and counts a
+    /// handler failure per unsent item, as for frames sent alone.
     fn batch_flush_side(
         &self,
         admission: &SideTxAdmission<'_>,
@@ -282,31 +342,54 @@ impl Router {
             return Ok(());
         };
         let result = self.batch_send(admission, handler, &pending);
-        let mut st = self.state.lock();
-        if result.is_err() && !st.batch_tx.contains_key(&side) {
-            st.batch_tx.insert(side, pending);
+        if let Err((err, sent)) = &result {
+            if Self::is_transient_tx_error(err) {
+                let mut st = self.state.lock();
+                // A batch that formed meanwhile is newer: keep this one only
+                // when the slot is free.
+                st.batch_tx.entry(side).or_insert_with(|| {
+                    if *sent == 0 {
+                        pending
+                    } else {
+                        pending.rest(*sent)
+                    }
+                });
+            } else {
+                for (_, ty) in &pending.frames[*sent..] {
+                    self.note_side_tx_failure(side, *ty, 1);
+                }
+            }
         }
+        let st = self.state.lock();
         self.batch_pending
             .store(!st.batch_tx.is_empty(), Ordering::Relaxed);
-        result
+        drop(st);
+        result.map_err(|(err, _)| err)
     }
 
+    /// Send a batch: as one batch frame when every live peer still decodes
+    /// batches, else its items one by one. The error says how many items
+    /// left before it.
     fn batch_send(
         &self,
         admission: &SideTxAdmission<'_>,
         handler: &RouterTxHandlerFn,
         pending: &PendingBatch,
-    ) -> TelemetryResult<()> {
+    ) -> Result<(), (TelemetryError, usize)> {
         let side = admission.side;
-        let count = pending.writer.count();
-        if count == 1
-            && let Some((frame, ty)) = &pending.single
-        {
-            let frames =
-                self.encode_side_transport_frames(side, admission.opts.clone(), frame.clone())?;
-            let mut admitted = false;
-            return self
-                .offer_packed_side_frames(
+        let count = pending.frames.len();
+        // Peers can change while a batch waits: decide at departure.
+        let link = {
+            let st = self.state.lock();
+            batch_link_locked(&st, side, self.clock.now_ms())
+        };
+        let Some((lz, zstd)) = link.filter(|_| count > 1 && pending.writer.count() == count) else {
+            for (i, (frame, ty)) in pending.frames.iter().enumerate() {
+                let frames = self
+                    .encode_side_transport_frames(side, admission.opts.clone(), frame.clone())
+                    .map_err(|err| (err, i))?;
+                let mut admitted = false;
+                self.offer_packed_side_frames(
                     admission,
                     handler,
                     frames,
@@ -317,18 +400,24 @@ impl Router {
                     },
                     &mut admitted,
                 )
-                .result;
-        }
+                .result
+                .map_err(|err| (err, i))?;
+            }
+            return Ok(());
+        };
         let zstd_min = crate::config::runtime_batch_zstd_min_items();
-        let codec = if pending.zstd && zstd_min != 0 && count >= zstd_min {
+        let codec = if zstd && zstd_min != 0 && count >= zstd_min {
             OuterCodec::Zstd
-        } else if pending.lz {
+        } else if lz {
             OuterCodec::LzLite
         } else {
             OuterCodec::None
         };
-        let bytes = pending.writer.encode(codec).ok_or(TelemetryError::BadArg)?;
-        match self.retry_with_attempts(runtime_max_handler_retries(), &|| {
+        let bytes = pending
+            .writer
+            .encode(codec)
+            .ok_or((TelemetryError::BadArg, 0))?;
+        self.retry_with_attempts(runtime_max_handler_retries(), &|| {
             self.packed_handler_call(
                 side,
                 handler,
@@ -336,10 +425,9 @@ impl Router {
                 pending.priority,
                 EgressService::default(),
             )
-        }) {
-            Ok(_) => Ok(()),
-            Err((err, _)) => Err(err),
-        }
+        })
+        .map(|_| ())
+        .map_err(|(err, _)| (err, 0))
     }
 
     /// Send batches whose oldest frame has waited the configured delay
@@ -388,5 +476,22 @@ impl Router {
             .batch_tx
             .get(&side)
             .map_or(0, |p| p.writer.count())
+    }
+
+    /// Milliseconds until the next pending batch is due (0 when one is due
+    /// now), or `None` when no batch waits: how long a service loop may
+    /// sleep before its next `process_*` call without delaying a batch.
+    pub fn next_batch_deadline_ms(&self) -> Option<u64> {
+        if !self.batch_pending.load(Ordering::Relaxed) {
+            return None;
+        }
+        let now = self.clock.now_ms();
+        let delay = u64::from(crate::config::runtime_batch_max_delay_ms());
+        self.state
+            .lock()
+            .batch_tx
+            .values()
+            .map(|p| p.first_ms.saturating_add(delay).saturating_sub(now))
+            .min()
     }
 }

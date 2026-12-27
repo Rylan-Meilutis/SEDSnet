@@ -1192,6 +1192,11 @@ int32_t seds_compact_bundle_unpack(const uint8_t *bundle, size_t len, SedsTransm
 int32_t seds_router_flush_side_batches(SedsRouter *r);
 /* Frames waiting in a side's batch, or a negative status. */
 int32_t seds_router_side_batch_pending(SedsRouter *r, uint32_t side_id);
+/* Milliseconds until the next waiting batch is due (0 = due now), -1 when
+ * none waits, or another negative status: how long a service loop may sleep
+ * before its next seds_router_process_* call. Batches still waiting when the
+ * router is freed are dropped: flush first when shutting down. */
+int64_t seds_router_next_batch_deadline_ms(SedsRouter *r);
 #endif
 /* zstd contexts from SEDSnet's allocator (SEDSNET_ZSTD_WORKSPACE). Without
  * a decoder context the node neither decodes zstd nor advertises it; without
@@ -1203,7 +1208,10 @@ int32_t seds_zstd_workspace_sizes(bool decode, bool encode, uint32_t window_log,
                                   size_t *decoder_bytes, size_t *encoder_bytes);
 /* Reserve the contexts (replacing earlier ones). */
 int32_t seds_init_zstd_workspace(bool decode, bool encode, uint32_t window_log);
-/* Free them; the node stops advertising zstd decoding. */
+/* Free them; an embedded node stops advertising zstd decoding (peers learn
+ * it from the next discovery announcement). The contexts are guarded by
+ * telemetry_lock(): zstd runs with it held, so never call SEDSnet from an
+ * interrupt handler that can preempt a holder of that lock. */
 void seds_release_zstd_workspace(void);
 #endif
 /* Packet FEC (SEDSnet 9.0). A side sends r repair frames after every block

@@ -149,6 +149,7 @@ FEATURE_GATED = {
     "Relay.set_latest_value_side": "latest-value-egress",
     "Router.flush_side_batches": "batch-delta",
     "Router.side_batch_pending": "batch-delta",
+    "Router.next_batch_deadline_ms": "batch-delta",
     "init_zstd_workspace": "zstd-workspace",
     "release_zstd_workspace": "zstd-workspace",
     "zstd_workspace_sizes": "zstd-workspace",

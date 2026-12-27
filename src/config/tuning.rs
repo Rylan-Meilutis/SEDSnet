@@ -424,7 +424,26 @@ pub fn runtime_tuning_config() -> RuntimeTuningConfig {
 
 #[inline]
 pub fn runtime_batch_max_delay_ms() -> u32 {
+    #[cfg(all(test, feature = "std", feature = "batch-delta"))]
+    if let Some(ms) = TEST_BATCH_MAX_DELAY_MS.with(|v| v.get()) {
+        return ms;
+    }
     RUNTIME_BATCH_MAX_DELAY_MS.load(Ordering::Relaxed)
+}
+
+#[cfg(all(test, feature = "std", feature = "batch-delta"))]
+std::thread_local! {
+    /// A batching delay for the current test thread only, so a test that
+    /// turns batching on never changes the routers of tests running beside
+    /// it in the same process.
+    static TEST_BATCH_MAX_DELAY_MS: core::cell::Cell<Option<u32>> =
+        const { core::cell::Cell::new(None) };
+}
+
+/// Sets (or with `None` clears) the current test thread's batching delay.
+#[cfg(all(test, feature = "std", feature = "batch-delta"))]
+pub(crate) fn set_test_batch_max_delay_ms(ms: Option<u32>) {
+    TEST_BATCH_MAX_DELAY_MS.with(|v| v.set(ms));
 }
 
 #[inline]

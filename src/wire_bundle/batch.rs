@@ -69,6 +69,10 @@ const BFLAGS_KNOWN: u8 = BATCH_TABLE | BATCH_GROUP_CRC | CODEC_MASK;
 pub const MAX_BATCH_RAW: usize = 4096;
 /// Most frames in one batch.
 pub const MAX_BATCH_ITEMS: usize = MAX_BUNDLE_RECORDS;
+/// Most payload bytes, summed over its rebuilt frames, one batch carries.
+/// Repeated payloads cost a byte each in a batch: without this bound a
+/// 4 KiB batch could make a receiver rebuild a quarter of a megabyte.
+pub const MAX_BATCH_PAYLOAD: usize = 2 * MAX_BATCH_RAW;
 
 const D_TS_STEP: u8 = 0x01;
 const D_ORIGIN_NEXT: u8 = 0x02;
@@ -112,6 +116,10 @@ pub struct BatchOptions {
     pub group_crc: bool,
     /// Largest batch, before the outer codec, [`BatchWriter::try_push`] builds.
     pub max_raw_bytes: usize,
+    /// Use the node table ([`super::set_node_table`]) when one is set. The
+    /// table is not negotiated: a receiver whose table differs rejects the
+    /// batch, so the router's own batches never use it.
+    pub node_table: bool,
 }
 
 impl Default for BatchOptions {
@@ -120,6 +128,7 @@ impl Default for BatchOptions {
             codec: OuterCodec::None,
             group_crc: false,
             max_raw_bytes: MAX_BATCH_RAW,
+            node_table: true,
         }
     }
 }
@@ -310,6 +319,11 @@ pub struct BatchWriter {
     groups: Vec<Group>,
     count: usize,
     base_ts: u64,
+    /// Payload bytes of the frames pushed so far.
+    payload: usize,
+    /// Tests build over-bound batches to check the reader's bound.
+    #[cfg(test)]
+    unbounded: bool,
 }
 
 impl BatchWriter {
@@ -320,7 +334,21 @@ impl BatchWriter {
             groups: Vec::new(),
             count: 0,
             base_ts: 0,
+            payload: 0,
+            #[cfg(test)]
+            unbounded: false,
         }
+    }
+
+    /// A writer without the payload bound (tests of the reader's bound).
+    #[cfg(test)]
+    pub(crate) fn unbounded(mut self) -> Self {
+        self.unbounded = true;
+        self
+    }
+
+    fn table(&self) -> bool {
+        self.opts.node_table && !nodes().is_empty()
     }
 
     fn group_crc(&self) -> bool {
@@ -360,7 +388,7 @@ impl BatchWriter {
     }
 
     fn head_len(&self) -> usize {
-        2 + if nodes().is_empty() { 0 } else { 2 }
+        2 + if self.table() { 2 } else { 0 }
     }
 
     fn body_len(&self) -> usize {
@@ -376,7 +404,11 @@ impl BatchWriter {
     /// it would not fit.
     pub fn try_push(&mut self, frame: &[u8]) -> TelemetryResult<bool> {
         let c = super::parse_canonical(frame).ok_or(BAD)?;
-        if self.count == MAX_BATCH_ITEMS {
+        let payload = self.payload + c.payload.len();
+        let over = payload > MAX_BATCH_PAYLOAD;
+        #[cfg(test)]
+        let over = over && !self.unbounded;
+        if self.count == MAX_BATCH_ITEMS || over {
             return Ok(false);
         }
         let before = self.raw_len();
@@ -425,7 +457,7 @@ impl BatchWriter {
                 None => None,
             };
             let mut head = Vec::new();
-            write_fields(&c, true, prev.as_ref(), &mut head);
+            write_fields(&c, true, self.table(), prev.as_ref(), &mut head);
             let g = Group {
                 head,
                 head_frame: frame.to_vec(),
@@ -453,6 +485,7 @@ impl BatchWriter {
             self.groups.push(g);
         }
         self.count += 1;
+        self.payload = payload;
         Ok(true)
     }
 
@@ -485,7 +518,7 @@ impl BatchWriter {
                 put(&mut body, &crc32_bytes(&g.crcs).to_le_bytes());
             }
         }
-        let table = !nodes().is_empty();
+        let table = self.table();
         let mut bflags = if table { BATCH_TABLE } else { 0 } | if gc { BATCH_GROUP_CRC } else { 0 };
         let mut packed = Vec::new();
         match codec {
@@ -545,6 +578,7 @@ fn walk_items<'a>(
     n: usize,
     rebuild: bool,
     canonical: &mut Vec<u8>,
+    payload_total: &mut usize,
     emit: &mut dyn FnMut(&[u8]),
 ) -> Option<()> {
     let mut flags = head.flags;
@@ -651,6 +685,9 @@ fn walk_items<'a>(
             }
             _ => return None,
         }
+        *payload_total = payload_total
+            .checked_add(payload.len())
+            .filter(|t| *t <= MAX_BATCH_PAYLOAD)?;
         // ACK-only frames carry no payload; the rebuilt frame must parse
         // like any other.
         let f = Fields {
@@ -664,7 +701,7 @@ fn walk_items<'a>(
             ..*head
         };
         if rebuild {
-            write_fields(&f, false, None, canonical);
+            write_fields(&f, false, false, None, canonical);
             emit(canonical);
         }
     }
@@ -686,6 +723,7 @@ fn walk(
         ..Fields::default()
     };
     let mut total = 0usize;
+    let mut payload_total = 0usize;
     let mut delivered = 0usize;
     let mut canonical = Vec::new();
     let mut held: Vec<Vec<u8>> = Vec::new();
@@ -704,6 +742,10 @@ fn walk(
         if parsed.is_none() {
             return Err(BAD);
         }
+        payload_total = payload_total
+            .checked_add(head.payload.len())
+            .filter(|t| *t <= MAX_BATCH_PAYLOAD)
+            .ok_or(BAD)?;
         let mut crcs: Vec<u8> = Vec::new();
         held.clear();
         // The validation pass rebuilds frames only for the group checks.
@@ -720,12 +762,18 @@ fn walk(
             }
         };
         if rebuild {
-            write_fields(&head, false, None, &mut canonical);
+            write_fields(&head, false, false, None, &mut canonical);
             emit_one(&canonical, &mut held);
         }
-        let mut items_ok = walk_items(&mut r, &head, n, rebuild, &mut canonical, &mut |f| {
-            emit_one(f, &mut held)
-        });
+        let mut items_ok = walk_items(
+            &mut r,
+            &head,
+            n,
+            rebuild,
+            &mut canonical,
+            &mut payload_total,
+            &mut |f| emit_one(f, &mut held),
+        );
         if group_crc {
             let ok = r
                 .take(4)

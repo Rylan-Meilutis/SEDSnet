@@ -568,7 +568,8 @@ fn put_rest(
 
 /// Write one frame's fields: a bundle record relative to `p` (`rec`), or
 /// the canonical frame with its CRC32.
-fn write_fields(c: &Fields<'_>, rec: bool, p: Option<&Fields<'_>>, out: &mut Vec<u8>) {
+/// `table`: a record may use the node table's indices (when one is set).
+fn write_fields(c: &Fields<'_>, rec: bool, table: bool, p: Option<&Fields<'_>>, out: &mut Vec<u8>) {
     let mut elide = 0u8;
     let prev_ts = p.map_or(c.ts, |p| p.ts);
     if let (true, Some(p)) = (rec, p) {
@@ -595,7 +596,7 @@ fn write_fields(c: &Fields<'_>, rec: bool, p: Option<&Fields<'_>>, out: &mut Vec
         }
     }
     // Node indices, when this node has a table (records only).
-    let source = if rec && elide & E_SOURCE == 0 {
+    let source = if rec && table && elide & E_SOURCE == 0 {
         source_index(c.src)
     } else {
         None
@@ -606,6 +607,7 @@ fn write_fields(c: &Fields<'_>, rec: bool, p: Option<&Fields<'_>>, out: &mut Vec
     let mut rest = Vec::new();
     if elide & E_STATIC == 0 {
         let indexed = rec
+            && table
             && c.flags & F_CONTRACT != 0
             && !nodes().is_empty()
             && put_rest(&mut rest, c.rest, c.flags, c.targets_indexed, true).is_some()
@@ -758,7 +760,7 @@ impl BundleWriter {
         };
         // The first record's timestamp is the bundle's base: its delta is 0.
         let mut record = core::mem::take(&mut self.record);
-        write_fields(&c, true, prev.as_ref(), &mut record);
+        write_fields(&c, true, true, prev.as_ref(), &mut record);
         if self.record_crc {
             put(&mut record, &frame[frame.len() - 4..]);
         }
@@ -890,7 +892,7 @@ fn walk(
             return Err(BAD);
         }
         if let Some(each) = each.as_mut() {
-            write_fields(&cur, false, None, &mut canonical);
+            write_fields(&cur, false, false, None, &mut canonical);
             if carried.is_some_and(|crc| canonical[canonical.len() - 4..] != *crc) {
                 continue;
             }
