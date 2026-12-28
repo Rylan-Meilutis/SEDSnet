@@ -193,15 +193,11 @@ impl SchemaMergeReport {
     }
 }
 
+/// Unit tests: make sure the registry exists, which loads the test schemas
+/// first (see `seed_test_registry`).
 #[cfg(all(test, feature = "std"))]
 pub(crate) fn seed_test_schema() {
-    static SEEDED: OnceLock<()> = OnceLock::new();
-    SEEDED.get_or_init(|| {
-        let _ = register_schema_json_str(include_str!("../telemetry_config.test.json"));
-        let ipc = include_str!("../telemetry_config.ipc.test.json");
-        let mut reg = registry().lock().expect("schema registry poisoned");
-        let _ = register_schema_json_reader_into(&mut reg, ipc.as_bytes(), true, MAX_QUEUE_BUDGET);
-    });
+    drop(registry().lock().expect("schema registry poisoned"));
 }
 
 #[cfg(all(test, feature = "std"))]
@@ -209,3 +205,7 @@ mod memory_regression_tests;
 
 #[cfg(all(test, feature = "std"))]
 mod generic_schema_identity_tests;
+
+#[cfg(all(test, feature = "std"))]
+#[path = "config/test_schema_seed_tests.rs"]
+mod test_schema_seed_tests;

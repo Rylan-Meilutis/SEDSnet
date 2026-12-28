@@ -100,7 +100,36 @@ impl core::ops::DerefMut for RegistryGuard {
 
 #[cfg(feature = "std")]
 pub(super) fn registry() -> RegistryLock {
-    RegistryLock(REGISTRY.get_or_init(|| std::sync::Mutex::new(Registry::new())))
+    RegistryLock(REGISTRY.get_or_init(|| {
+        #[allow(unused_mut)]
+        let mut reg = Registry::new();
+        #[cfg(test)]
+        seed_test_registry(&mut reg);
+        std::sync::Mutex::new(reg)
+    }))
+}
+
+/// Unit tests: the registry starts with the test schemas, loaded as it is
+/// created, before any test can register or query anything, so no test
+/// order can change what they define; a schema that does not load fails
+/// loudly instead of being dropped. (Test fixtures that add types later,
+/// such as `ensure_common_test_schema`, add only names not defined here.)
+#[cfg(test)]
+fn seed_test_registry(reg: &mut Registry) {
+    register_schema_json_reader_into(
+        reg,
+        include_bytes!("../../telemetry_config.test.json").as_slice(),
+        false,
+        MAX_QUEUE_BUDGET,
+    )
+    .expect("telemetry_config.test.json must load into the test registry");
+    register_schema_json_reader_into(
+        reg,
+        include_bytes!("../../telemetry_config.ipc.test.json").as_slice(),
+        true,
+        MAX_QUEUE_BUDGET,
+    )
+    .expect("telemetry_config.ipc.test.json must load into the test registry");
 }
 
 #[cfg(all(
