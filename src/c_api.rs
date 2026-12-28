@@ -155,6 +155,10 @@ mod pending_copy_contract_tests {
 mod best_effort_endpoint_fanout;
 
 #[cfg(all(test, feature = "std"))]
+#[path = "tests/c_api_pack_len.rs"]
+mod pack_len_tests;
+
+#[cfg(all(test, feature = "std"))]
 #[path = "tests/c_api_sender_identity_match.rs"]
 mod sender_identity_match_tests;
 

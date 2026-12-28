@@ -48,7 +48,7 @@ static NEWEST_TS_HI: AtomicU32 = AtomicU32::new(0);
 static NEWEST_TS_LO: AtomicU32 = AtomicU32::new(0);
 const NEWEST_TS_LOCK: u32 = 1 << 31;
 /// Largest sequenced nonce: 1..=16383 fits two ULEB128 bytes.
-const MAX_SEQUENCED_NONCE: u32 = 16_383;
+pub(crate) const MAX_SEQUENCED_NONCE: u32 = 16_383;
 
 /// Test only: restart the packet nonce sequence from `seed`, so a test can
 /// replay a scenario under the nonce sequences other test orders produce.

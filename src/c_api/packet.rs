@@ -348,7 +348,12 @@ pub extern "C" fn seds_pkt_pack_len(view: *const SedsPacketView) -> i32 {
         return status_from_err(TelemetryError::BadArg);
     }
     let view = unsafe { &*view };
-    let pkt = match view_to_packet(view) {
+    // Size the frame with the largest packet nonce `seds_pkt_pack` can add
+    // (it adds one when the timestamp is not newer than an earlier packet of
+    // the process). This is an upper bound, at most two bytes over the frame
+    // `seds_pkt_pack` writes, and it leaves the process nonce/timestamp state
+    // untouched, so asking for the size cannot change the packed frame.
+    let pkt = match view_to_packet_with(view, Some(crate::packet::MAX_SEQUENCED_NONCE as u16)) {
         Ok(p) => p,
         Err(_) => return status_from_err(TelemetryError::BadArg),
     };
@@ -375,8 +380,16 @@ pub extern "C" fn seds_pkt_pack(view: *const SedsPacketView, out: *mut u8, out_l
     let bytes = pack_packet(&pkt);
     let needed = bytes.len();
 
-    if out.is_null() || out_len == 0 || out_len < needed {
+    // NULL/0 is a size query; a real buffer that is too small is an error,
+    // never a positive count that looks like success.
+    if out.is_null() || out_len == 0 {
         return needed as i32;
+    }
+    if out_len < needed {
+        return status_from_err(TelemetryError::SizeMismatch {
+            expected: needed,
+            got: out_len,
+        });
     }
 
     unsafe {

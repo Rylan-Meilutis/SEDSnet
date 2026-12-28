@@ -1910,10 +1910,20 @@ SedsResult seds_pkt_get_typed(const SedsPacketView * pkt,
                               size_t elem_size,
                               SedsElemKind elem_kind);
 
-/** @brief Return required packed length for @p view. */
+/** @brief Buffer size that always holds the frame seds_pkt_pack() writes for @p view.
+ *
+ * An upper bound: packing adds a packet nonce (up to two bytes) when the
+ * timestamp is not newer than an earlier packet of the process, and this
+ * size counts it, so the packed frame can be up to two bytes shorter.
+ * Asking for the size does not change what a later pack emits.
+ * @return size in bytes (> 0), or a negative SedsResult. */
 int32_t seds_pkt_pack_len(const SedsPacketView * view);
 
-/** @brief Pack packet view into @p out. */
+/** @brief Pack packet view into @p out.
+ *
+ * @return bytes written (> 0); with @p out NULL or @p out_len 0, the size the
+ * frame needs (nothing written); SEDS_SIZE_MISMATCH when @p out_len is too
+ * small (nothing written); another negative SedsResult on error. */
 int32_t seds_pkt_pack(const SedsPacketView * view, uint8_t * out, size_t out_len);
 
 typedef struct SedsOwnedPacket SedsOwnedPacket;

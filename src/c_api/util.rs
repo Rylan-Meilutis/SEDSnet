@@ -6,6 +6,14 @@ use super::*;
 /// Returns `Err(())` if type/endpoints/sender are invalid or inconsistent.
 #[inline]
 pub(super) fn view_to_packet(view: &SedsPacketView) -> Result<Packet, ()> {
+    view_to_packet_with(view, None)
+}
+
+/// `view_to_packet` with an explicit nonce: `Some` sizes or builds a packet
+/// without touching the process nonce/timestamp state that `Packet::new`
+/// advances (so a size query cannot change what a later pack emits).
+#[inline]
+pub(super) fn view_to_packet_with(view: &SedsPacketView, nonce: Option<u16>) -> Result<Packet, ()> {
     // Map type
     let ty = DataType::try_from_u32(view.ty).ok_or(())?;
 
@@ -37,15 +45,20 @@ pub(super) fn view_to_packet(view: &SedsPacketView) -> Result<Packet, ()> {
 
     // A nonzero epoch on a view passed in is stated (a stamp taken in that
     // epoch); 0 leaves it to the router, which fills in its current epoch.
-    Packet::new(ty, &eps, sender_owned, view.timestamp, payload)
-        .map(|pkt| {
-            if view.time_epoch != 0 {
-                pkt.with_time_epoch(view.time_epoch)
-            } else {
-                pkt
-            }
-        })
-        .map_err(|_| ())
+    match nonce {
+        Some(nonce) => {
+            Packet::new_with_nonce(ty, &eps, sender_owned, view.timestamp, nonce, payload)
+        }
+        None => Packet::new(ty, &eps, sender_owned, view.timestamp, payload),
+    }
+    .map(|pkt| {
+        if view.time_epoch != 0 {
+            pkt.with_time_epoch(view.time_epoch)
+        } else {
+            pkt
+        }
+    })
+    .map_err(|_| ())
 }
 
 /// Write a Rust string into a C buffer, respecting "query mode":
