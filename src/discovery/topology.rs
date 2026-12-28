@@ -9,6 +9,12 @@ pub(super) fn sort_dedup_strings(items: &mut Vec<String>) {
 }
 
 /// Normalizes a topology-board list in place so it can be compared, exported, or encoded.
+///
+/// Boards end up sorted by sender ID, one per sender ID. When the list holds
+/// two entries for one sender ID, the survivor is the greatest of them in the
+/// order (reachable endpoints, reachable time sync sources, connections),
+/// each compared lexicographically after its own normalization: a total
+/// order, so the result never depends on the input order or on the sort.
 pub fn normalize_topology_boards(boards: &mut Vec<TopologyBoardNode>) {
     for board in boards.iter_mut() {
         board
@@ -20,7 +26,21 @@ pub fn normalize_topology_boards(boards: &mut Vec<TopologyBoardNode>) {
         board.connections.retain(|peer| peer != &board.sender_id);
         sort_dedup_strings(&mut board.connections);
     }
-    crate::small_sort::sort_by(boards, |a, b| a.sender_id.cmp(&b.sender_id));
+    crate::small_sort::sort_by(boards, |a, b| {
+        a.sender_id.cmp(&b.sender_id).then_with(|| {
+            // Greatest first within a sender ID; `dedup_by` keeps the first.
+            (
+                &b.reachable_endpoints,
+                &b.reachable_timesync_sources,
+                &b.connections,
+            )
+                .cmp(&(
+                    &a.reachable_endpoints,
+                    &a.reachable_timesync_sources,
+                    &a.connections,
+                ))
+        })
+    });
     boards.dedup_by(|a, b| a.sender_id == b.sender_id);
 }
 
