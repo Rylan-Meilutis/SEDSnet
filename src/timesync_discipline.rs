@@ -136,6 +136,29 @@ fn ratio_e6(mut num: i64, mut den: i64) -> i64 {
     num.saturating_mul(1_000_000) / den.max(1)
 }
 
+/// Path delay of one exchange: the round trip on the local clock (corrected
+/// by the local rate) less the responder's turnaround `t3 - t2`. Below
+/// `floor_ns - slack_ns` (a known physical minimum, `floor_ns != 0`) it proves
+/// a stamp wrong: `Err` carries the deficit. Remote stamps may be anything,
+/// so every step saturates.
+#[inline]
+pub(crate) fn exchange_path_delay(
+    round_trip_ns: i64,
+    local_rate_ppb: i64,
+    t2_net_ns: i64,
+    t3_net_ns: i64,
+    floor_ns: i64,
+    slack_ns: i64,
+) -> Result<i64, u64> {
+    let delay = round_trip_ns
+        .saturating_add(mul_div(round_trip_ns, local_rate_ppb, 1_000_000_000))
+        .saturating_sub(t3_net_ns.saturating_sub(t2_net_ns));
+    if floor_ns != 0 && delay < floor_ns.saturating_sub(slack_ns) {
+        return Err(floor_ns.saturating_sub(delay) as u64);
+    }
+    Ok(delay)
+}
+
 /// One two-way exchange reduced to its midpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DisciplineSample {
@@ -188,9 +211,11 @@ pub fn exchange_sample(
         return None;
     }
     let round_trip_mono = round_trip_mono as i64;
-    let round_trip = round_trip_mono + mul_div(round_trip_mono, local_rate_ppb, 1_000_000_000);
-    let turnaround = t3_net_ns - t2_net_ns;
-    let delay = round_trip - turnaround;
+    // Remote stamps may be anything: their arithmetic saturates.
+    let round_trip =
+        round_trip_mono.saturating_add(mul_div(round_trip_mono, local_rate_ppb, 1_000_000_000));
+    let turnaround = t3_net_ns.saturating_sub(t2_net_ns);
+    let delay = round_trip.saturating_sub(turnaround);
     if delay < 0 {
         // The responder took longer than the whole round trip by our clock:
         // either its stamps are wrong or the rates differ grossly.
@@ -202,7 +227,9 @@ pub fn exchange_sample(
     }
     let mono_mid = t1_mono_ns + (round_trip_mono / 2) as u64;
     // Midpoint of the responder's stamps, corrected for a known path asymmetry.
-    let net_mid = t2_net_ns + turnaround / 2 + asymmetry_ns;
+    let net_mid = t2_net_ns
+        .saturating_add(turnaround / 2)
+        .saturating_add(asymmetry_ns);
     Some(DisciplineSample {
         mono_ns: mono_mid,
         phi_ns: net_mid.wrapping_sub(mono_mid as i64),
@@ -538,10 +565,12 @@ impl ClockDiscipline {
         // its distance from the newest (both in us).
         let (mut sa, mut se) = (0i64, 0i64);
         for (i, s) in self.samples().iter().enumerate() {
-            let dx_ns = s.mono_ns as i64 - newest as i64;
-            let resid_us = (s.phi_ns.wrapping_sub(newest_phi)
-                - mul_div(dx_ns, self.rate_ppb, 1_000_000_000))
-                / 1_000;
+            let dx_ns = s.mono_ns.wrapping_sub(newest) as i64;
+            let resid_us = s.phi_ns.wrapping_sub(newest_phi).wrapping_sub(mul_div(
+                dx_ns,
+                self.rate_ppb,
+                1_000_000_000,
+            )) / 1_000;
             sa = sa.saturating_add(w[i].saturating_mul(resid_us.clamp(-(1 << 31), 1 << 31)));
             let carry_us = mul_div(
                 (dx_ns.unsigned_abs() / 1_000) as i64,
@@ -559,7 +588,7 @@ impl ClockDiscipline {
         let mut spread = 0i64;
         for (i, s) in self.samples().iter().enumerate() {
             if sig[i] <= best * 2 + 1_000 {
-                let dx_ns = s.mono_ns as i64 - newest as i64;
+                let dx_ns = s.mono_ns.wrapping_sub(newest) as i64;
                 let fitted =
                     self.fit_phi_ns
                         .wrapping_add(mul_div(dx_ns, self.rate_ppb, 1_000_000_000));
@@ -585,8 +614,11 @@ impl ClockDiscipline {
         if self.is_empty() {
             return None;
         }
-        let elapsed = now_mono_ns as i64 - self.fit_mono_ns as i64;
-        let phi = self.fit_phi_ns + mul_div(elapsed, self.rate_ppb, 1_000_000_000);
+        // Phase arithmetic wraps like the rest of the net - mono phase.
+        let elapsed = now_mono_ns.wrapping_sub(self.fit_mono_ns) as i64;
+        let phi = self
+            .fit_phi_ns
+            .wrapping_add(mul_div(elapsed, self.rate_ppb, 1_000_000_000));
         Some(DisciplineTarget {
             net_ns: (now_mono_ns as i64).wrapping_add(phi),
             mono_ns: now_mono_ns,
@@ -949,5 +981,57 @@ mod tests {
         }
         assert_eq!(decode_error_code(encode_error_code(u64::MAX)), u64::MAX);
         assert_eq!(encode_error_code(u64::MAX), 127);
+    }
+
+    /// Remote stamps may be anything: the exchange and fit arithmetic must
+    /// not overflow (a panic with overflow checks on, a wrong sign without).
+    #[test]
+    fn extreme_stamps_do_not_overflow() {
+        // A responder claiming its whole clock range as turnaround, against
+        // a known path minimum: rejected with a saturated deficit.
+        let deficit = exchange_path_delay(2 * MS as i64, 50_000, 0, i64::MAX, MS as i64, 10_000)
+            .expect_err("below the minimum");
+        assert!(deficit > 1 << 62, "deficit {deficit}");
+        assert!(
+            exchange_path_delay(i64::MAX, i64::MAX, i64::MIN, i64::MAX, i64::MAX, i64::MIN)
+                .is_err()
+        );
+        assert_eq!(exchange_path_delay(2_000, 0, 500, 1_000, 0, 0), Ok(1_500));
+        for (t2, t3) in [
+            (i64::MIN, i64::MAX),
+            (i64::MIN, i64::MIN),
+            (i64::MAX, i64::MAX),
+            (i64::MAX - 1, i64::MAX),
+            (-1, i64::MAX),
+        ] {
+            for (t1, t4) in [
+                (0, 1_000),
+                (u64::MAX - 1_000, u64::MAX),
+                (u64::MAX, u64::MAX),
+            ] {
+                let _ = exchange_sample(t1, t2, t3, t4, u64::MAX, i64::MAX, i64::MAX);
+                let _ = exchange_sample(t1, t2, t3, t4, 0, i64::MIN, i64::MIN);
+            }
+        }
+        // A sample at the end of the phase range, read far from its fit.
+        let mut d = ClockDiscipline::default();
+        let sample = exchange_sample(10, i64::MAX - 10, i64::MAX - 5, 20, 0, 0, 0).unwrap();
+        assert!(d.offer(sample));
+        let _ = d.target(u64::MAX);
+        let _ = d.target(0);
+        let later = exchange_sample(
+            u64::MAX - 20,
+            i64::MIN,
+            i64::MIN + 5,
+            u64::MAX - 10,
+            0,
+            0,
+            0,
+        )
+        .unwrap();
+        assert!(d.offer(later));
+        let _ = d.target(u64::MAX);
+        let _ = d.target(0);
+        let _ = d.error_bound_ns(u64::MAX);
     }
 }

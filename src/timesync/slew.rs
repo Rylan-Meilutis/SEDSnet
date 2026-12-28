@@ -125,8 +125,12 @@ impl SlewedNetworkClock {
         let anchor = self.read_ns(self.anchor_mono_ns)?;
         Some(
             anchor
-                - before
-                - crate::timesync_discipline::mul_div(before, self.rate_ppb, 1_000_000_000),
+                .saturating_sub(before)
+                .saturating_sub(crate::timesync_discipline::mul_div(
+                    before,
+                    self.rate_ppb,
+                    1_000_000_000,
+                )),
         )
     }
 
@@ -139,7 +143,8 @@ impl SlewedNetworkClock {
         let elapsed = now_mono_ns
             .saturating_sub(self.anchor_mono_ns)
             .min(i64::MAX as u64) as i64;
-        self.pending_adjust_ns - self.applied_slew(elapsed)
+        self.pending_adjust_ns
+            .saturating_sub(self.applied_slew(elapsed))
     }
 
     /// Correction still to be slewed out at `now_mono_ns`, ns (absolute).

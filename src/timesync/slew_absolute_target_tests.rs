@@ -81,3 +81,16 @@ fn advancing_absolute_targets_converge_with_bounded_monotonic_slew() {
         );
     }
 }
+
+/// Readings near the ends of the Unix ns range, before the anchor or after
+/// a huge pending correction, saturate instead of overflowing.
+#[test]
+fn extreme_readings_before_the_anchor_saturate() {
+    let mut clock = SlewedNetworkClock::new(500);
+    clock.discipline_ns(1_000_000_000, i64::MIN + 5, -1_000_000, true);
+    assert!(clock.read_unix_ns_at(0).unwrap() < i64::MIN / 2);
+    clock.discipline_ns(2_000_000_000, i64::MAX - 5, 1_000_000, false);
+    let _ = clock.pending_signed_ns(u64::MAX);
+    let _ = clock.read_unix_ns_at(0);
+    let _ = clock.read_unix_ns(u64::MAX);
+}

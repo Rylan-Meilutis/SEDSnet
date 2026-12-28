@@ -285,12 +285,13 @@ impl Router {
                 // evidence and leave the exchange out; never clamp it into a
                 // direct crossing. (On an undescribed side a negative delay is
                 // dropped as before: the responder's slewing clock can cause it.)
-                let round_trip = ex.t4_ns as i64 - ex.t1_ns as i64;
-                let delay = round_trip + mul_div(round_trip, rate, 1_000_000_000) - (t3_ns - t2_ns);
+                let round_trip = ex.t4_ns.wrapping_sub(ex.t1_ns) as i64;
                 let slack = 2 * i64::from(stamp_ns) + TIMESYNC_MIN_DELAY_TOLERANCE_NS as i64;
                 let floor = min_round_trip.min(i64::MAX as u64) as i64;
-                if floor != 0 && delay < floor - slack {
-                    return Some(Err((floor - delay) as u64));
+                if let Err(deficit) =
+                    exchange_path_delay(round_trip, rate, t2_ns, t3_ns, floor, slack)
+                {
+                    return Some(Err(deficit));
                 }
                 exchange_sample(
                     ex.t1_ns,
@@ -353,7 +354,7 @@ impl Router {
             // Unanchored time never drags a clock that already reads UTC.
             return;
         }
-        let error = current.map(|c| (target.net_ns - c).unsigned_abs());
+        let error = current.map(|c| target.net_ns.abs_diff(c));
         let allow_step = match error {
             None => true,
             // UTC replaces unanchored time at once.

@@ -14,7 +14,7 @@ use crate::timesync::{
 use crate::timesync::{UtcReferenceReport, decode_utc_report_word};
 use crate::timesync_discipline::{
     ClockDiscipline, SyncState, TIMESYNC_MIN_DELAY_TOLERANCE_NS, decode_error_code,
-    encode_error_code, exchange_sample, mul_div,
+    encode_error_code, exchange_path_delay, exchange_sample,
 };
 
 mod epoch_status;
