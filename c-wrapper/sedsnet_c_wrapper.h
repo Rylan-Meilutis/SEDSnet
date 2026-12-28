@@ -189,13 +189,13 @@ int32_t seds_global_router_get_network_variable_packed(SedsTypeRef ty,
 SedsResult seds_global_router_get_network_time_ms(uint64_t * out_ms);
 SedsResult seds_global_router_get_network_time(SedsNetworkTime * out);
 int32_t seds_global_router_export_topology_len(void);
-SedsResult seds_global_router_export_topology(char * buf, size_t buf_len);
+int32_t seds_global_router_export_topology(char * buf, size_t buf_len);
 int32_t seds_global_router_export_client_stats_len(SedsName sender);
-SedsResult seds_global_router_export_client_stats(SedsName sender, char * buf, size_t buf_len);
+int32_t seds_global_router_export_client_stats(SedsName sender, char * buf, size_t buf_len);
 int32_t seds_global_router_export_runtime_stats_len(void);
-SedsResult seds_global_router_export_runtime_stats(char * buf, size_t buf_len);
+int32_t seds_global_router_export_runtime_stats(char * buf, size_t buf_len);
 int32_t seds_global_router_export_memory_layout_len(void);
-SedsResult seds_global_router_export_memory_layout(char * buf, size_t buf_len);
+int32_t seds_global_router_export_memory_layout(char * buf, size_t buf_len);
 
 SedsResult seds_wrapper_router_log_typed(SedsWrapperRouter * node,
                                          SedsTypeRef ty,
@@ -286,13 +286,13 @@ SedsResult seds_global_relay_announce_discovery(void);
 SedsResult seds_global_relay_announce_leave(void);
 SedsResult seds_global_relay_poll_discovery(bool * out_did_queue);
 int32_t seds_global_relay_export_topology_len(void);
-SedsResult seds_global_relay_export_topology(char * buf, size_t buf_len);
+int32_t seds_global_relay_export_topology(char * buf, size_t buf_len);
 int32_t seds_global_relay_export_client_stats_len(SedsName sender);
-SedsResult seds_global_relay_export_client_stats(SedsName sender, char * buf, size_t buf_len);
+int32_t seds_global_relay_export_client_stats(SedsName sender, char * buf, size_t buf_len);
 int32_t seds_global_relay_export_runtime_stats_len(void);
-SedsResult seds_global_relay_export_runtime_stats(char * buf, size_t buf_len);
+int32_t seds_global_relay_export_runtime_stats(char * buf, size_t buf_len);
 int32_t seds_global_relay_export_memory_layout_len(void);
-SedsResult seds_global_relay_export_memory_layout(char * buf, size_t buf_len);
+int32_t seds_global_relay_export_memory_layout(char * buf, size_t buf_len);
 
 SedsResult seds_global_relay_remove_side(SedsSideRef side);
 SedsResult seds_global_relay_set_side_ingress_enabled(SedsSideRef side, bool enabled);

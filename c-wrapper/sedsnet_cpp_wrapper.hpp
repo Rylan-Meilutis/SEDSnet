@@ -198,7 +198,7 @@ inline int32_t router_memory_layout_len(SedsRouter * r)
     return seds_router_export_memory_layout_len(r);
 }
 
-inline SedsResult router_memory_layout(SedsRouter * r, char * out, size_t out_len)
+inline int32_t router_memory_layout(SedsRouter * r, char * out, size_t out_len)
 {
     return seds_router_export_memory_layout(r, out, out_len);
 }
@@ -208,7 +208,7 @@ inline int32_t relay_memory_layout_len(SedsRelay * r)
     return seds_relay_export_memory_layout_len(r);
 }
 
-inline SedsResult relay_memory_layout(SedsRelay * r, char * out, size_t out_len)
+inline int32_t relay_memory_layout(SedsRelay * r, char * out, size_t out_len)
 {
     return seds_relay_export_memory_layout(r, out, out_len);
 }
@@ -218,7 +218,7 @@ inline int32_t router_client_stats_len(SedsRouter * r, SedsName sender)
     return seds_router_export_client_stats_len(r, sender.ptr, sender.len);
 }
 
-inline SedsResult router_client_stats(SedsRouter * r, SedsName sender, char * out, size_t out_len)
+inline int32_t router_client_stats(SedsRouter * r, SedsName sender, char * out, size_t out_len)
 {
     return seds_router_export_client_stats(r, sender.ptr, sender.len, out, out_len);
 }
@@ -228,7 +228,7 @@ inline int32_t relay_client_stats_len(SedsRelay * r, SedsName sender)
     return seds_relay_export_client_stats_len(r, sender.ptr, sender.len);
 }
 
-inline SedsResult relay_client_stats(SedsRelay * r, SedsName sender, char * out, size_t out_len)
+inline int32_t relay_client_stats(SedsRelay * r, SedsName sender, char * out, size_t out_len)
 {
     return seds_relay_export_client_stats(r, sender.ptr, sender.len, out, out_len);
 }
@@ -244,7 +244,7 @@ inline SedsResult relay_announce_leave(SedsRelay * r)
 }
 
 template<typename T>
-inline SedsResult pkt_get(const SedsPacketView * pkt, T * out, size_t count)
+inline int32_t pkt_get(const SedsPacketView * pkt, T * out, size_t count)
 {
     return seds_pkt_get_typed(pkt, out, count,
                               detail::elem_traits<T>::size,

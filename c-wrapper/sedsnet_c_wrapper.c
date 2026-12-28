@@ -671,7 +671,7 @@ int32_t seds_global_router_export_topology_len(void)
     return g_router.router ? seds_router_export_topology_len(g_router.router) : SEDS_BAD_ARG;
 }
 
-SedsResult seds_global_router_export_topology(char * buf, size_t buf_len)
+int32_t seds_global_router_export_topology(char * buf, size_t buf_len)
 {
     return g_router.router ? seds_router_export_topology(g_router.router, buf, buf_len) : SEDS_BAD_ARG;
 }
@@ -681,7 +681,7 @@ int32_t seds_global_router_export_client_stats_len(SedsName sender)
     return g_router.router ? seds_router_export_client_stats_len(g_router.router, sender.ptr, sender.len) : SEDS_BAD_ARG;
 }
 
-SedsResult seds_global_router_export_client_stats(SedsName sender, char * buf, size_t buf_len)
+int32_t seds_global_router_export_client_stats(SedsName sender, char * buf, size_t buf_len)
 {
     return g_router.router ? seds_router_export_client_stats(g_router.router, sender.ptr, sender.len, buf, buf_len) : SEDS_BAD_ARG;
 }
@@ -691,7 +691,7 @@ int32_t seds_global_router_export_runtime_stats_len(void)
     return g_router.router ? seds_router_export_runtime_stats_len(g_router.router) : SEDS_BAD_ARG;
 }
 
-SedsResult seds_global_router_export_runtime_stats(char * buf, size_t buf_len)
+int32_t seds_global_router_export_runtime_stats(char * buf, size_t buf_len)
 {
     return g_router.router ? seds_router_export_runtime_stats(g_router.router, buf, buf_len) : SEDS_BAD_ARG;
 }
@@ -701,7 +701,7 @@ int32_t seds_global_router_export_memory_layout_len(void)
     return g_router.router ? seds_router_export_memory_layout_len(g_router.router) : SEDS_BAD_ARG;
 }
 
-SedsResult seds_global_router_export_memory_layout(char * buf, size_t buf_len)
+int32_t seds_global_router_export_memory_layout(char * buf, size_t buf_len)
 {
     return g_router.router ? seds_router_export_memory_layout(g_router.router, buf, buf_len) : SEDS_BAD_ARG;
 }
@@ -977,7 +977,7 @@ int32_t seds_global_relay_export_topology_len(void)
     return g_relay.relay ? seds_relay_export_topology_len(g_relay.relay) : SEDS_BAD_ARG;
 }
 
-SedsResult seds_global_relay_export_topology(char * buf, size_t buf_len)
+int32_t seds_global_relay_export_topology(char * buf, size_t buf_len)
 {
     return g_relay.relay ? seds_relay_export_topology(g_relay.relay, buf, buf_len) : SEDS_BAD_ARG;
 }
@@ -987,7 +987,7 @@ int32_t seds_global_relay_export_client_stats_len(SedsName sender)
     return g_relay.relay ? seds_relay_export_client_stats_len(g_relay.relay, sender.ptr, sender.len) : SEDS_BAD_ARG;
 }
 
-SedsResult seds_global_relay_export_client_stats(SedsName sender, char * buf, size_t buf_len)
+int32_t seds_global_relay_export_client_stats(SedsName sender, char * buf, size_t buf_len)
 {
     return g_relay.relay ? seds_relay_export_client_stats(g_relay.relay, sender.ptr, sender.len, buf, buf_len) : SEDS_BAD_ARG;
 }
@@ -997,7 +997,7 @@ int32_t seds_global_relay_export_runtime_stats_len(void)
     return g_relay.relay ? seds_relay_export_runtime_stats_len(g_relay.relay) : SEDS_BAD_ARG;
 }
 
-SedsResult seds_global_relay_export_runtime_stats(char * buf, size_t buf_len)
+int32_t seds_global_relay_export_runtime_stats(char * buf, size_t buf_len)
 {
     return g_relay.relay ? seds_relay_export_runtime_stats(g_relay.relay, buf, buf_len) : SEDS_BAD_ARG;
 }
@@ -1007,7 +1007,7 @@ int32_t seds_global_relay_export_memory_layout_len(void)
     return g_relay.relay ? seds_relay_export_memory_layout_len(g_relay.relay) : SEDS_BAD_ARG;
 }
 
-SedsResult seds_global_relay_export_memory_layout(char * buf, size_t buf_len)
+int32_t seds_global_relay_export_memory_layout(char * buf, size_t buf_len)
 {
     return g_relay.relay ? seds_relay_export_memory_layout(g_relay.relay, buf, buf_len) : SEDS_BAD_ARG;
 }

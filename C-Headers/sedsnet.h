@@ -112,6 +112,22 @@ enum {
   SEDS_EP_TELEMETRY_ERROR = 202,
 };
 
+/*
+ * Status codes. Functions declared to return SedsResult return only these
+ * values. Functions that can also return a count or a size (a required
+ * buffer length, bytes written, a side ID) are declared to return int32_t:
+ * a negative value is a SedsResult, a non-negative one is described with
+ * the function. (Before 11.0.1 some of them were declared SedsResult; the
+ * returned 32-bit value is the same.)
+ *
+ * Enum-valued parameters: the transport profile and the route selection
+ * mode are declared with the integer type the library reads (uint32_t and
+ * int32_t; pass the SedsSideTransportProfile / SedsRouteSelectionMode
+ * constants). SedsElemKind parameters keep the enum type for source
+ * compatibility; the library reads them as a 32-bit unsigned value (a C
+ * enum argument is passed widened to at least int, also with short enums).
+ * Every one is range-checked: an out-of-range value returns SEDS_BAD_ARG.
+ */
 typedef enum SedsResult {
   SEDS_OK = 0,
   SEDS_ERR = -1,
@@ -424,7 +440,8 @@ SedsResult seds_router_log_queue_typed(SedsRouter * r,
                                        size_t elem_size,
                                        SedsElemKind elem_kind);
 
-/** @brief Byte logger with optional timestamp + queue flag. */
+/** @brief Byte logger with optional timestamp + queue flag (@p queue: 0 = send now,
+ *  any other value = queue). */
 SedsResult seds_router_log_bytes_ex(SedsRouter * r,
                                     SedsDataType ty,
                                     const uint8_t * data,
@@ -432,7 +449,8 @@ SedsResult seds_router_log_bytes_ex(SedsRouter * r,
                                     const uint64_t * timestamp_ms_opt,
                                     int queue);
 
-/** @brief f32 logger with optional timestamp + queue flag. */
+/** @brief f32 logger with optional timestamp + queue flag (@p queue: 0 = send now,
+ *  any other value = queue). */
 SedsResult seds_router_log_f32_ex(SedsRouter * r,
                                   SedsDataType ty,
                                   const float * vals,
@@ -453,17 +471,37 @@ int32_t seds_pkt_to_string_len(const SedsPacketView * pkt);
 /** @brief Return required buffer length for formatting an error code string. */
 int32_t seds_error_to_string_len(const int32_t error_code);
 
-/** @brief Format only packet header fields into @p buf. */
-SedsResult seds_pkt_header_string(const SedsPacketView * pkt, char * buf, size_t buf_len);
+/**
+ * @brief Format only packet header fields into @p buf.
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
+ */
+int32_t seds_pkt_header_string(const SedsPacketView * pkt, char * buf, size_t buf_len);
 
-/** @brief Format full packet fields (header + payload) into @p buf. */
-SedsResult seds_pkt_to_string(const SedsPacketView * pkt, char * buf, size_t buf_len);
+/**
+ * @brief Format full packet fields (header + payload) into @p buf.
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
+ */
+int32_t seds_pkt_to_string(const SedsPacketView * pkt, char * buf, size_t buf_len);
 
-/** @brief Convert a SedsResult / TelemetryError code to text. */
-SedsResult seds_error_to_string(int32_t error_code, char * buf, size_t buf_len);
+/**
+ * @brief Convert a SedsResult / TelemetryError code to text.
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
+ */
+int32_t seds_error_to_string(int32_t error_code, char * buf, size_t buf_len);
 
-/** @brief Read the process-wide default device identifier used by packet helpers. */
-SedsResult seds_runtime_device_identifier(char * buf, size_t buf_len);
+/**
+ * @brief Read the process-wide default device identifier used by packet helpers.
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
+ */
+int32_t seds_runtime_device_identifier(char * buf, size_t buf_len);
 
 /** @brief Set the process-wide default device identifier used by packet helpers. */
 SedsResult seds_set_runtime_device_identifier(const char * sender, size_t sender_len);
@@ -1041,8 +1079,12 @@ int32_t seds_router_export_topology_len(SedsRouter * r);
  * @brief Export the current router discovery topology as JSON.
  *
  * Use `seds_router_export_topology_len()` to size the destination buffer.
+ *
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
  */
-SedsResult seds_router_export_topology(SedsRouter * r, char * buf, size_t buf_len);
+int32_t seds_router_export_topology(SedsRouter * r, char * buf, size_t buf_len);
 
 /**
  * @brief Return the required buffer length for a discovered client stats JSON export.
@@ -1061,8 +1103,12 @@ int32_t seds_router_export_client_stats_len(
  *
  * Use `seds_router_export_client_stats_len()` to size the destination buffer.
  * Unknown senders export as JSON `null`.
+ *
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
  */
-SedsResult seds_router_export_client_stats(
+int32_t seds_router_export_client_stats(
     SedsRouter * r,
     const char * sender,
     size_t sender_len,
@@ -1088,8 +1134,12 @@ int32_t seds_router_export_runtime_stats_len(SedsRouter * r);
  * is too small the call writes a truncated, NUL-terminated string and returns
  * the required size (positive, including the NUL) instead of `SEDS_OK`; size
  * the buffer again and retry (or allocate some slack up front).
+ *
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
  */
-SedsResult seds_router_export_runtime_stats(SedsRouter * r, char * buf, size_t buf_len);
+int32_t seds_router_export_runtime_stats(SedsRouter * r, char * buf, size_t buf_len);
 
 /** @brief Required buffer length (with NUL) for the per-board path estimates JSON. */
 int32_t seds_router_export_destination_paths_len(SedsRouter * r);
@@ -1101,8 +1151,12 @@ int32_t seds_router_export_destination_paths_len(SedsRouter * r);
  * side: one-way latency learned from end-to-end receipts and time-sync
  * exchanges, sample count, and the first hop's capacity estimate. Hosted
  * builds track these; embedded builds return `[]`.
+ *
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
  */
-SedsResult seds_router_export_destination_paths(SedsRouter * r, char * buf, size_t buf_len);
+int32_t seds_router_export_destination_paths(SedsRouter * r, char * buf, size_t buf_len);
 
 /** Allocation-free delivery summary. Flags: queued=1, waiting=2, proxy=4,
  * tracked owners=8. pending_count may exceed the four copied owner hashes. */
@@ -1351,8 +1405,12 @@ int32_t seds_router_export_memory_layout_len(SedsRouter * r);
  *
  * Includes shared budget, total used bytes, and per-section used/allocated bytes for RX, TX,
  * reliable buffers, discovery, schema, and network-variable cache state.
+ *
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
  */
-SedsResult seds_router_export_memory_layout(SedsRouter * r, char * buf, size_t buf_len);
+int32_t seds_router_export_memory_layout(SedsRouter * r, char * buf, size_t buf_len);
 
 /**
  * @brief Run one router maintenance cycle.
@@ -1529,7 +1587,7 @@ int32_t seds_router_add_side_packed_profile(
     SedsTransmitFn tx,
     void * tx_user,
     bool reliable_enabled,
-    SedsSideTransportProfile profile,
+    uint32_t profile /* SedsSideTransportProfile */,
     size_t max_frame_bytes,
     size_t compact_header_target_bytes,
     size_t max_side_transport_templates
@@ -1548,7 +1606,7 @@ int32_t seds_router_add_side_packed_profile_with_priority(
     SedsTransmitPriorityFn tx,
     void * tx_user,
     bool reliable_enabled,
-    SedsSideTransportProfile profile,
+    uint32_t profile /* SedsSideTransportProfile */,
     size_t max_frame_bytes,
     size_t compact_header_target_bytes,
     size_t max_side_transport_templates
@@ -1631,7 +1689,7 @@ SedsResult seds_router_set_typed_route(SedsRouter * r, int32_t src_side_id, uint
 SedsResult seds_router_clear_typed_route(SedsRouter * r, int32_t src_side_id, uint32_t ty, int32_t dst_side_id);
 
 /** @brief Set the multi-path selection mode used for traffic from @p src_side_id (-1 => local TX). */
-SedsResult seds_router_set_source_route_mode(SedsRouter * r, int32_t src_side_id, SedsRouteSelectionMode mode);
+SedsResult seds_router_set_source_route_mode(SedsRouter * r, int32_t src_side_id, int32_t mode /* SedsRouteSelectionMode */);
 /** @brief Clear the source-specific multi-path selection override for @p src_side_id (-1 => local TX). */
 SedsResult seds_router_clear_source_route_mode(SedsRouter * r, int32_t src_side_id);
 /** @brief Set the weighted-routing weight from @p src_side_id to @p dst_side_id. Used by Seds_RSM_Weighted. */
@@ -1903,8 +1961,11 @@ int32_t seds_pkt_get_string(const SedsPacketView * pkt, char * buf, size_t buf_l
 int32_t seds_pkt_get_string_len(const SedsPacketView * pkt);
 
 
-/** @brief Generic typed payload extraction helper. */
-SedsResult seds_pkt_get_typed(const SedsPacketView * pkt,
+/** @brief Generic typed payload extraction helper.
+ * @return the number of elements copied (>= 0), or the number needed (> 0,
+ *         nothing copied) when @p out is NULL or @p count is too small; a
+ *         negative SedsResult on error. */
+int32_t seds_pkt_get_typed(const SedsPacketView * pkt,
                               void * out,
                               size_t count,
                               size_t elem_size,
@@ -2002,8 +2063,12 @@ int32_t seds_relay_export_topology_len(SedsRelay * r);
  * @brief Export the current relay discovery topology as JSON.
  *
  * Use `seds_relay_export_topology_len()` to size the destination buffer.
+ *
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
  */
-SedsResult seds_relay_export_topology(SedsRelay * r, char * buf, size_t buf_len);
+int32_t seds_relay_export_topology(SedsRelay * r, char * buf, size_t buf_len);
 
 /**
  * @brief Return the required buffer length for a discovered client stats JSON export.
@@ -2022,8 +2087,12 @@ int32_t seds_relay_export_client_stats_len(
  *
  * Use `seds_relay_export_client_stats_len()` to size the destination buffer.
  * Unknown senders export as JSON `null`.
+ *
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
  */
-SedsResult seds_relay_export_client_stats(
+int32_t seds_relay_export_client_stats(
     SedsRelay * r,
     const char * sender,
     size_t sender_len,
@@ -2049,14 +2118,23 @@ int32_t seds_relay_export_runtime_stats_len(SedsRelay * r);
  * is too small the call writes a truncated, NUL-terminated string and returns
  * the required size (positive, including the NUL) instead of `SEDS_OK`; size
  * the buffer again and retry (or allocate some slack up front).
+ *
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
  */
-SedsResult seds_relay_export_runtime_stats(SedsRelay * r, char * buf, size_t buf_len);
+int32_t seds_relay_export_runtime_stats(SedsRelay * r, char * buf, size_t buf_len);
 
 /** @brief Required buffer length (with NUL) for the relay per-board path estimates JSON. */
 int32_t seds_relay_export_destination_paths_len(SedsRelay * r);
 
-/** @brief Export relay per-board path estimates as JSON (see seds_router_export_destination_paths). */
-SedsResult seds_relay_export_destination_paths(SedsRelay * r, char * buf, size_t buf_len);
+/**
+ * @brief Export relay per-board path estimates as JSON (see seds_router_export_destination_paths).
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
+ */
+int32_t seds_relay_export_destination_paths(SedsRelay * r, char * buf, size_t buf_len);
 
 /** @brief Return required buffer length for relay memory-layout JSON. */
 int32_t seds_relay_export_memory_layout_len(SedsRelay * r);
@@ -2066,8 +2144,12 @@ int32_t seds_relay_export_memory_layout_len(SedsRelay * r);
  *
  * Includes shared budget, total used bytes, and per-section used/allocated bytes for RX, TX,
  * replay, reliable buffers, discovery, and schema state.
+ *
+ * @return SEDS_OK (0) when the text fit; the length it needs, NUL included
+ *         (> 0), when @p buf is NULL, @p buf_len is 0 or the text was cut
+ *         (a NUL-terminated prefix is written); a negative SedsResult on error.
  */
-SedsResult seds_relay_export_memory_layout(SedsRelay * r, char * buf, size_t buf_len);
+int32_t seds_relay_export_memory_layout(SedsRelay * r, char * buf, size_t buf_len);
 
 /**
  * @brief Run one relay maintenance cycle.
@@ -2133,7 +2215,7 @@ int32_t seds_relay_add_side_packed_profile(SedsRelay * r,
                             SedsTransmitFn tx,
                             void * tx_user,
                             bool reliable_enabled,
-                            SedsSideTransportProfile profile,
+                            uint32_t profile /* SedsSideTransportProfile */,
                             size_t max_frame_bytes,
                             size_t compact_header_target_bytes,
                             size_t max_side_transport_templates);
@@ -2190,7 +2272,7 @@ SedsResult seds_relay_set_typed_route(SedsRelay * r, int32_t src_side_id, uint32
 /** @brief Clear a per-DataType route override for traffic from @p src_side_id toward @p dst_side_id. */
 SedsResult seds_relay_clear_typed_route(SedsRelay * r, int32_t src_side_id, uint32_t ty, int32_t dst_side_id);
 /** @brief Set the multi-path selection mode used for traffic from @p src_side_id (-1 => local relay TX). */
-SedsResult seds_relay_set_source_route_mode(SedsRelay * r, int32_t src_side_id, SedsRouteSelectionMode mode);
+SedsResult seds_relay_set_source_route_mode(SedsRelay * r, int32_t src_side_id, int32_t mode /* SedsRouteSelectionMode */);
 /** @brief Clear the source-specific multi-path selection override for @p src_side_id (-1 => local relay TX). */
 SedsResult seds_relay_clear_source_route_mode(SedsRelay * r, int32_t src_side_id);
 /** @brief Set the weighted-routing weight from @p src_side_id to @p dst_side_id. Used by Seds_RSM_Weighted. */
