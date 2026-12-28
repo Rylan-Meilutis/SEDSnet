@@ -5,7 +5,8 @@
 - Breaking: rebuild every board and the station together. The C
   `SedsRuntimeTuningConfig` and the Rust `RuntimeTuningConfig` gain four
   batching fields (C callers must be rebuilt against the new header; Rust
-  struct literals need `..Default::default()`). Frames that existed in
+  struct literals need `..Default::default()`; builds without `batch-delta`
+  ignore the fields and read back the build defaults). Frames that existed in
   10.0.x keep their wire format.
 - Router-owned delta batching (`batch-delta`): data frames wait up to
   `batch_max_delay_ms` (off by default; 50 ms is the radio budget) and leave

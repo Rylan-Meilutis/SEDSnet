@@ -84,6 +84,8 @@ seds.set_runtime_tuning_config(
     reliable_max_return_routes=96,
     reliable_max_end_to_end_pending=96,
     reliable_max_end_to_end_ack_cache=256,
+    # batch_*: only builds with batch-delta use them; others (the PyPI wheel
+    # included) ignore them and read back the build defaults.
     batch_max_delay_ms=50,  # 0 = no batching
     batch_bypass_priority=128,
     batch_max_bytes=160,

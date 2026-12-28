@@ -7,10 +7,10 @@ Never prints key material.
 from __future__ import annotations
 
 import sys
-import zlib
 from pathlib import Path
 
 import sedsnet as seds
+from capability_diff import differs_only_in_codec_bits
 
 CLOCK_MS = 1000
 TX_HOSTNAME = "XB_TX"
@@ -82,36 +82,6 @@ def sender_router(key_id: int, frames: list[bytes]):
     return router
 
 
-# Link capability bits a build advertises by its codec features (honest
-# zstd decoding, delta batches with lz-lite and zstd), discovery.rs:
-# PAYLOAD_COMPRESSION 0x40, BATCH_DELTA 0x200, BATCH_LZ 0x400, BATCH_ZSTD 0x800.
-CODEC_CAPABILITY_BITS = 0x0000_0040 | 0x0000_0200 | 0x0000_0400 | 0x0000_0800
-
-
-def differs_only_in_codec_bits(got: bytes, want: bytes) -> bool:
-    """The vectors carry the default build's link capability flags; a build
-    with other codec features (build.py test --all adds batching and zstd
-    workspaces) advertises other codec bits, as the Rust leg allows. Accept
-    a frame that differs from the vector only there: in one little-endian
-    u32 by codec bits, with its own CRC32 valid."""
-    if len(got) != len(want) or len(got) < 8:
-        return False
-    body = len(got) - 4
-    if zlib.crc32(got[:body]) != int.from_bytes(got[body:], "little"):
-        return False
-    diffs = [i for i in range(body) if got[i] != want[i]]
-    if not diffs:
-        return True
-    for start in range(max(0, diffs[-1] - 3), diffs[0] + 1):
-        if start + 4 > body:
-            continue
-        mask = int.from_bytes(got[start:start + 4], "little") ^ int.from_bytes(
-            want[start:start + 4], "little")
-        if mask & ~CODEC_CAPABILITY_BITS == 0:
-            return True
-    return False
-
-
 def first_of_type(frames: list[bytes], ty: int) -> bytes | None:
     for frame in frames:
         if seds.peek_header_py(frame)["ty"] == ty:
@@ -133,9 +103,17 @@ def generate(rows, sink: int, types: dict[str, int], check: Check) -> None:
             # differs between test environments; the other frames do not.
             schema_ty = seds.data_type_info_by_name("SEDSNET_DISCOVERY_SCHEMA")["id"]
             got = ",".join(f.hex() for f in frames if seds.peek_header_py(f)["ty"] != schema_ty)
+            # Builds with other codec features advertise other codec bits;
+            # accept only that difference (see capability_diff.py).
+            capability_types = {seds.data_type_info_by_name(name)["id"] for name in (
+                "SEDSNET_DISCOVERY_ADDRESS", "SEDSNET_DISCOVERY_LINK_CAPABILITIES")}
             got_frames, want_frames = got.split(","), row[2].split(",")
             if len(got_frames) == len(want_frames) and all(
-                    differs_only_in_codec_bits(unhex(g), unhex(w))
+                    differs_only_in_codec_bits(
+                        unhex(g), unhex(w),
+                        seds.peek_header_py(unhex(w))["ty"] in capability_types
+                        and seds.peek_header_py(unhex(g))["ty"]
+                        == seds.peek_header_py(unhex(w))["ty"])
                     for g, w in zip(got_frames, want_frames)):
                 got = row[2]
             check.eq(f"discovery {row[1]}", got, row[2])

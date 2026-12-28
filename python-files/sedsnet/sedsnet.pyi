@@ -570,6 +570,8 @@ def set_runtime_tuning_config(
     reliable_max_return_routes: Optional[int] = None,
     reliable_max_end_to_end_pending: Optional[int] = None,
     reliable_max_end_to_end_ack_cache: Optional[int] = None,
+    # batch_*: used only by builds with batch-delta; others ignore them and
+    # return the build defaults.
     batch_max_delay_ms: Optional[int] = None,
     batch_bypass_priority: Optional[int] = None,
     batch_max_bytes: Optional[int] = None,
