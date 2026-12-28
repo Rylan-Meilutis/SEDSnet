@@ -117,6 +117,11 @@ the duplicate on: at most once per `reliable_retransmit_ms` and at most `reliabl
 times per packet, so it never sends more than the publisher asks for (before 11.0.1 a fixed cap of
 four answers left the publisher pending for good after a longer outage).
 
+A late joiner's refresh of a network variable (`request_managed_variable`) is answered with a
+replay of the current value. A router on the way that forwarded the original keeps no copy of it
+when it does not manage the variable; it lets that one replay through toward the requester instead
+of dropping it as a duplicate.
+
 For ordered reliable links, packets that arrive after a missing sequence are buffered and partially
 acknowledged. That tells the sender not to retransmit those already-seen packets on timeout, while
 still allowing them to be sent again if the receiver explicitly requests them.

@@ -436,6 +436,18 @@ impl Router {
                     request.upstream = upstream;
                     request.writer = writer;
                     request.refresh_pending = true;
+                } else if st
+                    .local_services
+                    .as_ref()
+                    .is_none_or(|local| !local.managed_variable_latest.contains_key(&ty.as_u32()))
+                {
+                    // No cached value here (a transit router, or a replica
+                    // still empty): the GET moves on, and the answer is a
+                    // replay of a value this router may already have
+                    // forwarded, which its dedupe would drop. Let that one
+                    // answer through toward the requester's side, once.
+                    request.value_id = MANAGED_PASS_THROUGH_GRANT;
+                    request.refresh_pending = true;
                 }
                 let existing = st.discovery_routes.get_mut(&side).and_then(|route| {
                     let previous = route

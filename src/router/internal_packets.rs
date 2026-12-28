@@ -222,6 +222,19 @@ impl Router {
         }
     }
 
+    /// Whether a GET for `ty` passed through this router without a cached
+    /// value is still waiting for its answer (see
+    /// `MANAGED_PASS_THROUGH_GRANT`).
+    pub(super) fn has_managed_pass_through_locked(st: &RouterInner, ty: DataType) -> bool {
+        st.discovery_routes.values().any(|route| {
+            route.requested_network_variables.iter().any(|request| {
+                request.ty == ty
+                    && request.refresh_pending
+                    && request.value_id == MANAGED_PASS_THROUGH_GRANT
+            })
+        })
+    }
+
     /// Explicit GET permits one unchanged observation to cross a completed
     /// proxy again. Queue admission owns only this hop, independently of old
     /// end-to-end ACKs. Source time and identity never change; this is not proof
@@ -235,7 +248,14 @@ impl Router {
         let Some(src) = item.src else {
             return Ok(());
         };
-        if !self.is_managed_variable_type(ty) || is_internal_control_type(ty) {
+        if is_internal_control_type(ty) {
+            return Ok(());
+        }
+        // A router that does not manage the type only passes a replayed
+        // value on (a duplicate) toward a GET it forwarded; it keeps no
+        // cache, so new values need nothing here.
+        let managed = self.is_managed_variable_type(ty);
+        if !managed && !duplicate {
             return Ok(());
         }
         let id = Self::get_hash(&item.data);
@@ -252,11 +272,15 @@ impl Router {
         // Normal routing owns fresh updates; a backstep cannot extend a grant.
         for route in state.discovery_routes.values_mut() {
             for request in &mut route.requested_network_variables {
+                let pass_through = request.value_id == MANAGED_PASS_THROUGH_GRANT;
                 if request.ty == ty
                     && request.refresh_pending
                     && (now < request.last_seen_ms
                         || now - request.last_seen_ms > DISCOVERY_ROUTE_TTL_MS
-                        || current != Some((request.value_id, request.writer)))
+                        || (managed
+                            && !pass_through
+                            && current != Some((request.value_id, request.writer)))
+                        || (pass_through && !duplicate))
                 {
                     request.refresh_pending = false;
                 }
@@ -278,8 +302,8 @@ impl Router {
                     .find(|request| {
                         request.ty == ty
                             && request.refresh_pending
-                            && request.upstream == src
-                            && request.value_id == id
+                            && ((request.upstream == src && request.value_id == id)
+                                || request.value_id == MANAGED_PASS_THROUGH_GRANT)
                     })
                     .map(|request| (side, *request))
             });

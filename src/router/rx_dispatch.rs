@@ -84,6 +84,11 @@ impl Router {
                 duplicate
             }
         };
+        // A replayed value answering a GET this router passed on without a
+        // cached value (see `MANAGED_PASS_THROUGH_GRANT`) is a duplicate here;
+        // let it through toward the requester below. Checked only for
+        // duplicates, which never reach the forwarding fast path.
+        let pass_through = duplicate && Self::has_managed_pass_through_locked(&st, ty);
         let cached = if duplicate {
             None
         } else {
@@ -126,6 +131,11 @@ impl Router {
         if let (Some(side), Some((key, _))) = (cached, plan_key) {
             let _ = key;
             self.verify_cached_route_plan(&item.data, Some(src), true, side);
+        }
+        if pass_through {
+            queued?;
+            self.forward_requested_managed_observation(item, true, ty)?;
+            return Ok(true);
         }
         if duplicate || cached.is_some() {
             return queued.map(|()| true);

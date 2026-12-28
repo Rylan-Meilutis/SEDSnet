@@ -39,6 +39,11 @@ impl DiscoverySenderState {
     }
 }
 
+/// `ManagedVariableSubscription::value_id` of a GET this router forwarded
+/// without a cached value: the next replayed value of the type from another
+/// side passes through once toward the requester.
+pub(super) const MANAGED_PASS_THROUGH_GRANT: u64 = 0;
+
 /// One bounded hop-send grant per requested variable and ingress segment.
 /// It does not create a new value or a new end-to-end reader cohort.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
