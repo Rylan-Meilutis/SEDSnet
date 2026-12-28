@@ -7,7 +7,11 @@ impl Router {
     /// destination owner behind this relay has already acknowledged it (the
     /// forwarded-receipt cache): the receipt on its way back was lost. Send the
     /// cached receipts back toward the sender, at most once per reliable
-    /// retransmit interval and `FORWARDED_RECEIPT_REPLAY_MAX` times per packet.
+    /// retransmit interval and `reliable_max_retries` times per packet: one
+    /// answer per publisher retry at most, never traffic of its own. (A fixed
+    /// cap of four replays left a publisher whose replays were all lost, an
+    /// outage of more than four retry intervals behind this router, pending
+    /// for good: its later retries were neither answered nor forwarded.)
     pub(super) fn replay_forwarded_receipts(
         &self,
         data: &RouterItem,
@@ -72,12 +76,14 @@ impl Router {
             let now = self.clock.now_ms();
             let cache = st.forwarded_receipts.as_mut().expect("checked cache");
             let (last, count) = cache.replays.get(&packet_id).copied().unwrap_or((0, 0));
-            if count >= FORWARDED_RECEIPT_REPLAY_MAX
+            if count >= runtime_reliable_max_retries()
                 || (count > 0 && now.saturating_sub(last) < runtime_reliable_retransmit_ms())
             {
                 return Ok(());
             }
-            cache.replays.insert(packet_id, (now, count + 1));
+            cache
+                .replays
+                .insert(packet_id, (now, count.saturating_add(1)));
             (
                 owners,
                 Self::sender_hash(&Self::canonical_sender_locked(&st, &sender)),

@@ -111,6 +111,12 @@ returned an end-to-end acknowledgement after local delivery, and retransmits are
 still outstanding. If one holder later disappears from discovery, that holder is removed from the pending obligation
 set so topology loss does not keep the end-to-end transaction alive forever.
 
+A receipt can be lost after a transit router forwarded it. That router keeps the receipts it
+forwarded and answers each later retry of the publisher with the cached receipt instead of passing
+the duplicate on: at most once per `reliable_retransmit_ms` and at most `reliable_max_retries`
+times per packet, so it never sends more than the publisher asks for (before 11.0.1 a fixed cap of
+four answers left the publisher pending for good after a longer outage).
+
 For ordered reliable links, packets that arrive after a missing sequence are buffered and partially
 acknowledged. That tells the sender not to retransmit those already-seen packets on timeout, while
 still allowing them to be sent again if the receiver explicitly requests them.

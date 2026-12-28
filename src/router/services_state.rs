@@ -120,11 +120,11 @@ pub(super) struct ForwardedReceiptCache {
     pub(super) destinations: OrdMap<u64, OrdSet<u64>>,
     pub(super) order: VecDeque<u64>,
     /// Receipt replays answered for a satisfied duplicate: (last ms, count).
-    pub(super) replays: OrdMap<u64, (u64, u8)>,
+    pub(super) replays: OrdMap<u64, (u64, u32)>,
 }
 
 /// A relay answers a duplicate whose every owner already acknowledged at most
-/// this many times per packet, once per reliable retransmit interval, with at
-/// most `FORWARDED_RECEIPT_REPLAY_OWNERS` cached receipts each time.
-pub(super) const FORWARDED_RECEIPT_REPLAY_MAX: u8 = 4;
+/// `reliable_max_retries` times per packet (the publisher retries no more),
+/// once per reliable retransmit interval, with at most this many cached
+/// receipts each time.
 pub(super) const FORWARDED_RECEIPT_REPLAY_OWNERS: usize = 4;
