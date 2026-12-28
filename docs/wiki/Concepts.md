@@ -91,6 +91,28 @@ Discovery is both a routing optimization and the guardrail that keeps normal use
 matching route is known. Control traffic continues to propagate so the network can converge after startup or a
 partition, and simple non-discovery deployments can still use explicit route rules.
 
+### Routing rules worth knowing
+
+These are intended behaviour, pinned by `tests/routing_semantics.rs`:
+
+- **Local consumption.** A router whose own handlers serve every endpoint of a type delivers that
+  type locally and does not send it to the network, even when other nodes also serve those
+  endpoints. An endpoint names a service the frame is for; when this node provides all of them, the
+  frame needs no link. To also reach other holders, give the type an endpoint this node does not
+  serve. (Network variables with a discovered remote owner are the exception: they replicate.)
+- **Every holder.** When an endpoint is held by nodes behind different sides, a frame of a type
+  with that endpoint goes to every holder, reliable or not, directly or through transit routers.
+- **Addresses beyond one hop.** Address records are hop-local. A neighbour resolves a hostname to
+  the address the host reports (static or assigned); a node two or more hops away resolves it to
+  the host's compact identity address (`sender_address_u32(hostname)`). P2P accepts either and
+  reaches the same host.
+- **Reliable send with no route.** A reliable send whose endpoints no known node holds fails at
+  once with `TelemetryError::Io` (C `SEDS_IO`): nothing could ever acknowledge it, so it is not
+  left pending. Boards treat `SEDS_IO` as "not sent".
+- **Client stats are per neighbour.** `client_stats` / `seds_router_export_client_stats` report a
+  hop neighbour's link counters and return `None` / `null` for a node further away; the topology
+  export lists every node.
+
 ## Time sync
 
 Time sync is an optional feature that adds built‑in packets and helpers for clock alignment between devices. A time
