@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 /// W (writer) - T (plain transit) - R (first reader); L joins T later and
 /// asks for the value. W answers with a replay of the value T already
-/// forwarded to R; before 11.0.1 T dropped it as a duplicate and L never got
+/// forwarded to R; before 11.1.0 T dropped it as a duplicate and L never got
 /// the value.
 #[test]
 fn late_joiner_refresh_crosses_a_transit_router_that_forwarded_the_original() {

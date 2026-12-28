@@ -117,7 +117,7 @@ enum {
  * values. Functions that can also return a count or a size (a required
  * buffer length, bytes written, a side ID) are declared to return int32_t:
  * a negative value is a SedsResult, a non-negative one is described with
- * the function. (Before 11.0.1 some of them were declared SedsResult; the
+ * the function. (Before 11.1.0 some of them were declared SedsResult; the
  * returned 32-bit value is the same.)
  *
  * Enum-valued parameters: the transport profile and the route selection

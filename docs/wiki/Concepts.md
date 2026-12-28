@@ -136,7 +136,7 @@ set so topology loss does not keep the end-to-end transaction alive forever.
 A receipt can be lost after a transit router forwarded it. That router keeps the receipts it
 forwarded and answers each later retry of the publisher with the cached receipt instead of passing
 the duplicate on: at most once per `reliable_retransmit_ms` and at most `reliable_max_retries`
-times per packet, so it never sends more than the publisher asks for (before 11.0.1 a fixed cap of
+times per packet, so it never sends more than the publisher asks for (before 11.1.0 a fixed cap of
 four answers let a longer outage exhaust the frame after the retry limit).
 
 A late joiner's refresh of a network variable (`request_managed_variable`) is answered with a

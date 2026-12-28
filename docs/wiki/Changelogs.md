@@ -1,6 +1,6 @@
 # Changelogs
 
-## Version 11.0.1 highlights
+## Version 11.1.0 highlights
 
 - Fix: a receipt lost behind a transit router is recovered; the router
   answers the publisher's retries from its receipt cache up to
@@ -11,6 +11,13 @@
   `seds_pkt_pack` returns `SEDS_SIZE_MISMATCH` for a short buffer.
 - Fix: embedded builds advertise zstd payload decoding (`0x40`) only after
   declaring a decoder (`embedded` enables `honest-codec-caps`).
+- Header (ABI unchanged): size-returning functions are declared `int32_t`,
+  the `_ex` log functions' queue flag is an `int`, enum arguments use their
+  integer types, and host CMake builds declare the compact-bundle functions.
+  C++ code storing those returns as `SedsResult` needs `int32_t`.
+- Fix: time sync saturates or wraps on extreme remote stamps instead of
+  overflowing; topology normalisation and same-process address seniority
+  no longer depend on order or timing.
 - Documented and pinned: local consumption, every-holder delivery, compact
   identity addresses beyond one hop, `SEDS_IO` for a reliable send with no
   route, per-neighbour client stats.

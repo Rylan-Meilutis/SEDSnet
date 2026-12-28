@@ -43,7 +43,7 @@ process, so the packed frame can be up to two bytes shorter. Asking for the
 size changes nothing. `seds_pkt_pack` needs a buffer of at least that size and
 returns the bytes written; with a NULL buffer or length 0 it returns the same
 bound, and with a smaller buffer it returns `SEDS_SIZE_MISMATCH`; neither
-writes anything or changes what a later pack emits (before 11.0.1 it returned
+writes anything or changes what a later pack emits (before 11.1.0 it returned
 the needed size, which looked like success, and a size query could make the
 next pack two bytes longer).
 

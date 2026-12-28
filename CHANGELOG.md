@@ -43,14 +43,40 @@
   size, stack and instruction counts on Cortex-M4 / M33 / M7 under QEMU.
   Usage: `docs/wiki/Usage-PQ-Crypto.md`.
 
-## 11.0.1
+## 11.1.0
 
 Fixes for end-to-end reliable recovery across transit routers, network
 variable refreshes for late joiners, `seds_pkt_pack_len`/`seds_pkt_pack`,
-and the payload compression bit embedded builds advertise. No frame format,
-C struct layout or function signature changed; the behaviour changes below
-are in return values and in one advertised capability bit. Rebuild boards
-and the station together as usual.
+the payload compression bit embedded builds advertise, time sync on
+extreme remote stamps, and the C header's types. No frame format, C struct
+layout, symbol or calling convention changed (the C ABI is the same); the
+C header now states the real types of some returns and arguments, which
+C++ code that stored those returns as `SedsResult` must follow (see
+"Header changes"). Rebuild boards and the station together as usual.
+
+### Header changes (ABI unchanged; C++ source may need edits)
+
+- Functions that return a size or count, or a negative `SedsResult` on
+  failure, are declared `int32_t` instead of `SedsResult`:
+  `seds_pkt_get_typed`, `seds_pkt_header_string`, `seds_pkt_to_string`,
+  `seds_error_to_string`, `seds_runtime_device_identifier` and
+  `seds_{router,relay}_export_{topology,client_stats,runtime_stats,memory_layout,destination_paths}`.
+  Each has an `@return` comment. Same 32-bit value as before; C code is
+  unaffected, while C++ code that assigned the result to a `SedsResult`
+  needs an `int32_t` (or a cast). The C and C++ wrappers' matching
+  functions return `int32_t` as well.
+- The `queue` argument of the four `seds_router_log_*_ex` functions is an
+  `int` in the library as in the header (it was read as a Rust `bool`, so
+  any value other than 0 or 1 was undefined behaviour); 0 sends at once,
+  any other value queues.
+- Enum-typed arguments are declared with their underlying integer type:
+  `profile` is `uint32_t /* SedsSideTransportProfile */` and `mode` is
+  `int32_t /* SedsRouteSelectionMode */`. `SedsElemKind` arguments keep the
+  enum type (board test mocks declare it) and are documented as 32-bit.
+- Host CMake builds define `SEDS_ENABLE_COMPACT_BUNDLE`, as they already
+  did `SEDS_ENABLE_FEC`: the host library always exports the compact-bundle
+  functions (Cargo default features), but the header hid them unless
+  `SEDSNET_COMPACT_BUNDLE=ON`. Embedded builds still need the option.
 
 ### Fixed
 
@@ -101,6 +127,24 @@ and the station together as usual.
   peak heap 32.9 KB -> 2.2 KB, five more allocations per message (more
   fragments).
 
+- Time sync no longer overflows on extreme remote stamps. The exchange
+  and the clock fit combined peer-supplied t2/t3 and the monotonic phase
+  with plain arithmetic, which panicked in debug builds and wrapped in
+  release on corrupt or extreme values (for example a huge peer
+  turnaround). The modular phase now wraps by design and delays, offsets
+  and slew readings saturate. Behaviour changes only for such values.
+- Discovery topology normalisation keeps the same entry for a duplicated
+  sender whatever the input order: ties on the sender ID now break by most
+  endpoints, then time sync sources, then connections, and the richest
+  entry is kept. Before, the survivor depended on arrival order.
+- "Older wins" address and hostname arbitration between routers of one
+  process follows creation order. The birth stamp keeps its wire form
+  (clock ms * 10^6 + instance sequence) but never falls at or below the
+  previous router's, so a router preempted while being created (or on a
+  later clock) no longer becomes junior to a router created after it.
+  Hosted builds only (a board runs one router; embedded images keep their
+  static RAM). Across processes nothing changes.
+
 ### Documented (intended behaviour, now pinned by tests)
 
 - A router whose own handlers serve every endpoint of a type keeps that
@@ -109,6 +153,16 @@ and the station together as usual.
   address; a reliable send with no route fails with `SEDS_IO`; client stats
   exist for hop neighbours only. See Concepts, "Routing rules worth
   knowing", and `tests/routing_semantics.rs`.
+
+### Tests
+
+- The varint size test uses a fixed packet nonce instead of the process
+  sequence, whose position (one or two varint bytes) depended on test order.
+- The unit-test schema registry loads `telemetry_config.test.json` and the
+  IPC test schema as it is created, before any test registers types, and
+  panics if one fails. It used to load them on first query and drop the
+  error, so when the shared fixture ran first the test schema was lost
+  silently (it failed with `BadArg` against the fixture's definitions).
 
 ## 11.0.0
 

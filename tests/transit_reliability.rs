@@ -80,7 +80,7 @@ fn chain4(ty_name: &str, mode: ReliableMode) -> (Net, DataType) {
 /// The receipt of B's first frame is lost between R1 and R2 (after R1
 /// forwarded it) for longer than four retry intervals. B's retries reach R1
 /// through R2, and R1, which forwarded the receipt, answers each from its
-/// receipt cache, once per retry interval. Before 11.0.1 R1 answered at most
+/// receipt cache, once per retry interval. Before 11.1.0 R1 answered at most
 /// four retries; with all four answers lost, B's later retries were neither
 /// answered nor forwarded, so the frame was exhausted after the retry limit
 /// and the ordered stream lost it.
