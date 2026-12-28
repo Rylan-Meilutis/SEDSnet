@@ -135,13 +135,13 @@
       },
       "leaf.log_text512": {
         "ops": 50,
-        "insns_per_op": 75900.76,
-        "allocs_per_op": 10.04,
-        "bytes_per_op": 30955.8,
-        "peak": 32872,
+        "insns_per_op": 63946.16,
+        "allocs_per_op": 15.04,
+        "bytes_per_op": 2504.8,
+        "peak": 2180,
         "locks_per_op": 17.0,
         "clock_per_op": 14.0,
-        "max_insns": 77114
+        "max_insns": 64885
       },
       "leaf.rx_deliver": {
         "ops": 200,

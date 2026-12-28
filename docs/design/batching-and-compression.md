@@ -40,9 +40,10 @@ Short answer, from the measurements below:
   On 160 B radio frames it never wins, and it costs 19 KB (encode) plus 31 KB
   (decode) of RAM and 25 KB or more of flash. Keep zstd for big nodes (N0,
   N6, H7) on links without a small frame cap.
-- Capability advertising is fixed behind `honest-codec-caps`. Hosted builds
-  still advertise zstd payload decoding. Embedded builds advertise it only
-  after `set_zstd_decode_capable(true)`. The new decode bits are
+- Capability advertising is fixed behind `honest-codec-caps`, which the
+  `embedded` feature enables (since 11.0.1). Hosted builds still advertise
+  zstd payload decoding. Embedded builds advertise it only after
+  `set_zstd_decode_capable(true)` (or `init_zstd_workspace` with a decoder). The new decode bits are
   `LINK_CAPABILITY_BATCH_DELTA`, `_BATCH_LZ` and `_BATCH_ZSTD`.
 
 ## 1. Inventory: what exists and what is reused

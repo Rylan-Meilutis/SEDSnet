@@ -19,7 +19,9 @@ crate-type = ["rlib", "staticlib"]
 [features]
 default = ["std", "timesync", "compact-bundle", "fec"]
 std = ["serde", "serde/std", "serde_json", "serde_json/std", "path-estimation"]
-embedded = ["timesync", "serde", "serde_json", "serde_json/alloc"]
+# Embedded builds advertise zstd payload decoding only after declaring a
+# decoder (`init_zstd_workspace` with one, or `set_zstd_decode_capable`).
+embedded = ["timesync", "serde", "serde_json", "serde_json/alloc", "honest-codec-caps"]
 python = ["std", "pyo3/extension-module", "pyo3/abi3-py39", "timesync", "compact-bundle", "fec"]
 # Opt-in flash reduction: drop zstd's long-distance matcher and target-block-size
 # compressor, which SEDSnet never enables. Frames are unchanged. See src/zstd_lean.rs.
