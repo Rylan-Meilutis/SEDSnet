@@ -81,3 +81,33 @@ fn pack_into_a_short_buffer_is_an_error_and_null_is_a_size_query() {
     assert_eq!(rc, -4, "SEDS_SIZE_MISMATCH");
     assert!(buf.iter().all(|&b| b == 0xAA), "short buffer was written");
 }
+
+#[test]
+fn a_size_query_or_refused_pack_does_not_make_the_next_pack_bigger() {
+    let (ty, ep) = schema();
+    let eps = [ep];
+    let payload = [3u8, 1, 4, 1];
+    // Fresh timestamps newer than any other packet of the test process: the
+    // first build of each uses up its freshness, so a query that built the
+    // packet would leave the next pack needing a nonce the size lacked.
+    for (i, refuse_first) in [(0u64, false), (1, true)] {
+        let v = view(ty, &eps, b"PACK_QUERY", &payload, (1u64 << 62) + 100 + i);
+        let size = seds_pkt_pack(&v, ptr::null_mut(), 0);
+        assert_eq!(size, seds_pkt_pack_len(&v), "the query reports the bound");
+        if refuse_first {
+            let mut short = vec![0u8; size as usize - 1];
+            let rc = seds_pkt_pack(&v, short.as_mut_ptr(), short.len());
+            assert_eq!(rc, -4);
+        }
+        let mut buf = vec![0u8; size as usize];
+        let got = seds_pkt_pack(&v, buf.as_mut_ptr(), buf.len());
+        assert!(got > 0 && got <= size, "pack {got} after query {size}");
+        // Neither the query nor the refusal used the freshness: no nonce.
+        assert!(
+            got < size,
+            "the first pack needed a nonce ({got} of {size})"
+        );
+        let pkt = crate::wire_format::unpack_packet(&buf[..got as usize]).unwrap();
+        assert_eq!(pkt.payload(), &payload[..]);
+    }
+}

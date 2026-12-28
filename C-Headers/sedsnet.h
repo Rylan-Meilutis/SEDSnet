@@ -1921,9 +1921,11 @@ int32_t seds_pkt_pack_len(const SedsPacketView * view);
 
 /** @brief Pack packet view into @p out.
  *
- * @return bytes written (> 0); with @p out NULL or @p out_len 0, the size the
- * frame needs (nothing written); SEDS_SIZE_MISMATCH when @p out_len is too
- * small (nothing written); another negative SedsResult on error. */
+ * @p out_len must be at least seds_pkt_pack_len(view).
+ * @return bytes written (> 0, at most seds_pkt_pack_len()); with @p out NULL
+ * or @p out_len 0, seds_pkt_pack_len(view) (nothing written, nothing
+ * changed); SEDS_SIZE_MISMATCH when @p out_len is smaller than that (nothing
+ * written, nothing changed); another negative SedsResult on error. */
 int32_t seds_pkt_pack(const SedsPacketView * view, uint8_t * out, size_t out_len);
 
 typedef struct SedsOwnedPacket SedsOwnedPacket;

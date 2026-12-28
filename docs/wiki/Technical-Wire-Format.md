@@ -39,11 +39,13 @@ These functions pack and unpack SEDSnet protocol frames.
 `seds_pkt_pack_len` returns a buffer size that always holds the frame
 `seds_pkt_pack` writes: it counts the packet nonce (up to two bytes) that
 packing adds when the timestamp is not newer than an earlier packet of the
-process, so the packed frame can be up to two bytes shorter. `seds_pkt_pack`
-returns the bytes written; with a NULL buffer or length 0 it returns the size
-the frame needs, and with a buffer that is too small it returns
-`SEDS_SIZE_MISMATCH` and writes nothing (before 11.0.1 it returned the needed
-size, which looked like success).
+process, so the packed frame can be up to two bytes shorter. Asking for the
+size changes nothing. `seds_pkt_pack` needs a buffer of at least that size and
+returns the bytes written; with a NULL buffer or length 0 it returns the same
+bound, and with a smaller buffer it returns `SEDS_SIZE_MISMATCH`; neither
+writes anything or changes what a later pack emits (before 11.0.1 it returned
+the needed size, which looked like success, and a size query could make the
+next pack two bytes longer).
 
 ## Frame layout
 
