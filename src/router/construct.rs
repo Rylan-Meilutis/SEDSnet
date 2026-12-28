@@ -191,6 +191,7 @@ impl Router {
             batch_pending: core::sync::atomic::AtomicBool::new(false),
             #[cfg(feature = "batch-delta")]
             batch_types: core::sync::atomic::AtomicU32::new(0),
+            managed_pass_through: AtomicBool::new(false),
             origin_epoch,
             origin_seq: AtomicU32::new(0),
         }

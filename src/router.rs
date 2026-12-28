@@ -276,6 +276,10 @@ pub struct Router {
     /// side's batch (false positives only cost a look under the lock).
     #[cfg(feature = "batch-delta")]
     batch_types: core::sync::atomic::AtomicU32,
+    /// Set while a managed-variable pass-through grant may be pending (see
+    /// `MANAGED_PASS_THROUGH_GRANT`): a false positive only costs a look
+    /// under the lock, and the receive paths skip that look while it is clear.
+    managed_pass_through: AtomicBool,
     /// Boot epoch stamped on every reliable frame this router originates.
     origin_epoch: u16,
     /// Last origin sequence stamped (see `wire_format::ReliableOrigin`).

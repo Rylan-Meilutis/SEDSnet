@@ -448,6 +448,7 @@ impl Router {
                     // answer through toward the requester's side, once.
                     request.value_id = MANAGED_PASS_THROUGH_GRANT;
                     request.refresh_pending = true;
+                    self.managed_pass_through.store(true, Ordering::Relaxed);
                 }
                 let existing = st.discovery_routes.get_mut(&side).and_then(|route| {
                     let previous = route

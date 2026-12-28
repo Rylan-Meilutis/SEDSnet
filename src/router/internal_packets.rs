@@ -235,6 +235,51 @@ impl Router {
         })
     }
 
+    /// Ends the pass-through grants for `ty` (a fresh value of it passed, so
+    /// the replay they wait for is no longer the answer) and every
+    /// pass-through grant past its lifetime, then refreshes the lock-free
+    /// hint.
+    pub(super) fn settle_managed_pass_through_locked(
+        &self,
+        st: &mut RouterInner,
+        fresh: Option<DataType>,
+        now: u64,
+    ) {
+        let mut pending = false;
+        for route in st.discovery_routes.values_mut() {
+            for request in &mut route.requested_network_variables {
+                if request.value_id != MANAGED_PASS_THROUGH_GRANT || !request.refresh_pending {
+                    continue;
+                }
+                if fresh == Some(request.ty)
+                    || now < request.last_seen_ms
+                    || now - request.last_seen_ms > DISCOVERY_ROUTE_TTL_MS
+                {
+                    request.refresh_pending = false;
+                } else {
+                    pending = true;
+                }
+            }
+        }
+        self.managed_pass_through.store(pending, Ordering::Relaxed);
+    }
+
+    /// Whether a frame comes from this router itself (an echo of this or an
+    /// earlier boot): never an answer to a GET this router passed on.
+    fn is_own_source_item(st: &RouterInner, item: &RouterItem) -> bool {
+        let source = match item {
+            RouterItem::Packet(pkt) => crate::packet::sender_address_u32(pkt.sender()),
+            RouterItem::Packed(bytes) => {
+                match wire_format::peek_routing_frame_info_unchecked(bytes.as_ref()) {
+                    Ok(info) => info.envelope.source_address,
+                    // Unparsable here: not passed through.
+                    Err(_) => return true,
+                }
+            }
+        };
+        source == st.own_source
+    }
+
     /// Explicit GET permits one unchanged observation to cross a completed
     /// proxy again. Queue admission owns only this hop, independently of old
     /// end-to-end ACKs. Source time and identity never change; this is not proof
@@ -253,16 +298,33 @@ impl Router {
         }
         // A router that does not manage the type only passes a replayed
         // value on (a duplicate) toward a GET it forwarded; it keeps no
-        // cache, so new values need nothing here.
+        // cache. With no pass-through grant pending, that is nothing to do
+        // (one atomic load on this path for every frame); a fresh value ends
+        // the grants for its type.
         let managed = self.is_managed_variable_type(ty);
-        if !managed && !duplicate {
-            return Ok(());
+        if !managed {
+            if !self.managed_pass_through.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let now = self.clock.now_ms();
+            let mut st = self.state.lock();
+            if !duplicate {
+                self.settle_managed_pass_through_locked(&mut st, Some(ty), now);
+                return Ok(());
+            }
+            if !Self::has_managed_pass_through_locked(&st, ty) {
+                return Ok(());
+            }
         }
         let id = Self::get_hash(&item.data);
         let untargeted = self.item_target_senders(&item.data)?.is_empty();
         let now = self.clock.now_ms();
         let priority = self.item_service_priority(&item.data)?;
         let mut state = self.state.lock();
+        // Only a genuine replay from elsewhere answers a pass-through grant;
+        // this router's own echo never does. (Stale frames never get here:
+        // both receive paths drop them first.)
+        let own_echo = duplicate && Self::is_own_source_item(&state, &item.data);
         let current = state
             .local_services
             .as_ref()
@@ -303,7 +365,7 @@ impl Router {
                         request.ty == ty
                             && request.refresh_pending
                             && ((request.upstream == src && request.value_id == id)
-                                || request.value_id == MANAGED_PASS_THROUGH_GRANT)
+                                || (request.value_id == MANAGED_PASS_THROUGH_GRANT && !own_echo))
                     })
                     .map(|request| (side, *request))
             });
@@ -354,6 +416,9 @@ impl Router {
                 request.refresh_pending = false;
                 request.next_refresh_ms = now.saturating_add(runtime_reliable_retransmit_ms());
             }
+        }
+        if self.managed_pass_through.load(Ordering::Relaxed) {
+            self.settle_managed_pass_through_locked(&mut state, None, now);
         }
         Ok(())
     }
