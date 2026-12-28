@@ -69,7 +69,7 @@ pub const MAX_RECENT_RX_IDS: usize = match option_env!("MAX_RECENT_RX_IDS") {
 };
 
 /// Shortest window a reliable end-to-end duplicate is recognised over, ms:
-/// the GS re-sends for 12 x 400 ms = 4.8 s, plus margin.
+/// a base station re-sends for 12 x 400 ms = 4.8 s, plus margin.
 pub const E2E_RX_WINDOW_MIN_MS: u64 = match option_env!("E2E_RX_WINDOW_MIN_MS") {
     Some(val) => parse_usize(val) as u64,
     None => 6_000,
@@ -107,13 +107,13 @@ pub const RX_REPLAY_PEERS: usize = match option_env!("RX_REPLAY_PEERS") {
 /// from 128 to 16384; one bit each). The sequence is shared by all of a
 /// source's application frames, best-effort and reliable, so size it for
 /// the source's combined origination rate times the longest a copy can lag
-/// (the reliable re-send window, about 6 s; relay, RRLS and multipath copies
+/// (the reliable re-send window, about 6 s; relay, backup-station and multipath copies
 /// lag far less). A copy is recognised until the source has originated
 /// `RX_REPLAY_WINDOW - 64` to `RX_REPLAY_WINDOW` newer frames (the window
 /// moves in 64-frame blocks); older ones are dropped unreceipted. 512
 /// covers 75 frames/s for 6 s (embedded), 4096 covers 680 frames/s (host).
 /// An embedded node that receives or relays a faster source (a 100 frame/s
-/// DAQ) should build with 1024 (64 more bytes per tracked source).
+/// sensor node) should build with 1024 (64 more bytes per tracked source).
 pub const RX_REPLAY_WINDOW: usize = match option_env!("RX_REPLAY_WINDOW") {
     Some(val) => parse_usize(val),
     None => {

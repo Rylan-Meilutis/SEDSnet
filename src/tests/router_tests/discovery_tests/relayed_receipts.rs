@@ -4,8 +4,8 @@ use super::*;
 
 #[test]
 fn relayed_copy_held_by_a_driver_queue_is_known_satisfied_once_every_owner_acked() {
-    // RF's radio or CAN driver queue still holds a relayed copy when the
-    // only destination's receipt passes back through RF: the driver asks
+    // N5's radio or CAN driver queue still holds a relayed copy when the
+    // only destination's receipt passes back through N5: the driver asks
     // before the physical write and drops it.
     crate::tests::ensure_common_test_schema();
     type Wire = Arc<Mutex<Vec<Vec<u8>>>>;
@@ -86,10 +86,10 @@ fn relayed_copy_held_by_a_driver_queue_is_known_satisfied_once_every_owner_acked
 
 #[test]
 fn relay_replays_cached_receipt_for_a_duplicate_every_owner_already_acked() {
-    // confirm6 at boot: FC's receipt for FLIGHT_STATE=1 passed through RF and
-    // was lost on air before the station heard it. RF had every receipt, so it
+    // confirm6 at boot: N1's receipt for FLIGHT_STATE=1 passed through N5 and
+    // was lost on air before the station heard it. N5 had every receipt, so it
     // dropped the station's next copies and the station retried to exhaustion.
-    // RF now answers such a duplicate with the cached receipt, rate-limited and
+    // N5 now answers such a duplicate with the cached receipt, rate-limited and
     // bounded so repeated copies cannot flood the link.
     crate::tests::ensure_common_test_schema();
     type Wire = Arc<Mutex<Vec<Vec<u8>>>>;

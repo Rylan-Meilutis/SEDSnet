@@ -23,7 +23,7 @@ set(SEDSNET_EMBEDDED_BUILD ON CACHE BOOL "" FORCE)
 # set(SEDSNET_FORCE_RELEASE ON CACHE BOOL "" FORCE)
 
 # set the sender name
-set(SEDSNET_DEVICE_IDENTIFIER "FC26_MAIN" CACHE STRING "" FORCE)
+set(SEDSNET_DEVICE_IDENTIFIER "NODE_MAIN" CACHE STRING "" FORCE)
 
 # optional compile-time env overrides
 set(SEDSNET_MAX_STACK_PAYLOAD "256" CACHE STRING "" FORCE)
@@ -62,7 +62,7 @@ include(FetchContent)
 set(SEDSNET_EMBEDDED_BUILD ON CACHE BOOL "" FORCE)
 set(SEDSNET_TARGET "thumbv7em-none-eabihf" CACHE STRING "" FORCE)
 set(SEDSNET_FORCE_RELEASE ON CACHE BOOL "" FORCE)
-set(SEDSNET_DEVICE_IDENTIFIER "FC26_MAIN" CACHE STRING "" FORCE)
+set(SEDSNET_DEVICE_IDENTIFIER "NODE_MAIN" CACHE STRING "" FORCE)
 set(SEDSNET_ENABLE_C_WRAPPER ON CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
@@ -104,7 +104,7 @@ follows the parent CMake configuration for single-config generators.
 If you want to call Cargo directly:
 
 ```
-DEVICE_IDENTIFIER=FC26_MAIN cargo build --release
+DEVICE_IDENTIFIER=NODE_MAIN cargo build --release
 ```
 
 The static library will be under `target/release/` (or under `target/<triple>/release` for embedded targets).
@@ -147,7 +147,7 @@ SedsRouter * router = seds_router_new_with_memory(
     now_ms, user, handlers, n_handlers,
     SEDS_ROUTER_E2E_PREFERRED, 7, &memory
 );
-seds_router_set_sender_id(router, "FC26_MAIN", 9);
+seds_router_set_sender_id(router, "NODE_MAIN", 9);
 seds_router_configure_address(router, 2, 0x10203040); /* 0=dynamic, 1=requested, 2=static */
 seds_router_configure_timesync(router, true, 2, 100, 5000, 2000, 2000);
 ```
@@ -202,7 +202,7 @@ static SedsResult tx_can(const uint8_t *bytes, size_t len, void *user)
 void app_init(void)
 {
     SedsWrapperRouterConfig cfg = seds_wrapper_router_default_config();
-    cfg.sender = SEDS_NAME_LITERAL("FC26_MAIN");
+    cfg.sender = SEDS_NAME_LITERAL("NODE_MAIN");
     cfg.configure_timesync = true;
 
     seds_global_router_init(&cfg);
@@ -227,7 +227,7 @@ Minimal global-relay usage:
 
 ```C
 SedsWrapperRelayConfig cfg = seds_wrapper_relay_default_config();
-cfg.sender = SEDS_NAME_LITERAL("RF_RELAY");
+cfg.sender = SEDS_NAME_LITERAL("RADIO_RELAY");
 seds_global_relay_init(&cfg);
 
 SedsSideRef can = seds_global_relay_add_packed_small_side(
@@ -344,7 +344,7 @@ clock. On `no_std` builds, provide a monotonic clock callback.
 ## Native Board Helpers
 
 The optional `c-wrapper/` sources provide the reusable router-node wrapper pattern used by the
-gateway, RF, actuator, power, valve, DAQ, and flight-computer firmware. Enable it with:
+hub, radio, actuator, power, valve, sensor and controller firmware. Enable it with:
 
 ```cmake
 set(SEDSNET_ENABLE_C_WRAPPER ON CACHE BOOL "" FORCE)
@@ -481,7 +481,7 @@ create the router with an E2E mode:
 seds_dtype_set_e2e_encryption_policy((uint32_t)flight_state_ty.id, SEDS_E2E_REQUIRE_ON);
 
 SedsWrapperRouterConfig cfg = seds_wrapper_router_default_config();
-cfg.sender = SEDS_NAME_LITERAL("FLIGHT_COMPUTER");
+cfg.sender = SEDS_NAME_LITERAL("CONTROLLER");
 cfg.e2e_mode = SEDS_ROUTER_E2E_REQUIRED_ONLY;
 cfg.e2e_key_id = 7U;
 (void)seds_global_router_init(&cfg);

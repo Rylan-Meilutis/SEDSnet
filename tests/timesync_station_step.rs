@@ -41,7 +41,7 @@ struct Net {
 }
 
 impl Net {
-    /// GS --Wi-Fi-- GATEWAY --CAN-- ACTUATOR; GS --radio (25% loss)-- RF --CAN-- FC.
+    /// N0 --Wi-Fi-- HUB --CAN-- ACTUATOR; N0 --radio (25% loss)-- N5 --CAN-- N1.
     fn field() -> Self {
         let now = Arc::new(AtomicU64::new(60_000));
         let source = TimeSyncConfig {
@@ -50,11 +50,11 @@ impl Net {
             ..Default::default()
         };
         let nodes = [
-            ("GS", source),
-            ("GATEWAY", Default::default()),
+            ("N0", source),
+            ("HUB", Default::default()),
             ("ACTUATOR", Default::default()),
-            ("RF", Default::default()),
-            ("FC", Default::default()),
+            ("N5", Default::default()),
+            ("N1", Default::default()),
         ]
         .into_iter()
         .map(|(name, cfg)| {
@@ -165,10 +165,10 @@ impl Net {
     }
 
     fn worst_offset_ms(&self) -> u64 {
-        let gs = self.nodes[0].network_time_ms().unwrap();
+        let n0 = self.nodes[0].network_time_ms().unwrap();
         self.nodes[1..]
             .iter()
-            .map(|n| n.network_time_ms().map_or(u64::MAX, |t| t.abs_diff(gs)))
+            .map(|n| n.network_time_ms().map_or(u64::MAX, |t| t.abs_diff(n0)))
             .max()
             .unwrap()
     }
@@ -274,7 +274,7 @@ fn flight_state_written_after_a_step_back_supersedes_and_pre_step_copies_never_r
         let pkt = Packet::new(
             ty,
             &[ep],
-            "GS",
+            "N0",
             net.station_time(),
             Arc::<[u8]>::from([value]),
         )

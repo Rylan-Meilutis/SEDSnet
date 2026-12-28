@@ -144,10 +144,10 @@ fn relay_status_reclaim(compact: bool) {
         .rx_from_side(
             egress,
             build_discovery_topology(
-                "GS",
+                "N0",
                 0,
                 &[TopologyBoardNode {
-                    sender_id: "GS".into(),
+                    sender_id: "N0".into(),
                     reachable_endpoints: vec![ep],
                     reachable_timesync_sources: vec![],
                     connections: vec![],
@@ -223,11 +223,11 @@ fn managed_subscription_request_avoids_full_schema_scratch() {
     extern "C" fn subscription_headroom(additional: usize, largest: usize) -> bool {
         additional <= 5000 && largest <= 2048
     }
-    let router = Router::new_with_clock(RouterConfig::default().with_sender("GB"), Box::new(|| 0));
+    let router = Router::new_with_clock(RouterConfig::default().with_sender("N8"), Box::new(|| 0));
     let side = router.add_side_packed("uart", |_| Ok(()));
     sedsnet::memory_admission::set_probe(Some(subscription_headroom));
     for time in 1..=3 {
-        let packet = build_managed_variable_request("GS", time, ty).unwrap();
+        let packet = build_managed_variable_request("N0", time, ty).unwrap();
         let bytes = sedsnet::wire_format::pack_packet(&packet);
         router.rx_packed_from_side(&bytes, side).unwrap();
     }
@@ -273,7 +273,7 @@ fn relay_forwards_subscription_request_without_schema_scratch() {
         additional <= 5000 && largest <= 2048
     }
     sedsnet::memory_admission::set_probe(Some(subscription_headroom));
-    let packet = build_managed_variable_request("GS", 1, ty).unwrap();
+    let packet = build_managed_variable_request("N0", 1, ty).unwrap();
     relay
         .rx_packed_from_side(side, &sedsnet::wire_format::pack_packet(&packet))
         .unwrap();
@@ -309,9 +309,9 @@ fn topology_updates_move_new_nodes_and_do_not_clone_retained_graphs() {
         sender_id: name.into(),
         reachable_endpoints: vec![sedsnet::config::DataEndpoint(ep)],
         reachable_timesync_sources: vec!["UTC".into()],
-        connections: vec!["GS".into()],
+        connections: vec!["N0".into()],
     };
-    let mut retained = vec![board("AB", 5), board("VB", 6)];
+    let mut retained = vec![board("N3", 5), board("N2", 6)];
     // Prepare input outside the measured region: decoding already owns it.
     let updates: Vec<_> = (0..1000)
         .map(|i| DiscoveryTopologyUpdate {
@@ -328,8 +328,8 @@ fn topology_updates_move_new_nodes_and_do_not_clone_retained_graphs() {
     assert_eq!(count, 0, "unchanged update copied the retained graph");
     let update = DiscoveryTopologyUpdate {
         incremental: true,
-        boards: vec![board("VB", 7), board("FC", 8)],
-        removed: vec!["AB".into(), "VB".into()],
+        boards: vec![board("N2", 7), board("N1", 8)],
+        removed: vec!["N3".into(), "N2".into()],
     };
     retained.reserve(1);
     ALLOCATION_COUNT.with(|n| n.set(Some(0)));
@@ -341,7 +341,7 @@ fn topology_updates_move_new_nodes_and_do_not_clone_retained_graphs() {
             .iter()
             .map(|n| n.sender_id.as_str())
             .collect::<Vec<_>>(),
-        vec!["FC", "VB"]
+        vec!["N1", "N2"]
     );
     assert_eq!(
         retained[1].reachable_endpoints,
@@ -354,7 +354,7 @@ fn topology_updates_move_new_nodes_and_do_not_clone_retained_graphs() {
         DiscoveryTopologyUpdate {
             incremental: true,
             boards: vec![same],
-            removed: vec!["VB".into()],
+            removed: vec!["N2".into()],
         }
     ));
     assert!(apply_topology_update(

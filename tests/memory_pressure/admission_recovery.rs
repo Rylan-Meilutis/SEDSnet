@@ -222,10 +222,10 @@ fn live_return_route_survives_refused_ingress_but_invalid_or_wrong_side_does_not
     let relay_side = relay.add_side_packed("uart", |_| Ok(()));
     let relay_other = relay.add_side_packed("other", |_| Ok(()));
     let discovery = build_discovery_topology(
-        "LIVE_GS",
+        "LIVE_N0",
         0,
         &[TopologyBoardNode {
-            sender_id: "LIVE_GS".into(),
+            sender_id: "LIVE_N0".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
             connections: vec![],
@@ -237,9 +237,9 @@ fn live_return_route_survives_refused_ingress_but_invalid_or_wrong_side_does_not
     relay.process_all_queues().unwrap();
     assert!(!router.export_topology().routes.is_empty());
     assert!(!relay.export_topology().routes.is_empty());
-    let packet = Packet::new(ty, &[ep], "LIVE_GS", 1, Arc::from(1f32.to_le_bytes())).unwrap();
+    let packet = Packet::new(ty, &[ep], "LIVE_N0", 1, Arc::from(1f32.to_le_bytes())).unwrap();
     let wire = sedsnet::wire_format::pack_packet(&packet);
-    let foreign = Packet::new(ty, &[ep], "UNKNOWN_GS", 1, Arc::from(1f32.to_le_bytes())).unwrap();
+    let foreign = Packet::new(ty, &[ep], "UNKNOWN_N0", 1, Arc::from(1f32.to_le_bytes())).unwrap();
     let foreign = sedsnet::wire_format::pack_packet(&foreign);
     let mut corrupt = wire.to_vec();
     let end = corrupt.len() - 1;

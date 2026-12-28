@@ -48,10 +48,10 @@ fn cached_bridge_forwards_in_small_fragments_without_admitting_cold_work() {
     router
         .rx_from_side(
             &build_discovery_topology(
-                "GS",
+                "N0",
                 0,
                 &[TopologyBoardNode {
-                    sender_id: "GS".into(),
+                    sender_id: "N0".into(),
                     reachable_endpoints: vec![ep],
                     reachable_timesync_sources: vec![],
                     connections: vec![],
@@ -169,11 +169,11 @@ fn repeated_topology_merge_reuses_retained_nodes_without_scratch_allocations() {
         sender_id: name.into(),
         reachable_endpoints: endpoints,
         reachable_timesync_sources: vec!["UTC".into()],
-        connections: vec!["GS".into()],
+        connections: vec!["N0".into()],
     };
     let mut retained = vec![
-        board("AB", vec![sedsnet::config::DataEndpoint(5)]),
-        board("VB", vec![sedsnet::config::DataEndpoint(6)]),
+        board("N1", vec![sedsnet::config::DataEndpoint(5)]),
+        board("N3", vec![sedsnet::config::DataEndpoint(6)]),
     ];
     let refresh = retained.clone();
     ALLOCATION_COUNT.with(|n| n.set(Some(0)));
@@ -194,20 +194,20 @@ fn repeated_topology_merge_reuses_retained_nodes_without_scratch_allocations() {
     assert_eq!(retained, refresh);
     // Keep last-wins destination semantics, union source duplicates, and
     // normalize ordering/self connections without losing any new reachability.
-    retained.insert(0, board("AB", vec![sedsnet::config::DataEndpoint(9)]));
+    retained.insert(0, board("N1", vec![sedsnet::config::DataEndpoint(9)]));
     let mut updates = vec![
-        board("AB", vec![sedsnet::config::DataEndpoint(7)]),
-        board("AB", vec![sedsnet::config::DataEndpoint(8)]),
-        board("FC", vec![]),
+        board("N1", vec![sedsnet::config::DataEndpoint(7)]),
+        board("N1", vec![sedsnet::config::DataEndpoint(8)]),
+        board("N2", vec![]),
     ];
-    updates[0].connections.push("AB".into());
+    updates[0].connections.push("N1".into());
     merge_topology_boards(&mut retained, &updates);
     assert_eq!(
         retained
             .iter()
             .map(|n| n.sender_id.as_str())
             .collect::<Vec<_>>(),
-        vec!["AB", "FC", "VB"]
+        vec!["N1", "N2", "N3"]
     );
     assert_eq!(
         retained[0].reachable_endpoints,
@@ -217,7 +217,7 @@ fn repeated_topology_merge_reuses_retained_nodes_without_scratch_allocations() {
             sedsnet::config::DataEndpoint(8)
         ]
     );
-    assert_eq!(retained[0].connections, vec!["GS"]);
+    assert_eq!(retained[0].connections, vec!["N0"]);
     assert_eq!(retained[0].reachable_timesync_sources, vec!["UTC"]);
 }
 
@@ -287,10 +287,10 @@ fn cached_multi_endpoint_bridge(endpoint_count: usize, inline_contract: bool) {
     router
         .rx_from_side(
             &build_discovery_topology(
-                "GS",
+                "N0",
                 0,
                 &[TopologyBoardNode {
-                    sender_id: "GS".into(),
+                    sender_id: "N0".into(),
                     reachable_endpoints: vec![ep],
                     reachable_timesync_sources: vec![],
                     connections: vec![],

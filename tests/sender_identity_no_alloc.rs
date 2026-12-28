@@ -204,9 +204,9 @@ fn station_match_rust_and_c_predicates_allocate_nothing() {
     );
     let c = seds_router_new(None, ptr::null_mut(), ptr::null(), 0);
     assert!(!c.is_null());
-    let station = "RRLS";
+    let station = "N7";
     let compact = format!("@addr:{}", sedsnet::packet::sender_address_u32(station));
-    let other = "GS";
+    let other = "N0";
     let round = || {
         assert!(receiver.sender_matches_station(&compact, station));
         assert!(!receiver.sender_matches_station(&compact, other));

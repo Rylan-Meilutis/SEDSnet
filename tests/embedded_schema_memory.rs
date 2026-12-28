@@ -67,11 +67,11 @@ fn embedded_schema_encodes_directly_into_one_large_allocation() {
     );
     assert_eq!(decoded.payload(), scalar.payload());
     assert_eq!(decoded.packet_id(), scalar.packet_id());
-    let first = build_discovery_schema("GB", 1).unwrap();
+    let first = build_discovery_schema("N8", 1).unwrap();
     let payload_len = first.payload().len();
     assert!(payload_len > 256);
     LARGE.with(|v| v.set(Some((payload_len, 0))));
-    let packet = build_discovery_schema("GB", 2).unwrap();
+    let packet = build_discovery_schema("N8", 2).unwrap();
     let large = LARGE.with(|v| v.replace(None).unwrap().1);
     assert_eq!(
         large, 1,
@@ -88,14 +88,14 @@ fn embedded_schema_encodes_directly_into_one_large_allocation() {
         false
     }
     sedsnet::memory_admission::set_probe(Some(deny));
-    let rejected = build_discovery_schema("GB", 3);
+    let rejected = build_discovery_schema("N8", 3);
     sedsnet::memory_admission::set_probe(None);
     assert!(matches!(
         rejected,
         Err(sedsnet::TelemetryError::Io("memory pressure"))
     ));
     assert_eq!(
-        build_discovery_schema("GB", 4).unwrap().payload(),
+        build_discovery_schema("N8", 4).unwrap().payload(),
         first.payload()
     );
     for ty in expected.types {
@@ -176,7 +176,7 @@ fn embedded_schema_encodes_directly_into_one_large_allocation() {
     let unknown = sedsnet::packet::Packet::new(
         first.data_type(),
         first.endpoints(),
-        "GB",
+        "N8",
         9,
         std::sync::Arc::from(unknown_payload),
     )

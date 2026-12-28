@@ -56,7 +56,7 @@ fn small_wire_packets_do_not_allocate_temporary_contract_buffers() {
     )
     .unwrap();
     let reliable = Packet::from_f32_slice(reliable_ty, &[2.0], &[ep], 127).unwrap();
-    // Captured GroundStation receipt with a frozen shape and two targets.
+    // Captured BaseStation receipt with a frozen shape and two targets.
     let ack = sedsnet::wire_format::unpack_packet(&[
         0x0c, 0x01, 0xcd, 0x8d, 0xbb, 0x3b, 0x14, 0x03, 0x44, 0x02, 0x02, 0xee, 0x92, 0x01, 0x79,
         0x4a, 0x2b, 0xa4, 0xed, 0x5f, 0x43, 0x92, 0x9e, 0x12, 0xbb, 0xfc, 0xa7, 0xef, 0x01, 0x95,
@@ -324,7 +324,7 @@ fn waiting_ordered_receipts_do_not_allocate_idle_maintenance_scratch() {
 fn best_effort_telemetry_keeps_small_frames_and_does_not_fill_receipt_window() {
     use sedsnet::discovery::{TopologyBoardNode, build_discovery_topology};
     let _lock = TEST_LOCK.lock().unwrap();
-    let ep = register_endpoint_with_description("BEST_EFFORT_GS", "", false).unwrap();
+    let ep = register_endpoint_with_description("BEST_EFFORT_N0", "", false).unwrap();
     let ty = register_data_type_with_description(
         "BEST_EFFORT_SIX_FLOATS",
         "",
@@ -334,7 +334,7 @@ fn best_effort_telemetry_keeps_small_frames_and_does_not_fill_receipt_window() {
         0,
     )
     .unwrap();
-    let router = Router::new_with_clock(RouterConfig::default().with_sender("FC"), Box::new(|| 0));
+    let router = Router::new_with_clock(RouterConfig::default().with_sender("N1"), Box::new(|| 0));
     let sizes = Arc::new(std::sync::Mutex::new(Vec::new()));
     let output = sizes.clone();
     let side = router.add_side_packed("radio", move |bytes| {
@@ -344,10 +344,10 @@ fn best_effort_telemetry_keeps_small_frames_and_does_not_fill_receipt_window() {
         Ok(())
     });
     let topology = build_discovery_topology(
-        "GS",
+        "N0",
         0,
         &[TopologyBoardNode {
-            sender_id: "GS".into(),
+            sender_id: "N0".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
             connections: vec![],
@@ -359,7 +359,7 @@ fn best_effort_telemetry_keeps_small_frames_and_does_not_fill_receipt_window() {
     // No receiver receipts: a best-effort stream must still keep sending.
     // Exercise four times the normal retained-receipt window.
     for timestamp in 1..=64 {
-        let packet = Packet::new(ty, &[ep], "FC", timestamp, Arc::from([0u8; 24])).unwrap();
+        let packet = Packet::new(ty, &[ep], "N1", timestamp, Arc::from([0u8; 24])).unwrap();
         // The router stamps an origin: 2 bytes more than the unstamped field.
         let plain_size = sedsnet::wire_format::pack_packet(&packet).len() + 2;
         router.tx(packet).unwrap();

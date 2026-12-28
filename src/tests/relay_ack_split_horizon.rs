@@ -17,7 +17,7 @@ fn named_receipts_do_not_escape_the_publishers_ingress_segment() {
             assert_eq!((can, ethernet), (0, 1));
             let announce_side = publisher_side.unwrap_or(can);
             let name = if publisher_side.is_some() {
-                "VB"
+                "N2"
             } else {
                 "UNRELATED"
             };
@@ -33,7 +33,7 @@ fn named_receipts_do_not_escape_the_publishers_ingress_segment() {
             let ack = Packet::new(
                 DataType::ReliableAck,
                 &[DataEndpoint::Discovery],
-                "E2EACK:DAQ",
+                "E2EACK:N6",
                 100,
                 Arc::<[u8]>::from(1234_u64.to_le_bytes()),
             )
@@ -42,7 +42,7 @@ fn named_receipts_do_not_escape_the_publishers_ingress_segment() {
                 &ack,
                 None,
                 None,
-                &[Router::sender_hash("DAQ"), Router::sender_hash("VB")],
+                &[Router::sender_hash("N6"), Router::sender_hash("N2")],
             )
             .unwrap();
             if packed {

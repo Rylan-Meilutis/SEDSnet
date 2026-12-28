@@ -19,7 +19,7 @@ def main() -> None:
         e2e_encryption=E2E_PREFER_OFF,
     )
 
-    router = seds.Router(hostname="FLIGHT_COMPUTER", e2e_mode=1, e2e_key_id=7)
+    router = seds.Router(hostname="CONTROLLER", e2e_mode=1, e2e_key_id=7)
     router.enable_network_variable(flight_state, True, True)
     router.add_side_packed("RADIO", lambda _bytes: None)
 

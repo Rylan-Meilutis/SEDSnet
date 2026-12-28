@@ -146,8 +146,8 @@ fn model_with(
         umbilical_frames,
         accept_from_ms,
     };
-    announce(&m, m.radio, "SIDE_BUSY_FC");
-    announce(&m, m.umbilical, "SIDE_BUSY_AB");
+    announce(&m, m.radio, "SIDE_BUSY_N1");
+    announce(&m, m.umbilical, "SIDE_BUSY_N3");
     m
 }
 
@@ -217,22 +217,22 @@ fn umbilical_latency(
         ReliableMode::Ordered => "ORDERED",
         ReliableMode::Unordered => "UNORDERED",
     };
-    let radio_ty = test_type(&format!("SIDE_BUSY_RADIO_{tag}"), "SIDE_BUSY_FC", mode, 10);
+    let radio_ty = test_type(&format!("SIDE_BUSY_RADIO_{tag}"), "SIDE_BUSY_N1", mode, 10);
     let umbilical_ty = test_type(
         &format!("SIDE_BUSY_UMBILICAL_{tag}"),
-        "SIDE_BUSY_AB",
+        "SIDE_BUSY_N3",
         mode,
         10,
     );
     let m = model(refusals_per_ms, mode);
     for index in 0..backlog {
-        queue(&m, radio_ty, "SIDE_BUSY_FC", index as f32);
+        queue(&m, radio_ty, "SIDE_BUSY_N1", index as f32);
     }
     for _ in 0..50 {
         pass(&m, 1);
     }
     let start = m.now.load(Ordering::Relaxed);
-    queue(&m, umbilical_ty, "SIDE_BUSY_AB", 0.0);
+    queue(&m, umbilical_ty, "SIDE_BUSY_N3", 0.0);
     let offers_before = m.radio_offers.lock().unwrap().len();
     let mut passes = 0u32;
     while m.now.load(Ordering::Relaxed) - start < limit_ms {
@@ -279,25 +279,25 @@ fn a_side_refusing_one_frame_is_still_offered_the_next_of_its_priority() {
     // of the same priority, in the same pass, when nothing else waits.
     let refused = test_type(
         "SIDE_BUSY_SAME_REFUSED",
-        "SIDE_BUSY_FC",
+        "SIDE_BUSY_N1",
         ReliableMode::None,
         10,
     );
     let taken = test_type(
         "SIDE_BUSY_SAME_TAKEN",
-        "SIDE_BUSY_FC",
+        "SIDE_BUSY_N1",
         ReliableMode::None,
         10,
     );
     let m = model_accepting(1_000, ReliableMode::None, Some(taken));
     for index in 0..100 {
-        queue(&m, refused, "SIDE_BUSY_FC", index as f32);
+        queue(&m, refused, "SIDE_BUSY_N1", index as f32);
     }
     for _ in 0..10 {
         pass(&m, 1);
     }
     m.radio_offers.lock().unwrap().clear();
-    queue(&m, taken, "SIDE_BUSY_FC", 0.0);
+    queue(&m, taken, "SIDE_BUSY_N1", 0.0);
     pass(&m, 1);
     let offers = m.radio_offers.lock().unwrap().clone();
     assert!(
@@ -310,31 +310,31 @@ fn a_side_refusing_one_frame_is_still_offered_the_next_of_its_priority() {
 fn critical_frames_still_go_first_past_a_busy_side() {
     let radio_ty = test_type(
         "SIDE_BUSY_PRIO_RADIO",
-        "SIDE_BUSY_FC",
+        "SIDE_BUSY_N1",
         ReliableMode::None,
         10,
     );
     let critical_radio = test_type(
         "SIDE_BUSY_PRIO_RADIO_CRITICAL",
-        "SIDE_BUSY_FC",
+        "SIDE_BUSY_N1",
         ReliableMode::None,
         250,
     );
     let normal_umbilical = test_type(
         "SIDE_BUSY_PRIO_UMBILICAL",
-        "SIDE_BUSY_AB",
+        "SIDE_BUSY_N3",
         ReliableMode::None,
         10,
     );
     let critical_umbilical = test_type(
         "SIDE_BUSY_PRIO_UMBILICAL_CRITICAL",
-        "SIDE_BUSY_AB",
+        "SIDE_BUSY_N3",
         ReliableMode::None,
         250,
     );
     let m = model(1_000, ReliableMode::None);
     for index in 0..100 {
-        queue(&m, radio_ty, "SIDE_BUSY_FC", index as f32);
+        queue(&m, radio_ty, "SIDE_BUSY_N1", index as f32);
     }
     for _ in 0..60 {
         pass(&m, 1);
@@ -345,9 +345,9 @@ fn critical_frames_still_go_first_past_a_busy_side() {
     // queue's priority burst: after eight higher-priority picks one
     // lower-priority frame takes a turn.)
     m.radio_offers.lock().unwrap().clear();
-    queue(&m, normal_umbilical, "SIDE_BUSY_AB", 0.0);
-    queue(&m, critical_umbilical, "SIDE_BUSY_AB", 0.0);
-    queue(&m, critical_radio, "SIDE_BUSY_FC", 0.0);
+    queue(&m, normal_umbilical, "SIDE_BUSY_N3", 0.0);
+    queue(&m, critical_umbilical, "SIDE_BUSY_N3", 0.0);
+    queue(&m, critical_radio, "SIDE_BUSY_N1", 0.0);
     pass(&m, 1);
     let offers: Vec<_> = m
         .radio_offers
@@ -377,25 +377,25 @@ fn a_side_refusing_one_priority_is_still_offered_another() {
     // low-priority one: that frame still goes out in the next pass.
     let refused = test_type(
         "SIDE_BUSY_CLASS_REFUSED",
-        "SIDE_BUSY_FC",
+        "SIDE_BUSY_N1",
         ReliableMode::None,
         200,
     );
     let taken = test_type(
         "SIDE_BUSY_CLASS_TAKEN",
-        "SIDE_BUSY_FC",
+        "SIDE_BUSY_N1",
         ReliableMode::None,
         10,
     );
     let m = model_accepting(2, ReliableMode::None, Some(taken));
     for index in 0..100 {
-        queue(&m, refused, "SIDE_BUSY_FC", index as f32);
+        queue(&m, refused, "SIDE_BUSY_N1", index as f32);
     }
     for _ in 0..60 {
         pass(&m, 1);
     }
     m.radio_offers.lock().unwrap().clear();
-    queue(&m, taken, "SIDE_BUSY_FC", 0.0);
+    queue(&m, taken, "SIDE_BUSY_N1", 0.0);
     pass(&m, 1);
     let offers = m.radio_offers.lock().unwrap().clone();
     assert!(
@@ -418,25 +418,25 @@ fn a_busy_side_takes_a_lower_priority_frame_it_has_room_for_while_another_side_i
     // (an earlier version of the pass-over kept it waiting 26 passes).
     let refused = test_type(
         "SIDE_BUSY_MIX_REFUSED",
-        "SIDE_BUSY_FC",
+        "SIDE_BUSY_N1",
         ReliableMode::None,
         200,
     );
     let control = test_type(
         "SIDE_BUSY_MIX_CONTROL",
-        "SIDE_BUSY_FC",
+        "SIDE_BUSY_N1",
         ReliableMode::None,
         100,
     );
-    let bulk = test_type("SIDE_BUSY_MIX_BULK", "SIDE_BUSY_AB", ReliableMode::None, 10);
+    let bulk = test_type("SIDE_BUSY_MIX_BULK", "SIDE_BUSY_N3", ReliableMode::None, 10);
     // Refusals are cheap here (a thousand per millisecond), as on a real
     // radio writer; the umbilical's frames are the slow work.
     let m = model_with(1_000, ReliableMode::None, Some(control), 4);
     m.accept_from_ms.store(u64::MAX, Ordering::Relaxed);
     for index in 0..3 {
-        queue(&m, refused, "SIDE_BUSY_FC", index as f32);
+        queue(&m, refused, "SIDE_BUSY_N1", index as f32);
     }
-    queue(&m, control, "SIDE_BUSY_FC", 0.0);
+    queue(&m, control, "SIDE_BUSY_N1", 0.0);
     for _ in 0..5 {
         pass(&m, 1);
     }
@@ -449,7 +449,7 @@ fn a_busy_side_takes_a_lower_priority_frame_it_has_room_for_while_another_side_i
         "the control frame was refused once"
     );
     for index in 0..300 {
-        queue(&m, bulk, "SIDE_BUSY_AB", index as f32);
+        queue(&m, bulk, "SIDE_BUSY_N3", index as f32);
     }
     m.accept_from_ms
         .store(m.now.load(Ordering::Relaxed), Ordering::Relaxed);

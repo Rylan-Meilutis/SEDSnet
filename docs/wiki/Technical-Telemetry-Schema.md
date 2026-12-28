@@ -164,7 +164,7 @@ Notes:
 
 A schema file is an optional seed. Hosted and embedded nodes can register
 endpoints and data types at runtime, announce their definitions, and learn
-complementary catalogs through routers or relays. A gateway does not need a
+complementary catalogs through routers or relays. A hub does not need a
 compiled copy of a new application's schema to forward it.
 
 Automatic identities derive from canonical wire names, independently of file

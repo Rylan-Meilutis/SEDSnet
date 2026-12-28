@@ -40,7 +40,7 @@ fn refused_control_band_does_not_block_available_general_capacity() {
 
 #[test]
 fn refused_general_band_does_not_block_available_control_reserve() {
-    // Match the RF transport's independent capacities: general traffic can
+    // Match the N5 transport's independent capacities: general traffic can
     // remain full after one of its two control-reserved slots opens.
     let capacity = 16 * core::mem::size_of::<Item>();
     let mut queue = BoundedDeque::new(capacity, capacity, 1.0);

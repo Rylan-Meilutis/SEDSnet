@@ -48,7 +48,7 @@ fn blocked_transport_does_not_block_an_independent_side_but_serializes_itself() 
     let packet = crate::packet::Packet::new_local(
         ty,
         crate::message_meta(ty).endpoints_owned(),
-        Arc::from("GS"),
+        Arc::from("N0"),
         1,
         crate::config::StandardSmallPayload::new(&[1]),
     )

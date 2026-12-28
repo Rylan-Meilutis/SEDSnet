@@ -40,7 +40,7 @@ example `src/router/latest/tests/` and `src/c_api/tests/`.
 
 The mixed-link reliability regressions in
 `tests/rust-system-test/reliable_drop_test.rs` cover ACK-gated ordered transitions,
-lost final ACKs through unsequenced Gateway links, compact ACK dictionaries during
+lost final ACKs through unsequenced Hub links, compact ACK dictionaries during
 topology changes, and fresh-command delivery after the churn soak restores links.
 Fault-injected retry exhaustion is counted and reported; it is not treated as a
 successful delivery. Window limits and failure of the waiting ordered tail also
@@ -80,7 +80,7 @@ They exercise multi-node flows that are awkward to validate in a single unit tes
 - reliable delivery under dropped frames and retransmit recovery
 - end-to-end reliable acknowledgement routing without flooding unrelated sides
 - time-sync election, failover, and multi-node clock behavior
-- time-sync convergence across constrained scheduler models such as RFBOARD26-style TDMA slots,
+- time-sync convergence across constrained scheduler models such as radio-relay-style TDMA slots,
   high-latency FIFO radios, bursty shared serial links, and CAN-FD tick scheduling, with assertions
   that each modeled board converges to an accurate clock and that slow links are not monopolized by
   time-sync traffic
@@ -205,7 +205,7 @@ cargo test --test reliable_drop_test comprehensive_multinode_churn_soak_exercise
 ```
 
 This deterministic multi-node soak is intentionally ignored by default because the normal settings
-simulate several virtual minutes of unreliable network behavior. It exercises gateway and RF relay
+simulate several virtual minutes of unreliable network behavior. It exercises hub and N5 relay
 paths, links with different bandwidth budgets, random disconnect/reconnect windows, planned side
 disable/enable windows, temporary side add/remove operations, discovery and topology export,
 source and typed route policies, reliable recovery, network-variable cache propagation, large

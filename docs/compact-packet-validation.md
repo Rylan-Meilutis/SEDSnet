@@ -7,7 +7,7 @@ The development results below are not a hardware qualification.
 
 The 4.2.4 cohort uses the compact packet store and TLSF on all seven firmware
 nodes, with compression disabled. Three strict starts, the all-current
-120-second restart and 600-second ARM/Renode soak pass, along with both DAQ/FC
+120-second restart and 600-second ARM/Renode soak pass, along with both N6/N1
 CSV reconciliations. The hosted backend's resolved SDK
 version is checked explicitly, after an older lockfile was found to have ignored
 a candidate path patch. The earlier passing firmware4.2.4/host4.2.3 run is retained
@@ -41,12 +41,12 @@ budgets, no compression expansion, and no post-startup allocation in plain
 store/read/compact operations. Router and Relay pressure tests verify that
 refused admission does not prevent retained frames from draining and retrying.
 
-Jupiter ran `bounded_codec_pressure_soak` for 600 wall-clock seconds: 14,674,011
+A local workstation ran `bounded_codec_pressure_soak` for 600 wall-clock seconds: 14,674,011
 rounds, 229,282 deliberate oversized-request refusals, and zero live bytes or
 handles after draining. Scratch/context reservation stayed fixed at 126,895
 bytes for 128-byte chunks on the native host. This is a substantial startup cost;
-measure the ARM configuration against Gateway's 112 KiB total RAM before
-enabling the codec. No Gateway compression configuration is qualified.
+measure the ARM configuration against Hub's 112 KiB total RAM before
+enabling the codec. No Hub compression configuration is qualified.
 Ordinary arena queue parking does not enable compression.
 
 The existing multi-node churn soak, with the compact arena actually installed,
@@ -59,13 +59,13 @@ At that time, seven-board ARM/Renode qualification was incomplete. The
 simulator needed byte UART DMA support, request pacing, G4 DMA completion IRQs,
 allocator-specific probes, and build-selected Pico UART baud. The initial
 115200-baud baseline failed queue/ring limits; the corrected 1 Mbaud baseline
-still reported UART queue refusals. The compact candidate cleared that gateway
-check but failed DAQ's zero-overrun bound with one startup overrun. Neither
+still reported UART queue refusals. The compact candidate cleared that hub
+check but failed N6's zero-overrun bound with one startup overrun. Neither
 linked attempt qualifies as a ten-minute pass. No throughput improvement or
 indefinite OOM immunity is established by these partial results.
 
-Evidence is retained in Jupiter's isolated `/home/rylan/seds-codec-20261005`
-and `/home/rylan/seds-codec-arena-20261005` workspaces. Source snapshots and
+Evidence is retained in an isolated local workspace (one for the codec run
+and one for the arena run). Source snapshots and
 build variants must be recorded with each subsequent run.
 
 Repeat the native pressure and churn soaks explicitly:
@@ -78,8 +78,8 @@ SEDSNET_SOAK_TICKS=2400 cargo test --release --features compact-packet-compressi
   -- --ignored --nocapture
 ```
 
-## Queue parking and gateway headroom
+## Queue parking and hub headroom
 
 Queue parking is optional: since 4.1.3, an exhausted arena leaves an existing heap Arc in place without another allocation or copy. Explicit arena/codec storage APIs still reject exhaustion. Queue limits and allocator admission continue to bound ownership.
 
-Gateway hardware with an 8 KiB/64-handle arena reserved 10 KiB even when empty and lost downstream communications under discovery pressure. Disabling the arena restored DAQ and valve telemetry. Gateway uses normal heap packet storage with TLSF for recovery; the smaller experimental gateway arena still requires hardware qualification. This is not proof that either configuration is lossless or safe from every long-duration failure.
+Hub hardware with an 8 KiB/64-handle arena reserved 10 KiB even when empty and lost downstream communications under discovery pressure. Disabling the arena restored N6 and valve telemetry. Hub uses normal heap packet storage with TLSF for recovery; the smaller experimental hub arena still requires hardware qualification. This is not proof that either configuration is lossless or safe from every long-duration failure.

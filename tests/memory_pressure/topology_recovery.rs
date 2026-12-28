@@ -44,9 +44,9 @@ fn check_topology_request_views(preferred: bool, overlapping: bool) {
         false,
     )
     .unwrap();
-    let cfg = RouterConfig::default().with_sender("GB");
+    let cfg = RouterConfig::default().with_sender("N8");
     let cfg = if preferred {
-        cfg.with_preferred_discovery_master("GS")
+        cfg.with_preferred_discovery_master("N0")
     } else {
         cfg
     };
@@ -64,14 +64,14 @@ fn check_topology_request_views(preferred: bool, overlapping: bool) {
         }
         Ok(())
     });
-    for name in ["AB", "DAQ", "VB"] {
+    for name in ["N3", "N6", "N2"] {
         router
             .rx_from_side(
                 &build_discovery_topology(
                     name,
                     0,
                     &(if overlapping {
-                        vec!["AB", "DAQ", "VB"]
+                        vec!["N3", "N6", "N2"]
                     } else {
                         vec![name]
                     })
@@ -80,7 +80,7 @@ fn check_topology_request_views(preferred: bool, overlapping: bool) {
                         sender_id: name.into(),
                         reachable_endpoints: vec![ep],
                         reachable_timesync_sources: vec![],
-                        connections: vec!["GB".into()],
+                        connections: vec!["N8".into()],
                     })
                     .collect::<Vec<_>>(),
                 )
@@ -96,12 +96,12 @@ fn check_topology_request_views(preferred: bool, overlapping: bool) {
             sender_id: format!("AV_{index}"),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         })
         .collect::<Vec<_>>();
     router
         .rx_from_side(
-            &build_discovery_topology("GS", 0, &near_graph).unwrap(),
+            &build_discovery_topology("N0", 0, &near_graph).unwrap(),
             egress,
         )
         .unwrap();
@@ -115,14 +115,14 @@ fn check_topology_request_views(preferred: bool, overlapping: bool) {
     } else {
         election_headroom
     }));
-    // A restarted GS has no graph/dictionary. Its empty request must not
+    // A restarted N0 has no graph/dictionary. Its empty request must not
     // require an 8 KiB schema decode before the retained topology is returned.
     router
-        .rx_from_side(&build_discovery_topology_request("GS", 1).unwrap(), egress)
+        .rx_from_side(&build_discovery_topology_request("N0", 1).unwrap(), egress)
         .unwrap();
     router.drain_queues_with_timeout(0).unwrap();
     let got = names.lock().unwrap();
-    for name in ["AB", "DAQ", "GB", "VB"] {
+    for name in ["N3", "N6", "N8", "N2"] {
         assert!(
             got.iter().any(|item| item == name),
             "missing {name}: {got:?}"
@@ -140,7 +140,7 @@ fn relay_topology_request_recovers_named_baseline_without_schema_scratch() {
     let _lock = TEST_LOCK.lock().unwrap();
     let _reset = Reset;
     let ep = register_endpoint_with_description("RELAY_TOPOLOGY_RECOVERY_SINK", "", false).unwrap();
-    let relay = Relay::new_with_config(RelayConfig::default().with_sender("GB"), Box::new(|| 0));
+    let relay = Relay::new_with_config(RelayConfig::default().with_sender("N8"), Box::new(|| 0));
     let ingress = relay.add_side_packed("can", |_| Ok(()));
     let names = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let output = names.clone();
@@ -155,7 +155,7 @@ fn relay_topology_request_recovers_named_baseline_without_schema_scratch() {
         }
         Ok(())
     });
-    for name in ["AB", "DAQ", "VB"] {
+    for name in ["N3", "N6", "N2"] {
         relay
             .rx_from_side(
                 ingress,
@@ -166,7 +166,7 @@ fn relay_topology_request_recovers_named_baseline_without_schema_scratch() {
                         sender_id: name.into(),
                         reachable_endpoints: vec![ep],
                         reachable_timesync_sources: vec![],
-                        connections: vec!["GB".into()],
+                        connections: vec!["N8".into()],
                     }],
                 )
                 .unwrap(),
@@ -180,24 +180,24 @@ fn relay_topology_request_recovers_named_baseline_without_schema_scratch() {
             sender_id: format!("AV_{index}"),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         })
         .collect::<Vec<_>>();
     relay
         .rx_from_side(
             egress,
-            build_discovery_topology("GS", 0, &near_graph).unwrap(),
+            build_discovery_topology("N0", 0, &near_graph).unwrap(),
         )
         .unwrap();
     relay.drain_queues_with_timeout(0).unwrap();
     names.lock().unwrap().clear();
     sedsnet::memory_admission::set_probe(Some(topology_only_headroom));
     relay
-        .rx_from_side(egress, build_discovery_topology_request("GS", 1).unwrap())
+        .rx_from_side(egress, build_discovery_topology_request("N0", 1).unwrap())
         .unwrap();
     relay.drain_queues_with_timeout(0).unwrap();
     let got = names.lock().unwrap();
-    for name in ["AB", "DAQ", "GB", "VB"] {
+    for name in ["N3", "N6", "N8", "N2"] {
         assert!(
             got.iter().any(|item| item == name),
             "missing {name}: {got:?}"

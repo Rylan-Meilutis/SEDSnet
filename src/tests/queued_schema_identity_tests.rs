@@ -24,7 +24,7 @@ fn inline_and_large_typed_publications_share_headers_and_keep_le_bytes() {
         16,
     )
     .unwrap();
-    let sender: Arc<str> = Arc::from("DAQ_SOURCE");
+    let sender: Arc<str> = Arc::from("N6_SOURCE");
     let endpoints = message_meta(ty);
     for count in [
         0,
@@ -393,13 +393,13 @@ fn already_queued_receipt_precedes_ordered_retry_exhaustion() {
         let now = Arc::new(core::sync::atomic::AtomicU64::new(0));
         let clock = now.clone();
         let router = Router::new_with_clock(
-            RouterConfig::new([]).with_hostname("FC"),
+            RouterConfig::new([]).with_hostname("N1"),
             Box::new(move || clock.load(Ordering::Relaxed)),
         );
         let side = router.add_side_packed("CAN", |_| Ok(()));
-        let packet = Packet::new(ty, &[ep], "FC", 1, Arc::<[u8]>::from([42u8])).unwrap();
+        let packet = Packet::new(ty, &[ep], "N1", 1, Arc::<[u8]>::from([42u8])).unwrap();
         let id = packet.packet_id();
-        let owner = Router::sender_hash("GS");
+        let owner = Router::sender_hash("N0");
         let mut destinations = OrdMap::new();
         destinations.insert(owner, side);
         router.state.lock().end_to_end_reliable_tx.insert(
@@ -432,12 +432,12 @@ fn already_queued_receipt_precedes_ordered_retry_exhaustion() {
         let ack = Packet::new_with_wire_contract(
             DataType::ReliableAck,
             message_meta(DataType::ReliableAck).endpoints_ref(),
-            "E2EACK:GS",
+            "E2EACK:N0",
             1,
             1,
             Arc::<[u8]>::from(id.to_le_bytes()),
             None,
-            Arc::from([owner, Router::sender_hash("FC")]),
+            Arc::from([owner, Router::sender_hash("N1")]),
         )
         .unwrap();
         let packed = wire_format::pack_packet(&ack);
@@ -455,9 +455,9 @@ fn already_queued_receipt_precedes_ordered_retry_exhaustion() {
     }
 }
 #[test]
-fn embedded_gateway_receipt_with_numeric_sender_clears_host_pending_owner() {
+fn embedded_hub_receipt_with_numeric_sender_clears_host_pending_owner() {
     crate::tests::ensure_common_test_schema();
-    // Captured after the actual gateway UART and Pico mailbox. The owner
+    // Captured after the actual hub UART and Pico mailbox. The owner
     // hash is carried in the contract, because the ACK sender is numeric.
     // (Re-encoded in the SEDSnet 7 layout by tools/wire_v6_to_v7.py.)
     let bytes = [
@@ -467,10 +467,11 @@ fn embedded_gateway_receipt_with_numeric_sender_clears_host_pending_owner() {
         0x31, 0xd8, 0x14, 0xfc,
     ];
     let ack = wire_format::unpack_packet(&bytes).unwrap();
-    let owner = Router::sender_hash("GB");
+    // Owner hash carried by the captured frame (the capture names no host here).
+    let owner: u64 = 12104755624610505990;
     assert_eq!(Router::end_to_end_ack_sender_hash(&ack), Some(owner));
     let id = Router::decode_end_to_end_reliable_ack(ack.payload()).unwrap();
-    let router = Router::new(RouterConfig::new([]).with_hostname("GS"));
+    let router = Router::new(RouterConfig::new([]).with_hostname("N0"));
     let side = router.add_side_packed("Pico", |_| Ok(()));
     let data = ack.clone();
     router.state.lock().end_to_end_reliable_tx.insert(
@@ -510,18 +511,18 @@ fn frozen_delivery_contract_bypasses_dictionary_even_for_best_effort_schema() {
         16,
     )
     .unwrap();
-    let router = Router::new(RouterConfig::new([]).with_hostname("GS"));
+    let router = Router::new(RouterConfig::new([]).with_hostname("N0"));
     let opts = RouterSideOptions::default().with_template_transport();
     let side = router.add_side_packed_with_options("radio", |_| Ok(()), opts.clone());
     let packet = Packet::new_with_wire_contract(
         ty,
         &[ep],
-        "GS",
+        "N0",
         1,
         1,
         Arc::<[u8]>::from([1u8]),
         None,
-        Arc::from([Router::sender_hash("RF")]),
+        Arc::from([Router::sender_hash("N5")]),
     )
     .unwrap();
     let raw = wire_format::pack_packet(&packet);
@@ -582,13 +583,13 @@ fn managed_receive_queues_keep_service_priority_with_low_schema_priority() {
         16,
     )
     .unwrap();
-    let router = Router::new(RouterConfig::new([]).with_hostname("RF"));
+    let router = Router::new(RouterConfig::new([]).with_hostname("N5"));
     router
         .enable_network_variable(ty, NetworkVariablePermissions::READ_ONLY)
         .unwrap();
     let side = router.add_side_packed("radio", |_| Ok(()));
     router.clear_queues();
-    let packet = Packet::new(ty, &[ep], "GS", 1, Arc::<[u8]>::from([1])).unwrap();
+    let packet = Packet::new(ty, &[ep], "N0", 1, Arc::<[u8]>::from([1])).unwrap();
     let wire = wire_format::pack_packet(&packet);
     router.rx_queue(packet.clone()).unwrap();
     router.rx_queue_from_side(packet.clone(), side).unwrap();
@@ -620,12 +621,12 @@ fn managed_value_keeps_service_priority_after_side_backpressure() {
         16,
     )
     .unwrap();
-    let router = Router::new(RouterConfig::new([]).with_hostname("GS"));
+    let router = Router::new(RouterConfig::new([]).with_hostname("N0"));
     router
         .enable_network_variable(ty, NetworkVariablePermissions::READ_WRITE)
         .unwrap();
     let side = router.add_side_packed("radio", |_| Err(TelemetryError::Io("side tx busy")));
-    let packet = Packet::new(ty, &[ep], "GS", 1, Arc::<[u8]>::from([1])).unwrap();
+    let packet = Packet::new(ty, &[ep], "N0", 1, Arc::<[u8]>::from([1])).unwrap();
     let item = RouterItem::Packet(packet);
     for queued in [
         RouterTxItem::Broadcast(item.clone()),

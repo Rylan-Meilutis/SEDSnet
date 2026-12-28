@@ -1,5 +1,5 @@
 //! Exactly-once delivery of best-effort application frames by origin: every
-//! copy (a second path, a relay, a station or RRLS re-transmission of the same
+//! copy (a second path, a relay, a station or N7 re-transmission of the same
 //! bytes, a bundle, a side-transport template) is dropped by the receiver's
 //! per-source anti-replay window, at high rate and across restarts, sequence
 //! wraparound and forgotten sources.
@@ -249,7 +249,7 @@ fn a_relay_suppresses_duplicates_before_forwarding() {
     for f in &data {
         sink.rx(0, f);
     }
-    // A late re-transmission of the same bytes (an RRLS repeat) reaching
+    // A late re-transmission of the same bytes (an N7 repeat) reaching
     // the sink directly on another path.
     for f in frames.iter().step_by(7) {
         sink.rx(1, f);
@@ -261,7 +261,7 @@ fn a_relay_suppresses_duplicates_before_forwarding() {
 #[test]
 fn repeated_copies_of_one_frame_are_dropped_however_late() {
     // A station re-sends the same bytes (for example an urgent command's
-    // gap copies and an RRLS repeat) while the source keeps streaming.
+    // gap copies and an N7 repeat) while the source keeps streaming.
     let now = Arc::new(AtomicU64::new(1_000));
     let (src, wire) = source("BE_SRC_REPEAT", &now);
     let sink = new_sink("BE_SINK_REPEAT", &now);

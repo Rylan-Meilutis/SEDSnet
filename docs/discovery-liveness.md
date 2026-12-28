@@ -27,15 +27,15 @@ liveness. Unknown templates and corrupt wrappers do not renew a peer. Keepalive
 deadlines also account for successful transmission, preventing catch-up bursts
 after a link delays queued work.
 
-This matters on shared CAN: a leaf can keep hearing Power Board while losing
-RF's GroundStation route. The bus is live, but Power's advertisement does not
-substitute for RF's reachability. Extending all route leases would only delay
+This matters on shared CAN: a leaf can keep hearing a power node while losing
+N5's base-station route. The bus is live, but Power's advertisement does not
+substitute for N5's reachability. Extending all route leases would only delay
 detecting that condition.
 
 Regression coverage in `src/tests/discovery_liveness/` withholds a topology
 ACK for 60 seconds, checks bounded keepalives, keeps another CAN peer alive,
 and verifies that every sensor submission invokes the outbound callback—not
-merely that the logging API returns success. It also checks that RF's route
+merely that the logging API returns success. It also checks that N5's route
 expires after genuine silence. The relay equivalent is covered in
 `src/tests/relay_restart_transport/`.
 

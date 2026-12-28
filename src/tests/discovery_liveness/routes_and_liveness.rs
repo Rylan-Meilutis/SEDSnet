@@ -5,10 +5,10 @@ use super::*;
 #[test]
 fn new_peer_and_schema_cannot_evict_existing_routes() {
     crate::tests::ensure_common_test_schema();
-    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("GB"), Box::new(|| 1));
+    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("N8"), Box::new(|| 1));
     let side = node.add_side_packet("CAN", |_| Ok(()));
     let ad = discovery::AddressAdvertisement {
-        hostname: "AB".into(),
+        hostname: "N3".into(),
         address: 42,
         requested_address: 42,
         mode: discovery::ADDRESS_MODE_REQUESTED,
@@ -20,7 +20,7 @@ fn new_peer_and_schema_cannot_evict_existing_routes() {
         reachable_timesync_sources: vec![],
         link_capabilities: RouterSideOptions::default().link_capabilities(),
     };
-    let packet = discovery::build_discovery_address("AB", 1, &ad).unwrap();
+    let packet = discovery::build_discovery_address("N3", 1, &ad).unwrap();
     node.learn_discovery_packet(&packet, Some(side), true)
         .unwrap();
     let before = {
@@ -29,11 +29,11 @@ fn new_peer_and_schema_cannot_evict_existing_routes() {
         st.discovery_routes[&side].clone()
     };
     let mut new_peer = ad.clone();
-    new_peer.hostname = "VB".into();
+    new_peer.hostname = "N2".into();
     new_peer.address = 43;
     new_peer.requested_address = 43;
     new_peer.owner_hash = 43;
-    let packet = discovery::build_discovery_address("VB", 2, &new_peer).unwrap();
+    let packet = discovery::build_discovery_address("N2", 2, &new_peer).unwrap();
     assert!(
         node.learn_discovery_packet(&packet, Some(side), true)
             .is_err()
@@ -68,7 +68,7 @@ fn new_peer_and_schema_cannot_evict_existing_routes() {
 #[test]
 fn schema_reclaims_queued_data_before_refusing_update() {
     crate::tests::ensure_common_test_schema();
-    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("GB"), Box::new(|| 1));
+    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("N8"), Box::new(|| 1));
     let side = node.add_side_packet("CAN", |_| Ok(()));
     {
         let mut st = node.state.lock();
@@ -122,7 +122,7 @@ fn schema_reclaims_queued_data_before_refusing_update() {
 #[test]
 fn keepalive_fits_reserved_control_headroom() {
     crate::tests::ensure_common_test_schema();
-    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("GB"), Box::new(|| 5000));
+    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("N8"), Box::new(|| 5000));
     let sent = Arc::new(core::sync::atomic::AtomicUsize::new(0));
     let output = sent.clone();
     let side = node.add_side_packet("UART", move |pkt| {
@@ -173,7 +173,7 @@ fn discovery_snapshot_reclaims_telemetry_but_preserves_commands_and_acks() {
             crate::memory_admission::set_probe(None);
         }
     }
-    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("GB"), Box::new(|| 1));
+    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("N8"), Box::new(|| 1));
     let side = node.add_side_packet("CAN", |_| Ok(()));
     for priority in [1, 2, 200, 254, 255] {
         node.state
@@ -302,7 +302,7 @@ fn ordinary_native_and_packed_traffic_renew_only_the_matching_peer() {
     let now = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let clock = now.clone();
     let node = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || clock.load(std::sync::atomic::Ordering::Relaxed)),
     );
     let side = node.add_side_packet("CAN", |_| Ok(()));
@@ -416,7 +416,7 @@ fn compact_frames_refresh_live_peer_at_ingress_without_dispatch() {
     let now = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let clock = now.clone();
     let node = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || clock.load(std::sync::atomic::Ordering::Relaxed)),
     );
     let source = Router::new_with_clock(RouterConfig::new([]).with_sender("LIVE"), Box::new(|| 0));

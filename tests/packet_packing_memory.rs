@@ -79,7 +79,7 @@ fn assert_stays_uncompressed(payload: &Arc<[u8]>) {
     let packet = Packet::new(
         DataType::DiscoverySchema,
         &[DataEndpoint::Discovery],
-        "GB",
+        "N8",
         1,
         payload.clone(),
     )
@@ -99,7 +99,7 @@ fn schema_packing_allocates_only_one_frame_sized_buffer() {
     let packet = Packet::new(
         DataType::DiscoverySchema,
         &[DataEndpoint::Discovery],
-        "GB",
+        "N8",
         1_790_705_000_000,
         payload.clone(),
     )
@@ -136,7 +136,7 @@ fn schema_chunks_do_not_allocate_body_and_wrapper_copies() {
     let packet = Packet::new(
         DataType::DiscoverySchema,
         &[DataEndpoint::Discovery],
-        "GB",
+        "N8",
         1,
         {
             let payload = incompressible(3600, 0x5a5a_1234);
@@ -185,7 +185,7 @@ fn user_binary_type(name: &str) -> (DataType, DataEndpoint) {
 fn incompressible_user_payload_packing_allocates_only_one_frame_sized_buffer() {
     let (ty, ep) = user_binary_type("INCOMPRESSIBLE_PACK");
     let payload = incompressible(3600, 0x7777_1234);
-    let packet = Packet::new(ty, &[ep], "GB", 1_790_705_000_000, payload.clone()).unwrap();
+    let packet = Packet::new(ty, &[ep], "N8", 1_790_705_000_000, payload.clone()).unwrap();
     LARGE.with(|n| n.set(Some(0)));
     LARGE_LIVE.with(|n| n.set(Some((0, 0))));
     let packed = sedsnet::wire_format::pack_packet(&packet);
@@ -229,7 +229,7 @@ fn incompressible_user_payload_chunks_do_not_allocate_body_and_wrapper_copies() 
         },
     );
     let payload = incompressible(3600, 0x5151_2468);
-    let packet = Packet::new(ty, &[ep], "GB", 1, payload).unwrap();
+    let packet = Packet::new(ty, &[ep], "N8", 1, payload).unwrap();
     LARGE.with(|n| n.set(Some(0)));
     CHUNK.with(|n| n.set(Some(0)));
     CHUNK_LIVE.with(|n| n.set(Some((0, 0))));

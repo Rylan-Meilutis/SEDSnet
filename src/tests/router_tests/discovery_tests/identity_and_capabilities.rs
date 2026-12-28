@@ -12,7 +12,7 @@ fn compact_discovery_sender_reuses_hostname_learned_from_address_packet() {
             DataEndpoint::named("RADIO"),
             |_pkt| Ok(()),
         )])
-        .with_hostname("GB"),
+        .with_hostname("N8"),
         zero_clock(),
     );
     source.add_side_packet("wire", move |pkt: &Packet| {
@@ -29,7 +29,7 @@ fn compact_discovery_sender_reuses_hostname_learned_from_address_packet() {
         .find(|pkt| pkt.data_type() == DataType::DiscoveryAddress)
         .cloned()
         .expect("source did not emit an address advertisement");
-    let wire_sender = format!("@addr:{}", crate::packet::sender_address_u32("GB"));
+    let wire_sender = format!("@addr:{}", crate::packet::sender_address_u32("N8"));
     let compact_address = Packet::new(
         address.data_type(),
         address.endpoints(),
@@ -44,9 +44,9 @@ fn compact_discovery_sender_reuses_hostname_learned_from_address_packet() {
     relay.rx_from_side(&compact_address, ingress).unwrap();
     relay.process_all_queues().unwrap();
     let resolved = relay
-        .resolve_address(crate::packet::sender_address_u32("GB"))
+        .resolve_address(crate::packet::sender_address_u32("N8"))
         .expect("compact wire address should resolve through the learned hostname");
-    assert_eq!(resolved.hostname.as_ref(), "GB");
+    assert_eq!(resolved.hostname.as_ref(), "N8");
     let compact_announce =
         build_discovery_announce(&wire_sender, 1, &[DataEndpoint::named("RADIO")]).unwrap();
     relay.rx_from_side(&compact_announce, ingress).unwrap();
@@ -59,7 +59,7 @@ fn compact_discovery_sender_reuses_hostname_learned_from_address_packet() {
         .find(|route| route.side_id == ingress)
         .unwrap();
     assert_eq!(route.announcers.len(), 1);
-    assert_eq!(route.announcers[0].sender_id, "GB");
+    assert_eq!(route.announcers[0].sender_id, "N8");
     assert!(
         route
             .reachable_endpoints
@@ -70,22 +70,22 @@ fn compact_discovery_sender_reuses_hostname_learned_from_address_packet() {
 #[test]
 fn compact_topology_identifies_sender_by_embedded_board_name() {
     ensure_topology_test_schema();
-    let wire_sender = format!("@addr:{}", crate::packet::sender_address_u32("RF"));
+    let wire_sender = format!("@addr:{}", crate::packet::sender_address_u32("N5"));
     let topology_packet = build_discovery_topology(
         &wire_sender,
         1,
         &[
             TopologyBoardNode {
-                sender_id: "RF".to_owned(),
+                sender_id: "N5".to_owned(),
                 reachable_endpoints: vec![DataEndpoint::named("RADIO")],
                 reachable_timesync_sources: Vec::new(),
-                connections: vec!["PB".to_owned(), "FC".to_owned()],
+                connections: vec!["N4".to_owned(), "N1".to_owned()],
             },
             TopologyBoardNode {
-                sender_id: "PB".to_owned(),
+                sender_id: "N4".to_owned(),
                 reachable_endpoints: vec![DataEndpoint::named("RADIO")],
                 reachable_timesync_sources: Vec::new(),
-                connections: vec!["RF".to_owned()],
+                connections: vec!["N5".to_owned()],
             },
         ],
     )
@@ -103,17 +103,17 @@ fn compact_topology_identifies_sender_by_embedded_board_name() {
         .find(|route| route.side_id == ingress)
         .unwrap();
     assert_eq!(route.announcers.len(), 1);
-    assert_eq!(route.announcers[0].sender_id, "RF");
+    assert_eq!(route.announcers[0].sender_id, "N5");
     assert!(
         route.announcers[0]
             .routers
             .iter()
-            .any(|board| board.sender_id == "RF")
+            .any(|board| board.sender_id == "N5")
     );
     let remote = router
-        .resolve_address(crate::packet::sender_address_u32("PB"))
+        .resolve_address(crate::packet::sender_address_u32("N4"))
         .expect("topology-only compact sender should resolve");
-    assert_eq!(remote.hostname.as_ref(), "PB");
+    assert_eq!(remote.hostname.as_ref(), "N4");
 }
 
 #[test]

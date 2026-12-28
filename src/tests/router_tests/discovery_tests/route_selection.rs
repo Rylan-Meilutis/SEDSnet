@@ -68,10 +68,10 @@ fn router_prefers_direct_topology_path_over_reflected_route() {
     for (side, announcer, boards) in [
         (
             direct,
-            "GATEWAY",
+            "HUB",
             vec![
                 TopologyBoardNode {
-                    sender_id: "GATEWAY".into(),
+                    sender_id: "HUB".into(),
                     reachable_endpoints: vec![],
                     reachable_timesync_sources: vec![],
                     connections: vec!["VALVE".into()],
@@ -80,16 +80,16 @@ fn router_prefers_direct_topology_path_over_reflected_route() {
                     sender_id: "VALVE".into(),
                     reachable_endpoints: vec![endpoint],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["GATEWAY".into()],
+                    connections: vec!["HUB".into()],
                 },
             ],
         ),
         (
             reflected,
-            "RF",
+            "N5",
             vec![
                 TopologyBoardNode {
-                    sender_id: "RF".into(),
+                    sender_id: "N5".into(),
                     reachable_endpoints: vec![],
                     reachable_timesync_sources: vec![],
                     connections: vec!["GROUND".into()],
@@ -98,10 +98,10 @@ fn router_prefers_direct_topology_path_over_reflected_route() {
                     sender_id: "GROUND".into(),
                     reachable_endpoints: vec![],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["RF".into(), "GATEWAY".into()],
+                    connections: vec!["N5".into(), "HUB".into()],
                 },
                 TopologyBoardNode {
-                    sender_id: "GATEWAY".into(),
+                    sender_id: "HUB".into(),
                     reachable_endpoints: vec![],
                     reachable_timesync_sources: vec![],
                     connections: vec!["GROUND".into(), "VALVE".into()],
@@ -110,7 +110,7 @@ fn router_prefers_direct_topology_path_over_reflected_route() {
                     sender_id: "VALVE".into(),
                     reachable_endpoints: vec![endpoint],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["GATEWAY".into()],
+                    connections: vec!["HUB".into()],
                 },
             ],
         ),
@@ -363,8 +363,8 @@ fn queued_discovery_is_processed_before_queued_telemetry_routing() {
 fn reliable_immediate_tx_prefers_highest_overlap_discovered_holder() {
     ensure_topology_test_schema();
     let reliable_ty = ensure_reliable_overlap_test_schema();
-    let gs = DataEndpoint::named("GROUND_STATION");
-    let actuator = DataEndpoint::named("ACTUATOR_BOARD");
+    let n0 = DataEndpoint::named("GROUND_STATION");
+    let actuator = DataEndpoint::named("ACTUATOR_NODE");
     let radio = DataEndpoint::named("RADIO");
 
     let seen_a: Arc<Mutex<Vec<Packet>>> = Arc::new(Mutex::new(Vec::new()));
@@ -390,13 +390,13 @@ fn reliable_immediate_tx_prefers_highest_overlap_discovered_holder() {
 
     router
         .rx_from_side(
-            &build_discovery_announce("GS_ONLY", 0, &[gs]).unwrap(),
+            &build_discovery_announce("N0_ONLY", 0, &[n0]).unwrap(),
             side_a,
         )
         .unwrap();
     router
         .rx_from_side(
-            &build_discovery_announce("BEST_HOLDER", 0, &[gs, actuator]).unwrap(),
+            &build_discovery_announce("BEST_HOLDER", 0, &[n0, actuator]).unwrap(),
             side_b,
         )
         .unwrap();
@@ -410,7 +410,7 @@ fn reliable_immediate_tx_prefers_highest_overlap_discovered_holder() {
     seen_b.lock().unwrap().clear();
     seen_c.lock().unwrap().clear();
 
-    let pkt = Packet::from_f32_slice(reliable_ty, &[9.0], &[gs, actuator], 1).unwrap();
+    let pkt = Packet::from_f32_slice(reliable_ty, &[9.0], &[n0, actuator], 1).unwrap();
     router.tx(pkt).unwrap();
 
     assert_eq!(
@@ -431,8 +431,8 @@ fn reliable_immediate_tx_prefers_highest_overlap_discovered_holder() {
 fn reliable_queued_tx_prefers_highest_overlap_discovered_holder() {
     ensure_topology_test_schema();
     let reliable_ty = ensure_reliable_overlap_test_schema();
-    let gs = DataEndpoint::named("GROUND_STATION");
-    let actuator = DataEndpoint::named("ACTUATOR_BOARD");
+    let n0 = DataEndpoint::named("GROUND_STATION");
+    let actuator = DataEndpoint::named("ACTUATOR_NODE");
     let radio = DataEndpoint::named("RADIO");
 
     let seen_a: Arc<Mutex<Vec<Packet>>> = Arc::new(Mutex::new(Vec::new()));
@@ -458,13 +458,13 @@ fn reliable_queued_tx_prefers_highest_overlap_discovered_holder() {
 
     router
         .rx_from_side(
-            &build_discovery_announce("GS_ONLY", 0, &[gs]).unwrap(),
+            &build_discovery_announce("N0_ONLY", 0, &[n0]).unwrap(),
             side_a,
         )
         .unwrap();
     router
         .rx_from_side(
-            &build_discovery_announce("BEST_HOLDER", 0, &[gs, actuator]).unwrap(),
+            &build_discovery_announce("BEST_HOLDER", 0, &[n0, actuator]).unwrap(),
             side_b,
         )
         .unwrap();
@@ -479,7 +479,7 @@ fn reliable_queued_tx_prefers_highest_overlap_discovered_holder() {
     seen_c.lock().unwrap().clear();
 
     router
-        .tx_queue(Packet::from_f32_slice(reliable_ty, &[7.0], &[gs, actuator], 2).unwrap())
+        .tx_queue(Packet::from_f32_slice(reliable_ty, &[7.0], &[n0, actuator], 2).unwrap())
         .unwrap();
     router.process_tx_queue().unwrap();
 
@@ -501,11 +501,11 @@ fn reliable_queued_tx_prefers_highest_overlap_discovered_holder() {
 fn reliable_tracking_ignores_local_endpoint_only_discovery_announcers() {
     ensure_topology_test_schema();
     let reliable_ty = ensure_reliable_overlap_test_schema();
-    let gs = DataEndpoint::named("GROUND_STATION");
-    let actuator = DataEndpoint::named("ACTUATOR_BOARD");
+    let n0 = DataEndpoint::named("GROUND_STATION");
+    let actuator = DataEndpoint::named("ACTUATOR_NODE");
 
     let router = Router::new_with_clock(
-        RouterConfig::new(vec![EndpointHandler::new_packet_handler(gs, |_pkt| Ok(()))])
+        RouterConfig::new(vec![EndpointHandler::new_packet_handler(n0, |_pkt| Ok(()))])
             .with_sender("SRC"),
         StepClock::new_box(0, 0),
     );
@@ -521,7 +521,7 @@ fn reliable_tracking_ignores_local_endpoint_only_discovery_announcers() {
 
     router
         .rx_from_side(
-            &build_discovery_announce("GS_ONLY", 0, &[gs]).unwrap(),
+            &build_discovery_announce("N0_ONLY", 0, &[n0]).unwrap(),
             side,
         )
         .unwrap();
@@ -532,7 +532,7 @@ fn reliable_tracking_ignores_local_endpoint_only_discovery_announcers() {
         )
         .unwrap();
 
-    let pkt = Packet::from_f32_slice(reliable_ty, &[3.0], &[gs, actuator], 10).unwrap();
+    let pkt = Packet::from_f32_slice(reliable_ty, &[3.0], &[n0, actuator], 10).unwrap();
     let packet_id = pkt.packet_id();
     router.tx(pkt).unwrap();
 
@@ -547,26 +547,26 @@ fn reliable_tracking_ignores_local_endpoint_only_discovery_announcers() {
 fn reliable_command_re_resolves_at_an_aggregated_discovery_next_hop() {
     ensure_topology_test_schema();
     let reliable_ty = ensure_reliable_overlap_test_schema();
-    let gs = DataEndpoint::named("GROUND_STATION");
-    let actuator = DataEndpoint::named("ACTUATOR_BOARD");
+    let n0 = DataEndpoint::named("GROUND_STATION");
+    let actuator = DataEndpoint::named("ACTUATOR_NODE");
 
-    let source_to_gateway: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
+    let source_to_hub: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
     let delivered: Arc<Mutex<Vec<Packet>>> = Arc::new(Mutex::new(Vec::new()));
-    let source_wire = source_to_gateway.clone();
+    let source_wire = source_to_hub.clone();
     let delivered_wire = delivered.clone();
 
     let source = Router::new_with_clock(
-        RouterConfig::new(vec![EndpointHandler::new_packet_handler(gs, |_pkt| Ok(()))])
-            .with_sender("GS"),
+        RouterConfig::new(vec![EndpointHandler::new_packet_handler(n0, |_pkt| Ok(()))])
+            .with_sender("N0"),
         zero_clock(),
     );
-    let gateway = Router::new_with_clock(RouterConfig::default().with_sender("GW"), zero_clock());
-    let source_side = source.add_side_packed("gateway", move |bytes: &[u8]| {
+    let hub = Router::new_with_clock(RouterConfig::default().with_sender("GW"), zero_clock());
+    let source_side = source.add_side_packed("hub", move |bytes: &[u8]| {
         source_wire.lock().unwrap().push(bytes.to_vec());
         Ok(())
     });
-    let gateway_uplink = gateway.add_side_packed("source", |_bytes: &[u8]| Ok(()));
-    let gateway_child = gateway.add_side_packet("child", move |pkt: &Packet| {
+    let hub_uplink = hub.add_side_packed("source", |_bytes: &[u8]| Ok(()));
+    let hub_child = hub.add_side_packet("child", move |pkt: &Packet| {
         delivered_wire.lock().unwrap().push(pkt.clone());
         Ok(())
     });
@@ -578,7 +578,7 @@ fn reliable_command_re_resolves_at_an_aggregated_discovery_next_hop() {
         )
         .unwrap();
     let child_address = crate::discovery::AddressAdvertisement {
-        hostname: "AB".into(),
+        hostname: "N3".into(),
         address: 42,
         requested_address: 0,
         mode: crate::discovery::ADDRESS_MODE_DYNAMIC,
@@ -597,20 +597,19 @@ fn reliable_command_re_resolves_at_an_aggregated_discovery_next_hop() {
             max_side_transport_templates: 0,
         },
     };
-    gateway
-        .rx_from_side(
-            &crate::discovery::build_discovery_address("AB", 0, &child_address).unwrap(),
-            gateway_child,
-        )
-        .unwrap();
-    source_to_gateway.lock().unwrap().clear();
+    hub.rx_from_side(
+        &crate::discovery::build_discovery_address("N3", 0, &child_address).unwrap(),
+        hub_child,
+    )
+    .unwrap();
+    source_to_hub.lock().unwrap().clear();
     delivered.lock().unwrap().clear();
 
     source
-        .tx(Packet::from_f32_slice(reliable_ty, &[1.0], &[gs, actuator], 1).unwrap())
+        .tx(Packet::from_f32_slice(reliable_ty, &[1.0], &[n0, actuator], 1).unwrap())
         .unwrap();
-    for frame in source_to_gateway.lock().unwrap().drain(..) {
-        gateway.rx_packed_from_side(&frame, gateway_uplink).unwrap();
+    for frame in source_to_hub.lock().unwrap().drain(..) {
+        hub.rx_packed_from_side(&frame, hub_uplink).unwrap();
     }
 
     assert_eq!(

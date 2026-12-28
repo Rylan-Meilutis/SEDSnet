@@ -621,7 +621,7 @@ fn queued_packet_discovery_updates_route_table_after_full_queue_drain() {
         router.add_side_packet("FILL", |_pkt: &Packet| -> TelemetryResult<()> { Ok(()) });
 
     let discovery_pkt = build_discovery_announce(
-        "AB",
+        "N3",
         0,
         &[DataEndpoint::named("RADIO"), DataEndpoint::TimeSync],
     )
@@ -661,13 +661,13 @@ fn queued_packed_discovery_timesync_sources_update_route_table_after_full_queue_
     let side_fill =
         router.add_side_packet("FILL", |_pkt: &Packet| -> TelemetryResult<()> { Ok(()) });
 
-    let announce = build_discovery_announce("AB", 0, &[DataEndpoint::named("RADIO")]).unwrap();
+    let announce = build_discovery_announce("N3", 0, &[DataEndpoint::named("RADIO")]).unwrap();
     let announce_bytes = wire_format::pack_packet(&announce);
     router
         .rx_packed_queue_from_side(announce_bytes.as_ref(), side_fill)
         .unwrap();
 
-    let sources = build_discovery_timesync_sources("AB", 0, &["AB", "AB_BACKUP"]).unwrap();
+    let sources = build_discovery_timesync_sources("N3", 0, &["N3", "N3_BACKUP"]).unwrap();
     let source_bytes = wire_format::pack_packet(&sources);
     router
         .rx_packed_queue_from_side(source_bytes.as_ref(), side_fill)
@@ -684,10 +684,10 @@ fn queued_packed_discovery_timesync_sources_update_route_table_after_full_queue_
     );
     assert_eq!(
         topo.routes[0].reachable_timesync_sources,
-        vec!["AB".to_string(), "AB_BACKUP".to_string()]
+        vec!["N3".to_string(), "N3_BACKUP".to_string()]
     );
     assert!(
-        topo.advertised_timesync_sources.contains(&"AB".to_string()),
+        topo.advertised_timesync_sources.contains(&"N3".to_string()),
         "learned timesync sources should be exported in topology"
     );
 }

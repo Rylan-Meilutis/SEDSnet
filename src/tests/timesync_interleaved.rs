@@ -47,60 +47,60 @@ type Out = Arc<Mutex<Vec<Vec<u8>>>>;
 
 struct Pair {
     now: Arc<AtomicU64>,
-    gs: Router,
-    rf: Router,
-    gs_side: RouterSideId,
-    rf_side: RouterSideId,
-    gs_out: Out,
-    rf_out: Out,
-    /// Frames in flight: (arrival true ns, to_rf, bytes).
+    n0: Router,
+    n5: Router,
+    n0_side: RouterSideId,
+    n5_side: RouterSideId,
+    n0_out: Out,
+    n5_out: Out,
+    /// Frames in flight: (arrival true ns, to_n5, bytes).
     flight: Vec<(u64, bool, Vec<u8>)>,
 }
 
 impl Pair {
-    fn new(rf_skew_ppm: i64) -> Self {
+    fn new(n5_skew_ppm: i64) -> Self {
         let now = Arc::new(AtomicU64::new(5_000_000_000));
-        let gs = Router::new_with_clock(
+        let n0 = Router::new_with_clock(
             RouterConfig::default()
-                .with_sender("GS")
+                .with_sender("N0")
                 .with_timesync(cfg(true)),
             Box::new(Osc {
                 now_ns: now.clone(),
                 skew_ppm: 0,
             }),
         );
-        let rf = Router::new_with_clock(
+        let n5 = Router::new_with_clock(
             RouterConfig::default()
-                .with_sender("RF")
+                .with_sender("N5")
                 .with_timesync(cfg(false)),
             Box::new(Osc {
                 now_ns: now.clone(),
-                skew_ppm: rf_skew_ppm,
+                skew_ppm: n5_skew_ppm,
             }),
         );
-        let gs_out: Out = Arc::default();
-        let rf_out: Out = Arc::default();
-        let tx = gs_out.clone();
-        let gs_side = gs.add_side_packed("radio", move |b: &[u8]| {
+        let n0_out: Out = Arc::default();
+        let n5_out: Out = Arc::default();
+        let tx = n0_out.clone();
+        let n0_side = n0.add_side_packed("radio", move |b: &[u8]| {
             tx.lock().unwrap().push(b.to_vec());
             Ok(())
         });
-        let tx = rf_out.clone();
-        let rf_side = rf.add_side_packed("radio", move |b: &[u8]| {
+        let tx = n5_out.clone();
+        let n5_side = n5.add_side_packed("radio", move |b: &[u8]| {
             tx.lock().unwrap().push(b.to_vec());
             Ok(())
         });
         // The link's physical minimum one-way delay: the tests' 25 ms path
         // (the bound rests on it).
-        rf.set_side_timesync_min_delay(rf_side, 25_000_000);
+        n5.set_side_timesync_min_delay(n5_side, 25_000_000);
         Self {
             now,
-            gs,
-            rf,
-            gs_side,
-            rf_side,
-            gs_out,
-            rf_out,
+            n0,
+            n5,
+            n0_side,
+            n5_side,
+            n0_out,
+            n5_out,
             flight: Vec::new(),
         }
     }
@@ -109,93 +109,93 @@ impl Pair {
         self.now.load(Ordering::SeqCst)
     }
 
-    fn set_gs_utc(&self) {
+    fn set_n0_utc(&self) {
         let t = NetworkTime::from_unix_ns(UTC_NS + self.true_ns() as i128).unwrap();
-        self.gs.set_local_network_time(t.into());
+        self.n0.set_local_network_time(t.into());
     }
 
-    /// Advances 1 ms. GS->RF frames wait `gs_queue_ns` after handoff before
-    /// they leave (reported to the GS router as transmit-complete).
-    fn step(&mut self, one_way_ns: u64, gs_queue_ns: u64) {
+    /// Advances 1 ms. N0->N5 frames wait `n0_queue_ns` after handoff before
+    /// they leave (reported to the N0 router as transmit-complete).
+    fn step(&mut self, one_way_ns: u64, n0_queue_ns: u64) {
         let t = self.true_ns();
         if t % 1_000_000_000 < 1_000_000 {
-            self.set_gs_utc();
+            self.set_n0_utc();
         }
-        let _ = self.gs.periodic(0);
-        let _ = self.rf.periodic(0);
-        for b in std::mem::take(&mut *self.gs_out.lock().unwrap()) {
-            self.flight.push((t + gs_queue_ns + one_way_ns, true, b));
+        let _ = self.n0.periodic(0);
+        let _ = self.n5.periodic(0);
+        for b in std::mem::take(&mut *self.n0_out.lock().unwrap()) {
+            self.flight.push((t + n0_queue_ns + one_way_ns, true, b));
         }
-        for b in std::mem::take(&mut *self.rf_out.lock().unwrap()) {
-            self.rf
-                .note_frame_sent(self.rf_side, &b, self.rf_local_ns());
+        for b in std::mem::take(&mut *self.n5_out.lock().unwrap()) {
+            self.n5
+                .note_frame_sent(self.n5_side, &b, self.n5_local_ns());
             self.flight.push((t + one_way_ns, false, b));
         }
-        // GS transmit-complete stamps when a queued frame leaves.
-        for (arrive, to_rf, b) in &self.flight {
-            if *to_rf && arrive.saturating_sub(one_way_ns) == t {
-                self.gs.note_frame_sent(self.gs_side, b, t);
+        // N0 transmit-complete stamps when a queued frame leaves.
+        for (arrive, to_n5, b) in &self.flight {
+            if *to_n5 && arrive.saturating_sub(one_way_ns) == t {
+                self.n0.note_frame_sent(self.n0_side, b, t);
             }
         }
         let due: Vec<_> = self.flight.iter().filter(|f| f.0 <= t).cloned().collect();
         self.flight.retain(|f| f.0 > t);
-        for (_, to_rf, b) in due {
-            if to_rf {
+        for (_, to_n5, b) in due {
+            if to_n5 {
                 let _ = self
-                    .rf
-                    .rx_packed_from_side_at(&b, self.rf_side, self.rf_local_ns());
-                let _ = self.rf.drain_queues_with_timeout(0);
+                    .n5
+                    .rx_packed_from_side_at(&b, self.n5_side, self.n5_local_ns());
+                let _ = self.n5.drain_queues_with_timeout(0);
             } else {
-                let _ = self.gs.rx_packed_from_side_at(&b, self.gs_side, t);
-                let _ = self.gs.drain_queues_with_timeout(0);
+                let _ = self.n0.rx_packed_from_side_at(&b, self.n0_side, t);
+                let _ = self.n0.drain_queues_with_timeout(0);
             }
         }
         self.now.fetch_add(1_000_000, Ordering::SeqCst);
     }
 
-    fn rf_local_ns(&self) -> u64 {
-        // RF oscillator as configured in `new` (skew applied by its router clock).
-        self.rf_clock_ns()
+    fn n5_local_ns(&self) -> u64 {
+        // N5 oscillator as configured in `new` (skew applied by its router clock).
+        self.n5_clock_ns()
     }
 
-    fn rf_clock_ns(&self) -> u64 {
+    fn n5_clock_ns(&self) -> u64 {
         // The router exposes no clock accessor; recompute from its error source.
-        RF_SKEW.with(|s| {
+        N5_SKEW.with(|s| {
             let t = self.true_ns() as i128;
             (t + t * s.get() as i128 / 1_000_000) as u64
         })
     }
 
-    fn rf_error_ns(&self) -> i128 {
-        self.rf.network_time_ns().unwrap() - (UTC_NS + self.true_ns() as i128)
+    fn n5_error_ns(&self) -> i128 {
+        self.n5.network_time_ns().unwrap() - (UTC_NS + self.true_ns() as i128)
     }
 }
 
 thread_local! {
-    static RF_SKEW: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    static N5_SKEW: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
 fn pair(skew_ppm: i64) -> Pair {
-    RF_SKEW.with(|s| s.set(skew_ppm));
+    N5_SKEW.with(|s| s.set(skew_ppm));
     Pair::new(skew_ppm)
 }
 
 #[test]
 fn interleaved_exchange_ignores_a_seven_second_responder_queue() {
     let mut p = pair(8_000);
-    // Acquire with a quiet link, then hold every GS frame 7 s in its queue.
+    // Acquire with a quiet link, then hold every N0 frame 7 s in its queue.
     for _ in 0..30_000 {
         p.step(25_000_000, 0);
     }
     for _ in 0..90_000 {
         p.step(25_000_000, 7_000_000_000);
     }
-    let err = p.rf_error_ns();
+    let err = p.n5_error_ns();
     assert!(
         err.abs() < 2_000_000,
-        "RF error {err} ns with a 7 s GS queue"
+        "N5 error {err} ns with a 7 s N0 queue"
     );
-    let st = p.rf.timesync_status().unwrap();
+    let st = p.n5.timesync_status().unwrap();
     assert!(st.state.is_synced(), "{st:?}");
     assert!(
         st.error_bound_ns >= err.unsigned_abs() as u64,
@@ -214,9 +214,9 @@ fn frames_keep_their_word_counts_and_flags() {
     let mut seen_request = false;
     let mut seen_interleaved_response = false;
     for _ in 0..6_000 {
-        let gs_frames = p.gs_out.lock().unwrap().clone();
-        let rf_frames = p.rf_out.lock().unwrap().clone();
-        for b in gs_frames.iter().chain(rf_frames.iter()) {
+        let n0_frames = p.n0_out.lock().unwrap().clone();
+        let n5_frames = p.n5_out.lock().unwrap().clone();
+        for b in n0_frames.iter().chain(n5_frames.iter()) {
             let pkt = crate::wire_format::unpack_packet(b).unwrap();
             let words = pkt.data_as_u64().unwrap_or_default();
             match pkt.data_type() {
@@ -240,24 +240,24 @@ fn frames_keep_their_word_counts_and_flags() {
 #[test]
 fn quality_moves_from_unsynced_to_locked_and_holds_over() {
     let mut p = pair(-4_000);
-    assert_eq!(p.rf.timesync_status().unwrap().state, SyncState::Unsynced);
+    assert_eq!(p.n5.timesync_status().unwrap().state, SyncState::Unsynced);
     for _ in 0..40_000 {
         p.step(25_000_000, 0);
     }
-    let st = p.rf.timesync_status().unwrap();
+    let st = p.n5.timesync_status().unwrap();
     assert_eq!(st.state, SyncState::Locked, "{st:?}");
     assert_eq!(st.health_byte() & 0x80, 0x80);
     let (synced, bound) = decode_health_byte(st.health_byte()).unwrap();
     assert!(synced && bound >= st.error_bound_ns && bound <= st.error_bound_ns * 5 / 4 + 1_000);
     assert_eq!(decode_health_byte(0), None);
-    // GS silent for 60 s: holdover on the learned frequency.
+    // N0 silent for 60 s: holdover on the learned frequency.
     for _ in 0..60_000 {
-        let _ = p.rf.periodic(0);
-        p.rf_out.lock().unwrap().clear();
+        let _ = p.n5.periodic(0);
+        p.n5_out.lock().unwrap().clear();
         p.now.fetch_add(1_000_000, Ordering::SeqCst);
     }
-    let st = p.rf.timesync_status().unwrap();
-    let err = p.rf_error_ns();
+    let st = p.n5.timesync_status().unwrap();
+    let err = p.n5_error_ns();
     assert!(err.abs() < 5_000_000, "holdover error {err}");
     assert!(st.error_bound_ns as i128 >= err.abs(), "{st:?} vs {err}");
 }
@@ -285,26 +285,26 @@ fn utc_reports_ride_in_the_request_cookie_and_never_wrap() {
     for _ in 0..30_000 {
         p.step(25_000_000, 0);
     }
-    // RF's GPS says the network is 12.345 ms behind UTC, +-20 ms.
-    p.rf.set_utc_reference_offset(Some((12_345_000, 20_000_000)));
-    let _ = p.gs.take_utc_reference_reports();
+    // N5's GPS says the network is 12.345 ms behind UTC, +-20 ms.
+    p.n5.set_utc_reference_offset(Some((12_345_000, 20_000_000)));
+    let _ = p.n0.take_utc_reference_reports();
     for _ in 0..12_000 {
         p.step(25_000_000, 0);
     }
-    let reports = p.gs.take_utc_reference_reports();
-    assert!(!reports.is_empty(), "no report reached the GS");
+    let reports = p.n0.take_utc_reference_reports();
+    assert!(!reports.is_empty(), "no report reached the N0");
     let r = reports.last().unwrap();
     assert_eq!(r.offset_ns, 12_345_000);
-    // The reference's error plus RF's own network-time bound (locked: at
+    // The reference's error plus N5's own network-time bound (locked: at
     // most the lock threshold).
     assert!(
         r.error_ns >= 20_000_000
             && r.error_ns < 20_000_000 + crate::timesync_discipline::TIMESYNC_LOCK_THRESHOLD_NS,
         "{r:?}"
     );
-    assert_eq!(r.sender_tag, timesync_sender_tag("RF"));
+    assert_eq!(r.sender_tag, timesync_sender_tag("N5"));
     // Sync keeps working with report cookies.
-    assert!(p.rf_error_ns().abs() < 3_000_000);
+    assert!(p.n5_error_ns().abs() < 3_000_000);
     // An offset that does not fit 41 bits is not sent at all.
     assert!(encode_utc_report_word(1 << 41, 1, 0).is_none());
     assert_eq!(

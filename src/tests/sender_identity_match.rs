@@ -124,31 +124,31 @@ fn sender_match_retained_bridge_connections_without_address_advertisement() {
 /// while the general name match stays fail-closed.
 #[test]
 fn station_match_identifies_a_station_a_board_never_learned() {
-    let fc = Router::new_with_clock(
-        RouterConfig::new([]).with_hostname("FC"),
+    let n1 = Router::new_with_clock(
+        RouterConfig::new([]).with_hostname("N1"),
         Box::new(|| 1_000),
     );
-    let rrls = format!("@addr:{}", sender_address_u32("RRLS"));
+    let n7 = format!("@addr:{}", sender_address_u32("N7"));
     assert!(
-        fc.address_book()
+        n1.address_book()
             .iter()
-            .all(|entry| entry.hostname.as_ref() != "RRLS")
+            .all(|entry| entry.hostname.as_ref() != "N7")
     );
-    assert!(fc.sender_matches_station(&rrls, "RRLS"));
+    assert!(n1.sender_matches_station(&n7, "N7"));
     assert!(
-        !fc.sender_matches_hostname(&rrls, "RRLS"),
+        !n1.sender_matches_hostname(&n7, "N7"),
         "the general rule is unchanged"
     );
-    assert!(!fc.sender_matches_station(&rrls, "GS"));
+    assert!(!n1.sender_matches_station(&n7, "N0"));
     assert!(
-        fc.sender_matches_station("RRLS", "RRLS"),
+        n1.sender_matches_station("N7", "N7"),
         "a full-name sender, as before"
     );
-    for bad in ["", "@addr:", "@addr:abc", "@addr:4294967296", "RRLS\0"] {
-        assert!(!fc.sender_matches_station(bad, "RRLS"), "{bad:?}");
+    for bad in ["", "@addr:", "@addr:abc", "@addr:4294967296", "N7\0"] {
+        assert!(!n1.sender_matches_station(bad, "N7"), "{bad:?}");
     }
-    assert!(!fc.sender_matches_station(&rrls, ""));
-    assert!(!fc.sender_matches_station(&rrls, &rrls));
+    assert!(!n1.sender_matches_station(&n7, ""));
+    assert!(!n1.sender_matches_station(&n7, &n7));
 }
 
 /// The station predicate fails closed when another name the receiver knows

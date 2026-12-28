@@ -89,7 +89,7 @@ fn mixed() -> Vec<Vec<u8>> {
         let v = i as f32 * 0.01;
         out.push(frame(
             imu(),
-            "FC",
+            "N1",
             ts0 + i * 10,
             f32_payload(&[v, 1.0, 9.81, 0.0, v, 0.5]),
             100 + i as u16,
@@ -98,7 +98,7 @@ fn mixed() -> Vec<Vec<u8>> {
         if i % 2 == 0 {
             out.push(frame(
                 baro(),
-                "FC",
+                "N1",
                 ts0 + i * 10,
                 f32_payload(&[101_325.0 + v, 21.5, 3.0]),
                 200 + i as u16,
@@ -108,7 +108,7 @@ fn mixed() -> Vec<Vec<u8>> {
         if i % 3 == 0 {
             out.push(frame(
                 gps(),
-                "FC",
+                "N1",
                 ts0 + i * 10,
                 f32_payload(&[42.9, -78.8, 180.0 + v]),
                 300 + i as u16,
@@ -119,7 +119,7 @@ fn mixed() -> Vec<Vec<u8>> {
     // Same millisecond twice (a nonce), an older stamp, an unstamped origin.
     out.push(frame(
         imu(),
-        "FC",
+        "N1",
         ts0 + 60,
         f32_payload(&[0.0; 6]),
         0,
@@ -127,7 +127,7 @@ fn mixed() -> Vec<Vec<u8>> {
     ));
     out.push(frame(
         imu(),
-        "FC",
+        "N1",
         ts0 + 60,
         f32_payload(&[0.0; 6]),
         0,
@@ -135,22 +135,22 @@ fn mixed() -> Vec<Vec<u8>> {
     ));
     out.push(frame(
         imu(),
-        "FC",
+        "N1",
         ts0 + 5,
         f32_payload(&[1.0; 6]),
         999,
         None,
     ));
     // Another source, a dynamic payload that changes length, an empty one.
-    out.push(frame(blob(), "VB", ts0 + 1, b"open".to_vec(), 1, None));
-    out.push(frame(blob(), "VB", ts0 + 2, b"closed".to_vec(), 2, None));
-    out.push(frame(blob(), "VB", ts0 + 3, Vec::new(), 3, None));
-    out.push(wire_format::pack_reliable_ack("GS", gps(), ts0 + 1, 77).to_vec());
-    out.push(wire_format::pack_reliable_ack("GS", gps(), ts0 + 2, 78).to_vec());
+    out.push(frame(blob(), "N2", ts0 + 1, b"open".to_vec(), 1, None));
+    out.push(frame(blob(), "N2", ts0 + 2, b"closed".to_vec(), 2, None));
+    out.push(frame(blob(), "N2", ts0 + 3, Vec::new(), 3, None));
+    out.push(wire_format::pack_reliable_ack("N0", gps(), ts0 + 1, 77).to_vec());
+    out.push(wire_format::pack_reliable_ack("N0", gps(), ts0 + 2, 78).to_vec());
     // Origin wrap.
     out.push(frame(
         baro(),
-        "PB",
+        "N4",
         ts0,
         f32_payload(&[1.0, 2.0, 3.0]),
         u16::MAX,
@@ -158,7 +158,7 @@ fn mixed() -> Vec<Vec<u8>> {
     ));
     out.push(frame(
         baro(),
-        "PB",
+        "N4",
         ts0 + 20,
         f32_payload(&[1.0, 2.0, 3.0]),
         1,
@@ -228,7 +228,7 @@ fn same_stream_items_are_small() {
             let v = 9.81 + (i % 3) as f32 * 0.001;
             frame(
                 imu(),
-                "FC",
+                "N1",
                 ts0 + i * 10,
                 f32_payload(&[0.01, -0.02, v, 0.1, 0.0, 0.0]),
                 50 + i as u16,
@@ -257,7 +257,7 @@ fn reliable_sequences_and_acks_survive() {
     for i in 0..5u32 {
         frames.push(frame(
             gps(),
-            "FC",
+            "N1",
             ts0 + u64::from(i) * 100,
             f32_payload(&[42.9, -78.8, i as f32]),
             10 + i as u16,
@@ -267,7 +267,7 @@ fn reliable_sequences_and_acks_survive() {
     // A sequence gap and a repeat (retransmit) must not be "derived".
     frames.push(frame(
         gps(),
-        "FC",
+        "N1",
         ts0 + 600,
         f32_payload(&[0.0; 3]),
         20,
@@ -275,7 +275,7 @@ fn reliable_sequences_and_acks_survive() {
     ));
     frames.push(frame(
         gps(),
-        "FC",
+        "N1",
         ts0 + 600,
         f32_payload(&[0.0; 3]),
         20,
@@ -295,7 +295,7 @@ fn hop_sequences_of_one_type_stay_in_order_across_sources() {
     let ts0 = 1_767_225_607_518u64;
     let mut frames = Vec::new();
     for i in 0..6u32 {
-        let src = if i % 2 == 0 { "FC" } else { "VB" };
+        let src = if i % 2 == 0 { "N1" } else { "N2" };
         frames.push(frame(
             gps(),
             src,
@@ -306,7 +306,7 @@ fn hop_sequences_of_one_type_stay_in_order_across_sources() {
         ));
         frames.push(frame(
             imu(),
-            "FC",
+            "N1",
             ts0 + u64::from(i),
             f32_payload(&[0.0; 6]),
             100 + i as u16,
@@ -495,7 +495,7 @@ fn router_receives_every_frame_of_a_batch() {
             Ok(())
         },
     )])
-    .with_sender("GS");
+    .with_sender("N0");
     let router = Router::new_with_clock(cfg, Box::new(|| 100));
     let side = router.add_side_packed_with_options(
         "radio",
@@ -507,7 +507,7 @@ fn router_receives_every_frame_of_a_batch() {
         .map(|i| {
             frame(
                 imu(),
-                "FC",
+                "N1",
                 ts0 + i * 10,
                 f32_payload(&[i as f32; 6]),
                 1 + i as u16,
@@ -555,7 +555,7 @@ fn router_ingress_refuses_group_check_batches() {
             Ok(())
         },
     )])
-    .with_sender("GS");
+    .with_sender("N0");
     let router = Router::new_with_clock(cfg, Box::new(|| 100));
     let side = router.add_side_packed_with_options(
         "radio",
@@ -567,7 +567,7 @@ fn router_ingress_refuses_group_check_batches() {
         .map(|i| {
             frame(
                 imu(),
-                "FC",
+                "N1",
                 ts0 + i * 10,
                 f32_payload(&[i as f32; 6]),
                 0,
@@ -611,7 +611,7 @@ fn large_repeats(n: usize, size: usize) -> Vec<Vec<u8>> {
         })
         .collect();
     (0..n as u64)
-        .map(|i| frame(blob(), "FC", ts0 + i * 10, payload.clone(), 0, None))
+        .map(|i| frame(blob(), "N1", ts0 + i * 10, payload.clone(), 0, None))
         .collect()
 }
 
@@ -662,8 +662,8 @@ fn a_batch_rebuilding_too_much_payload_is_refused() {
 fn a_writer_refusing_reliable_frames_refuses_them() {
     use crate::wire_bundle::batch::RELIABLE_REFUSED;
     let ts = 1_767_225_607_518u64;
-    let reliable = frame(gps(), "FC", ts, f32_payload(&[1.0, 2.0, 3.0]), 0, Some(7));
-    let plain = frame(imu(), "FC", ts, f32_payload(&[0.0; 6]), 0, None);
+    let reliable = frame(gps(), "N1", ts, f32_payload(&[1.0, 2.0, 3.0]), 0, Some(7));
+    let plain = frame(imu(), "N1", ts, f32_payload(&[0.0; 6]), 0, None);
     let mut w = BatchWriter::new(BatchOptions {
         refuse_reliable: true,
         ..BatchOptions::default()

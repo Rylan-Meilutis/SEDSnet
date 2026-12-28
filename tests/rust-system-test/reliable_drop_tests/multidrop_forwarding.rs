@@ -14,10 +14,10 @@ fn reliable_multidrop_forwarding_disables_hop_reliable_on_shared_side() {
     let actuator_seen = actuator_hits.clone();
 
     let source = Router::new_with_clock(
-        RouterConfig::default().with_sender("GS"),
+        RouterConfig::default().with_sender("N0"),
         shared_clock(now.clone()),
     );
-    let gateway = Relay::new(shared_clock(now.clone()));
+    let hub = Relay::new(shared_clock(now.clone()));
     let actuator = Router::new_with_clock(
         RouterConfig::new(vec![EndpointHandler::new_packet_handler(
             DataEndpoint::named("RADIO"),
@@ -29,7 +29,7 @@ fn reliable_multidrop_forwarding_disables_hop_reliable_on_shared_side() {
                 Ok(())
             },
         )])
-        .with_sender("AB"),
+        .with_sender("N3"),
         shared_clock(now.clone()),
     );
     let valve = Router::new_with_clock(
@@ -37,11 +37,11 @@ fn reliable_multidrop_forwarding_disables_hop_reliable_on_shared_side() {
             DataEndpoint::named("SD_CARD"),
             |_pkt| Ok(()),
         )])
-        .with_sender("VB"),
+        .with_sender("N2"),
         shared_clock(now.clone()),
     );
-    let daq = Router::new_with_clock(
-        RouterConfig::default().with_sender("DAQ"),
+    let n6 = Router::new_with_clock(
+        RouterConfig::default().with_sender("N6"),
         shared_clock(now.clone()),
     );
 
@@ -67,7 +67,7 @@ fn reliable_multidrop_forwarding_disables_hop_reliable_on_shared_side() {
         },
         side_opts.clone(),
     );
-    let uplink = gateway.add_side_packed_with_options(
+    let uplink = hub.add_side_packed_with_options(
         "uplink",
         {
             let q = gw_to_src.clone();
@@ -79,32 +79,29 @@ fn reliable_multidrop_forwarding_disables_hop_reliable_on_shared_side() {
         relay_side_opts.clone(),
     );
     let gw_child =
-        gateway.add_side_packed_with_options("gw_bus", gw_bus.tx_handler(0), relay_side_opts);
+        hub.add_side_packed_with_options("gw_bus", gw_bus.tx_handler(0), relay_side_opts);
     let actuator_side =
         actuator.add_side_packed_with_options("gw_bus", gw_bus.tx_handler(1), side_opts.clone());
     let valve_side =
         valve.add_side_packed_with_options("gw_bus", gw_bus.tx_handler(2), side_opts.clone());
-    let daq_side = daq.add_side_packed_with_options("gw_bus", gw_bus.tx_handler(3), side_opts);
+    let n6_side = n6.add_side_packed_with_options("gw_bus", gw_bus.tx_handler(3), side_opts);
 
-    gateway
-        .rx_from_side(
-            gw_child,
-            build_discovery_announce("AB", 0, &[DataEndpoint::named("RADIO")]).unwrap(),
-        )
-        .unwrap();
-    gateway
-        .rx_from_side(
-            gw_child,
-            build_discovery_announce("VB", 0, &[DataEndpoint::named("SD_CARD")]).unwrap(),
-        )
-        .unwrap();
-    gateway
-        .rx_from_side(gw_child, build_discovery_announce("DAQ", 0, &[]).unwrap())
+    hub.rx_from_side(
+        gw_child,
+        build_discovery_announce("N3", 0, &[DataEndpoint::named("RADIO")]).unwrap(),
+    )
+    .unwrap();
+    hub.rx_from_side(
+        gw_child,
+        build_discovery_announce("N2", 0, &[DataEndpoint::named("SD_CARD")]).unwrap(),
+    )
+    .unwrap();
+    hub.rx_from_side(gw_child, build_discovery_announce("N6", 0, &[]).unwrap())
         .unwrap();
     for _ in 0..6 {
-        gateway.process_all_queues().unwrap();
-        gateway.announce_discovery().unwrap();
-        gateway.process_all_queues().unwrap();
+        hub.process_all_queues().unwrap();
+        hub.announce_discovery().unwrap();
+        hub.process_all_queues().unwrap();
         for frame in drain_queue(&gw_to_src) {
             source
                 .rx_packed_queue_from_side(&frame, source_uplink)
@@ -118,8 +115,8 @@ fn reliable_multidrop_forwarding_disables_hop_reliable_on_shared_side() {
             .export_topology()
             .routers
             .iter()
-            .any(|board| board.sender_id == "AB"),
-        "source should learn that AB is reachable behind GW before the command is sent"
+            .any(|board| board.sender_id == "N3"),
+        "source should learn that N3 is reachable behind GW before the command is sent"
     );
 
     source
@@ -138,17 +135,17 @@ fn reliable_multidrop_forwarding_disables_hop_reliable_on_shared_side() {
     let mut saw_shared_side_control_frame = false;
     for _ in 0..24 {
         source.process_all_queues_with_timeout(0).unwrap();
-        gateway.process_all_queues().unwrap();
+        hub.process_all_queues().unwrap();
         actuator.process_all_queues_with_timeout(0).unwrap();
         valve.process_all_queues_with_timeout(0).unwrap();
-        daq.process_all_queues_with_timeout(0).unwrap();
+        n6.process_all_queues_with_timeout(0).unwrap();
 
         for frame in drain_queue(&src_to_gw) {
             let info = wire_format::peek_frame_info(&frame).unwrap();
             if info.envelope.ty == DataType::named("GPS_DATA") && !info.ack_only() {
                 saw_reliable_source_frame = info.reliable.is_some();
             }
-            gateway.rx_packed_from_side(uplink, &frame).unwrap();
+            hub.rx_packed_from_side(uplink, &frame).unwrap();
         }
 
         for (src, frame) in gw_bus.drain() {
@@ -166,7 +163,7 @@ fn reliable_multidrop_forwarding_disables_hop_reliable_on_shared_side() {
                 shared_side_frame_flags = info.reliable.map(|hdr| hdr.flags);
             }
             if src != 0 {
-                gateway.rx_packed_from_side(gw_child, &frame).unwrap();
+                hub.rx_packed_from_side(gw_child, &frame).unwrap();
             }
             if src != 1 {
                 actuator
@@ -177,13 +174,13 @@ fn reliable_multidrop_forwarding_disables_hop_reliable_on_shared_side() {
                 valve.rx_packed_queue_from_side(&frame, valve_side).unwrap();
             }
             if src != 3 {
-                daq.rx_packed_queue_from_side(&frame, daq_side).unwrap();
+                n6.rx_packed_queue_from_side(&frame, n6_side).unwrap();
             }
         }
 
         actuator.process_all_queues_with_timeout(0).unwrap();
         valve.process_all_queues_with_timeout(0).unwrap();
-        daq.process_all_queues_with_timeout(0).unwrap();
+        n6.process_all_queues_with_timeout(0).unwrap();
 
         if actuator_hits.lock().unwrap().as_slice() == [11] {
             break;
@@ -194,20 +191,20 @@ fn reliable_multidrop_forwarding_disables_hop_reliable_on_shared_side() {
 
     assert!(
         saw_reliable_source_frame,
-        "source->gateway hop should still use reliable framing"
+        "source->hub hop should still use reliable framing"
     );
     assert!(
         saw_shared_side_data_frame,
-        "gateway never forwarded the application packet onto the shared child side"
+        "hub never forwarded the application packet onto the shared child side"
     );
     assert!(
         !saw_shared_side_control_frame,
-        "gateway should not emit hop-level reliable control frames onto a shared packed side with multiple announcers"
+        "hub should not emit hop-level reliable control frames onto a shared packed side with multiple announcers"
     );
     assert_eq!(
         shared_side_frame_flags,
         Some(wire_format::RELIABLE_FLAG_UNSEQUENCED),
-        "gateway should rewrite the forwarded shared-side application frame as unsequenced instead of using hop-level ACK sequencing"
+        "hub should rewrite the forwarded shared-side application frame as unsequenced instead of using hop-level ACK sequencing"
     );
     assert_eq!(actuator_hits.lock().unwrap().as_slice(), &[11]);
 }
@@ -220,7 +217,7 @@ fn mixed_first_hop_reliable_modes_still_reach_final_node() {
     let delivered_sink = delivered.clone();
 
     let source = Router::new_with_clock(
-        RouterConfig::default().with_sender("GS"),
+        RouterConfig::default().with_sender("N0"),
         shared_clock(now.clone()),
     );
     let relay = Relay::new(shared_clock(now.clone()));
@@ -235,7 +232,7 @@ fn mixed_first_hop_reliable_modes_still_reach_final_node() {
                 Ok(())
             },
         )])
-        .with_sender("AB"),
+        .with_sender("N3"),
         shared_clock(now.clone()),
     );
 
@@ -308,7 +305,7 @@ fn mixed_first_hop_reliable_modes_still_reach_final_node() {
     relay
         .rx_from_side(
             relay_dest_side,
-            build_discovery_announce("AB", 0, &[DataEndpoint::named("RADIO")]).unwrap(),
+            build_discovery_announce("N3", 0, &[DataEndpoint::named("RADIO")]).unwrap(),
         )
         .unwrap();
     // Process queued discovery before taking the relay's aggregate
@@ -376,7 +373,7 @@ fn delayed_intermediate_rx_processing_only_delays_reliable_delivery() {
     let delivered_sink = delivered.clone();
 
     let source = Router::new_with_clock(
-        RouterConfig::default().with_sender("GS"),
+        RouterConfig::default().with_sender("N0"),
         shared_clock(now.clone()),
     );
     let relay = Relay::new(shared_clock(now.clone()));
@@ -391,7 +388,7 @@ fn delayed_intermediate_rx_processing_only_delays_reliable_delivery() {
                 Ok(())
             },
         )])
-        .with_sender("AB"),
+        .with_sender("N3"),
         shared_clock(now.clone()),
     );
 
@@ -464,7 +461,7 @@ fn delayed_intermediate_rx_processing_only_delays_reliable_delivery() {
     relay
         .rx_from_side(
             relay_dest_side,
-            build_discovery_announce("AB", 0, &[DataEndpoint::named("RADIO")]).unwrap(),
+            build_discovery_announce("N3", 0, &[DataEndpoint::named("RADIO")]).unwrap(),
         )
         .unwrap();
     relay.process_all_queues().unwrap();
@@ -546,7 +543,7 @@ fn reflected_duplicate_ordered_frames_do_not_confuse_final_receiver() {
                 Ok(())
             },
         )])
-        .with_sender("AB"),
+        .with_sender("N3"),
         shared_clock(now.clone()),
     );
     let echoed_frames: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));

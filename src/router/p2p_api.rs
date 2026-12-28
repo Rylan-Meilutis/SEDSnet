@@ -75,13 +75,13 @@ impl Router {
     }
 
     /// Like `sender_matches_hostname`, for a fixed station name a receiver
-    /// checks by its literal name (the primary "GS", an "RRLS"), with one
+    /// checks by its literal name (a primary "STATION_A", a backup "STATION_B"), with one
     /// narrow addition: a compact sender equal to the station name's
     /// deterministic identity (`packet::sender_address_u32`) matches when the
     /// receiver knows no other identity for that address. A board behind a
     /// relay may never have learned a station's address (it rebooted, or never
     /// heard the station before it went out of reach); without this it
-    /// refused an RRLS takeover's commands while the relay accepted them.
+    /// refused a backup station takeover's commands while the relay accepted them.
     ///
     /// An address assigned to any name still decides alone, and if any other
     /// name the receiver knows (address book or discovery) has the same

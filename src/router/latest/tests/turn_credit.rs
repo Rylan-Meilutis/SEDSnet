@@ -35,7 +35,7 @@ fn direct_routing_defers_radio_encoding_but_preserves_sd_every_sample() {
         Ok(())
     });
     let router = Router::new_with_clock(
-        RouterConfig::new([handler]).with_sender("GS"),
+        RouterConfig::new([handler]).with_sender("N0"),
         Box::new(|| 0),
     );
     let radio_count = Arc::new(AtomicUsize::new(0));
@@ -53,7 +53,7 @@ fn direct_routing_defers_radio_encoding_but_preserves_sd_every_sample() {
             .tx_item(RouterTxItem::Broadcast(packet(
                 ty,
                 &[ep, remote_ep],
-                "GS",
+                "N0",
                 tick,
                 1,
             )))
@@ -75,10 +75,11 @@ fn direct_routing_defers_radio_encoding_but_preserves_sd_every_sample() {
 }
 fn first_canonical_chunk_for_turn_test() -> Vec<u8> {
     let packet =
-        wire_format::unpack_packet(include_bytes!("../../../tests/captured-local-gs.bin")).unwrap();
+        wire_format::unpack_packet(include_bytes!("../../../tests/bootstrap-catalog-a.bin"))
+            .unwrap();
     let mut first = None;
     let mut next = 0;
-    let result = crate::side_transport::send_packet_chunks(&packet, 80, b"GS", &mut next, |raw| {
+    let result = crate::side_transport::send_packet_chunks(&packet, 80, b"N0", &mut next, |raw| {
         if first.is_some() {
             return Err(TelemetryError::Io("side tx busy"));
         }
@@ -173,7 +174,7 @@ fn earned_bytes_require_the_exact_successful_dispatch_reservation() {
 #[test]
 fn nested_control_and_rebinding_cannot_consume_the_outer_credit() {
     let router = Arc::new(Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(|| 0),
     ));
     let side = router.add_side_packed("radio", |_| Ok(()));
@@ -241,7 +242,7 @@ fn large_side_ids_never_alias_an_encoded_latest_service_side() {
     router.clear_tx_queue();
     assert!(router.set_latest_value_side(Some(last)).is_err());
     let (ty, ep) = schema("LATEST_LARGE_SIDE", crate::ReliableMode::None, 0);
-    let mut owner = queued(last, packet(ty, &[ep], "FC", 0, 1));
+    let mut owner = queued(last, packet(ty, &[ep], "N1", 0, 1));
     owner.disposable = TX_HISTORY_OWNED | TX_LATEST_TURN;
     let mut st = router.state.lock();
     st.latest_turn_phase = 4;
@@ -271,7 +272,8 @@ fn turn_flag_space_and_deferred_owner_are_stable_without_payload_or_queue_growth
     let (router, side) = setup();
     router.set_latest_value_side(Some(side)).unwrap();
     let original =
-        wire_format::unpack_packet(include_bytes!("../../../tests/captured-local-gs.bin")).unwrap();
+        wire_format::unpack_packet(include_bytes!("../../../tests/bootstrap-catalog-a.bin"))
+            .unwrap();
     let mut st = router.state.lock();
     st.sides[side].as_mut().unwrap().opts =
         RouterSideOptions::default().with_small_packet_transport(80);
@@ -312,7 +314,8 @@ fn turn_flag_space_and_deferred_owner_are_stable_without_payload_or_queue_growth
 #[cfg(feature = "compact-packet-store")]
 fn compact_turn_metadata_scans_never_pin_or_duplicate_the_catalog_payload() {
     let original =
-        wire_format::unpack_packet(include_bytes!("../../../tests/captured-local-gs.bin")).unwrap();
+        wire_format::unpack_packet(include_bytes!("../../../tests/bootstrap-catalog-a.bin"))
+            .unwrap();
     let store = crate::packet_store::PacketStore::new(8192, 8, usize::MAX).unwrap();
     let payload = crate::config::StandardSmallPayload::Managed(
         crate::packet_store::ParkedPayload::new(store.store(original.payload()).unwrap()),
@@ -370,7 +373,7 @@ fn actual_hop_reliable_and_force_all_schema_paths_preserve_their_encoding_and_ac
     for force_all in [false, true] {
         for hop in [false, true] {
             let mut config = RouterConfig::new([])
-                .with_sender("GS")
+                .with_sender("N0")
                 .with_reliable_enabled(true);
             if force_all {
                 config = config.with_e2e_encryption(RouterE2eEncryptionMode::ForceAll);
@@ -390,9 +393,10 @@ fn actual_hop_reliable_and_force_all_schema_paths_preserve_their_encoding_and_ac
             );
             tx.clear_tx_queue();
             tx.set_latest_value_side(Some(side)).unwrap();
-            let catalog =
-                wire_format::unpack_packet(include_bytes!("../../../tests/captured-local-gs.bin"))
-                    .unwrap();
+            let catalog = wire_format::unpack_packet(include_bytes!(
+                "../../../tests/bootstrap-catalog-a.bin"
+            ))
+            .unwrap();
             let owner = queued(side, RouterItem::Packet(catalog.clone()));
             assert_eq!(tx.state.lock().canonical_catalog_owner(&owner), !hop);
             // This direct encoder-path proof holds its caller-owned Packet;
@@ -405,7 +409,7 @@ fn actual_hop_reliable_and_force_all_schema_paths_preserve_their_encoding_and_ac
                 }
             }
             let rx =
-                Router::new_with_clock(RouterConfig::new([]).with_sender("RF"), Box::new(|| 0));
+                Router::new_with_clock(RouterConfig::new([]).with_sender("N5"), Box::new(|| 0));
             let input = rx.add_side_packed_with_options("radio", |_| Ok(()), opts);
             let mut complete = Vec::new();
             for raw in frames.lock().unwrap().iter() {
@@ -434,7 +438,7 @@ fn actual_hop_reliable_and_force_all_schema_paths_preserve_their_encoding_and_ac
                 );
                 tx.rx_packed_from_side(
                     &wire_format::pack_reliable_ack(
-                        "RF",
+                        "N5",
                         DataType::DiscoverySchema,
                         0,
                         seq.wrapping_sub(1),
@@ -453,7 +457,7 @@ fn actual_hop_reliable_and_force_all_schema_paths_preserve_their_encoding_and_ac
                     1
                 );
                 tx.rx_packed_from_side(
-                    &wire_format::pack_reliable_ack("RF", DataType::DiscoverySchema, 0, seq),
+                    &wire_format::pack_reliable_ack("N5", DataType::DiscoverySchema, 0, seq),
                     side,
                 )
                 .unwrap();
@@ -469,7 +473,7 @@ fn actual_hop_reliable_and_force_all_schema_paths_preserve_their_encoding_and_ac
             } else {
                 assert_eq!(
                     complete[0].as_ref(),
-                    &include_bytes!("../../../tests/captured-local-gs.bin")[..]
+                    &include_bytes!("../../../tests/bootstrap-catalog-a.bin")[..]
                 );
                 assert!(info.reliable.is_some_and(|h| h.flags
                     == wire_format::RELIABLE_FLAG_UNSEQUENCED

@@ -290,10 +290,10 @@ fn discovery_prefers_direct_topology_path_over_reflected_route() {
     for (side, announcer, boards) in [
         (
             direct,
-            "GATEWAY",
+            "HUB",
             vec![
                 TopologyBoardNode {
-                    sender_id: "GATEWAY".into(),
+                    sender_id: "HUB".into(),
                     reachable_endpoints: vec![],
                     reachable_timesync_sources: vec![],
                     connections: vec!["VALVE".into()],
@@ -302,16 +302,16 @@ fn discovery_prefers_direct_topology_path_over_reflected_route() {
                     sender_id: "VALVE".into(),
                     reachable_endpoints: vec![endpoint],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["GATEWAY".into()],
+                    connections: vec!["HUB".into()],
                 },
             ],
         ),
         (
             reflected,
-            "RF",
+            "N5",
             vec![
                 TopologyBoardNode {
-                    sender_id: "RF".into(),
+                    sender_id: "N5".into(),
                     reachable_endpoints: vec![],
                     reachable_timesync_sources: vec![],
                     connections: vec!["GROUND".into()],
@@ -320,10 +320,10 @@ fn discovery_prefers_direct_topology_path_over_reflected_route() {
                     sender_id: "GROUND".into(),
                     reachable_endpoints: vec![],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["RF".into(), "GATEWAY".into()],
+                    connections: vec!["N5".into(), "HUB".into()],
                 },
                 TopologyBoardNode {
-                    sender_id: "GATEWAY".into(),
+                    sender_id: "HUB".into(),
                     reachable_endpoints: vec![],
                     reachable_timesync_sources: vec![],
                     connections: vec!["GROUND".into(), "VALVE".into()],
@@ -332,7 +332,7 @@ fn discovery_prefers_direct_topology_path_over_reflected_route() {
                     sender_id: "VALVE".into(),
                     reachable_endpoints: vec![endpoint],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["GATEWAY".into()],
+                    connections: vec!["HUB".into()],
                 },
             ],
         ),

@@ -20,7 +20,7 @@ including wire/discovery formats and binding guides, is mirrored in
 
 ## About
 
-This library started out as a Rust rewrite of the earlier SEDS telemetry C++ implementation.
+This library started out as a Rust rewrite of an earlier C++ telemetry implementation.
 
 After the initial rewrite, many improvements were made to the rust implementation including better safety, easier
 extension, and improved performance.
@@ -241,7 +241,7 @@ frame rather than a fatal link error, so loss of the initial template frame heal
 ### Version 10.0.1 highlights
 
 - Fix: relays forward a reliable end-to-end retry whose return route was
-  evicted by other traffic since the previous copy. A busy gateway
+  evicted by other traffic since the previous copy. A busy hub
   (about 80 or more targeted/reliable frames a second against 32 routes)
   dropped every retry of such a query; echoes of a retained route stay
   rate-limited.
@@ -600,7 +600,7 @@ Version 4.2.7 is published on crates.io and PyPI. Its published artifacts remain
 unchanged; newer source changes are being qualified for 4.3.0.
 
 - Preserve every distinct destination role for best-effort multicast, including
-  GPS sent to Flight Computer, SD logging and GroundStation across CAN and radio.
+  GPS sent to a controller, SD logging and the base station across CAN and radio.
 - Keep one route among redundant alternatives, preserve accepted retry ownership,
   and retain the existing single-egress allocation budget.
 - Fix direct macOS Python test-extension linking and deployment-target consistency.
@@ -651,7 +651,7 @@ Source qualification passed on 2026-10-23; publication is pending.
   control first and same-priority FIFO ordering.
 - Merge only changed schema definitions, borrow unchanged address summaries, and
   reclaim bounded partial transfers without discarding learned routes.
-- Share queue scheduling code to fit constrained FC images; exercise the observed
+- Share queue scheduling code to fit constrained N1 images; exercise the observed
   pressure, stale-report and codec-cache failures in regression tests.
 
 ### Version 4.2.4 highlights
@@ -738,7 +738,7 @@ Source qualification passed on 2026-10-23; publication is pending.
 
 - Use one reliability enum (`Off`, `Ordered`, `Unordered`) throughout schema loading, code generation, bindings and the editor; macros update to 2.1.0.
 - Merge compatible runtime and compiled schema fragments using canonical name-based IDs. Registration works without a schema file, including on embedded nodes; destinations may be declared before their endpoint definitions.
-- Retain sparse destination lists and reliable-header presence on the wire so partial-schema convergence cannot reinterpret queued packets or acknowledgements. Use fixed 32-bit C identity types, including on toolchains with short enums. This migration requires a coordinated rebuild; subsequent compatible schema additions do not require gateway reflashing.
+- Retain sparse destination lists and reliable-header presence on the wire so partial-schema convergence cannot reinterpret queued packets or acknowledgements. Use fixed 32-bit C identity types, including on toolchains with short enums. This migration requires a coordinated rebuild; subsequent compatible schema additions do not require hub reflashing.
 - Admit compact queue backing storage fallibly at startup and retain a smaller fixed ring when fragmented memory cannot fit the requested ring. Defer queued-producer discovery work to network maintenance and reduce embedded calendar and queue-ratio overhead.
 - Preserve known ingress routes and ACK/control ownership under pressure in both Router and standalone Relay. Add allocation, reconnect, schema-convergence and C ABI regressions. Packet arenas remain opt-in and do not replace the application allocator or scheduler.
 - Decode variable integers with native-width shifts on Cortex-M, reject overflowing encodings, and distinguish bounded small reliable byte controls in optional application memory admission without lowering their working estimate.
@@ -1018,7 +1018,7 @@ Examples:
 ./build.py build --release
 ./build.py check
 ./build.py check --release
-./build.py build --release --target thumbv7em-none-eabihf --device-id=FC --features embedded
+./build.py build --release --target thumbv7em-none-eabihf --device-id=NODE_A --features embedded
 # C-only embedded client: allow the release profile to use static-library LTO
 ./build.py build --release --target thumbv7em-none-eabihf --features embedded --crate-type staticlib
 ./build.py build --features python
@@ -1067,8 +1067,8 @@ python3 tools/perf-smoke/perf_smoke.py --sizes          # firmware flash/RAM onl
 python3 tools/perf-smoke/perf_smoke.py --profile leaf.log_immediate      # per-function instructions
 python3 tools/perf-smoke/perf_smoke.py --trace-allocs leaf.log_immediate # allocation call stacks
 python3 tools/perf-smoke/perf_smoke.py --update         # accept an intended change
-python3 tools/perf-smoke/perf_smoke.py --mcu-features fec-xor   # RF-board profile (XOR FEC)
-python3 tools/perf-smoke/perf_smoke.py --mcu-features fec       # GS-class profile (Reed-Solomon FEC)
+python3 tools/perf-smoke/perf_smoke.py --mcu-features fec-xor   # radio-relay board profile (XOR FEC)
+python3 tools/perf-smoke/perf_smoke.py --mcu-features fec       # host-class profile (Reed-Solomon FEC)
 ```
 
 The default firmware image is the plain `embedded` build (no FEC, as on the flight computer and
@@ -1139,7 +1139,7 @@ set(SEDSNET_EMBEDDED_BUILD ON CACHE BOOL "" FORCE)
 # set(SEDSNET_FORCE_RELEASE ON CACHE BOOL "" FORCE)
 
 # set the packaged default sender name
-set(SEDSNET_DEVICE_IDENTIFIER "FC26_MAIN" CACHE STRING "" FORCE)
+set(SEDSNET_DEVICE_IDENTIFIER "NODE_MAIN" CACHE STRING "" FORCE)
 
 # optional compile-time env overrides
 set(SEDSNET_MAX_STACK_PAYLOAD "256" CACHE STRING "" FORCE)
@@ -1179,7 +1179,7 @@ include(FetchContent)
 set(SEDSNET_EMBEDDED_BUILD ON CACHE BOOL "" FORCE)
 set(SEDSNET_TARGET "thumbv7em-none-eabihf" CACHE STRING "" FORCE)
 set(SEDSNET_FORCE_RELEASE ON CACHE BOOL "" FORCE)
-set(SEDSNET_DEVICE_IDENTIFIER "FC26_MAIN" CACHE STRING "" FORCE)
+set(SEDSNET_DEVICE_IDENTIFIER "NODE_MAIN" CACHE STRING "" FORCE)
 set(SEDSNET_MAX_STACK_PAYLOAD "256" CACHE STRING "" FORCE)
 set(SEDSNET_ENABLE_C_WRAPPER ON CACHE BOOL "" FORCE)
 
@@ -1237,10 +1237,10 @@ Create:
 ```
 # .cargo/config.toml
 [env]
-DEVICE_IDENTIFIER = "GROUND_STATION_26"
+DEVICE_IDENTIFIER = "BASE_STATION_1"
 ```
 
-After this, any `cargo build`, `cargo run`, or CI build will package `"GROUND_STATION_26"` as the default.
+After this, any `cargo build`, `cargo run`, or CI build will package `"BASE_STATION_1"` as the default.
 
 No build script changes required.
 
@@ -1249,7 +1249,7 @@ No build script changes required.
 ### Setting the name from CMake
 
 ```
-set(SEDSNET_DEVICE_IDENTIFIER "FC26_MAIN" CACHE STRING "" FORCE)
+set(SEDSNET_DEVICE_IDENTIFIER "NODE_MAIN" CACHE STRING "" FORCE)
 ```
 
 Note: This must be set **before** including the sedsnet CMake as a subdirectory.
@@ -1259,24 +1259,24 @@ Runtime overrides are available in every host binding:
 ```rust
 use sedsnet::config::set_runtime_device_identifier;
 
-set_runtime_device_identifier("GROUND_STATION_26")?;
+set_runtime_device_identifier("BASE_STATION_1")?;
 let router = sedsnet::router::Router::new_with_config(
-    sedsnet::router::RouterConfig::new().with_sender("FC26_MAIN"),
+    sedsnet::router::RouterConfig::new().with_sender("NODE_MAIN"),
     Box::new(clock),
 );
 ```
 
 ```c
-seds_set_runtime_device_identifier("GROUND_STATION_26", 17);
-seds_router_set_sender_id(router, "FC26_MAIN", 9);
+seds_set_runtime_device_identifier("BASE_STATION_1", 17);
+seds_router_set_sender_id(router, "NODE_MAIN", 9);
 seds_router_configure_address(router, 2, 0x10203040); /* 0=dynamic, 1=requested, 2=static */
 ```
 
 ```python
 import sedsnet as seds
 
-seds.set_runtime_device_identifier("GROUND_STATION_26")
-router = seds.Router(hostname="FC26_MAIN", address_mode=2, requested_address=0x10203040)
+seds.set_runtime_device_identifier("BASE_STATION_1")
+router = seds.Router(hostname="NODE_MAIN", address_mode=2, requested_address=0x10203040)
 router.configure_address(address_mode=1, requested_address=0x10203041)
 ```
 
@@ -1284,7 +1284,7 @@ Typical examples:
 
 ```cmake
 # Flight computer firmware
-set(SEDSNET_DEVICE_IDENTIFIER "FC26_MAIN" CACHE STRING "" FORCE)
+set(SEDSNET_DEVICE_IDENTIFIER "NODE_MAIN" CACHE STRING "" FORCE)
 set(SEDSNET_TARGET "thumbv7em-none-eabihf" CACHE STRING "" FORCE)
 set(SEDSNET_EMBEDDED_BUILD ON CACHE BOOL "" FORCE)
 set(SEDSNET_MAX_STACK_PAYLOAD "256" CACHE STRING "" FORCE)
@@ -1294,7 +1294,7 @@ set(SEDSNET_MAX_RECENT_RX_IDS "256" CACHE STRING "" FORCE)
 # or
 
 # Ground station app
-set(SEDSNET_DEVICE_IDENTIFIER "GS26" CACHE STRING "" FORCE)
+set(SEDSNET_DEVICE_IDENTIFIER "BASE_1" CACHE STRING "" FORCE)
 set(SEDSNET_TARGET "" CACHE STRING "" FORCE)
 set(SEDSNET_EMBEDDED_BUILD OFF CACHE BOOL "" FORCE)
 set(SEDSNET_MAX_QUEUE_BUDGET "65536" CACHE STRING "" FORCE)
@@ -1307,7 +1307,7 @@ set(SEDSNET_MAX_RECENT_RX_IDS "256" CACHE STRING "" FORCE)
 # Host build
 ./build.py build --release --device-id=GROUND_STATION
 # Embedded build
-./build.py build --release --target thumbv7em-none-eabihf --device-id=FC --features embedded
+./build.py build --release --target thumbv7em-none-eabihf --device-id=NODE_A --features embedded
 ```
 
 ---
@@ -1536,7 +1536,7 @@ add_executable(my_app
 )
 
 # ---- sedsnet configuration ----
-set(SEDSNET_DEVICE_IDENTIFIER "FC26_MAIN" CACHE STRING "" FORCE)
+set(SEDSNET_DEVICE_IDENTIFIER "NODE_MAIN" CACHE STRING "" FORCE)
 set(SEDSNET_TARGET "thumbv7em-none-eabihf" CACHE STRING "" FORCE)
 set(SEDSNET_EMBEDDED_BUILD ON CACHE BOOL "" FORCE)
 set(SEDSNET_MAX_STACK_PAYLOAD "256" CACHE STRING "" FORCE)

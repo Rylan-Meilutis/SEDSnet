@@ -94,7 +94,7 @@ void managed_variables_e2e_example(void)
     (void)seds_dtype_set_e2e_encryption_policy((uint32_t)flight_state.id, SEDS_E2E_REQUIRE_ON);
 
     SedsWrapperRouterConfig cfg = seds_wrapper_router_default_config();
-    cfg.sender = SEDS_NAME_LITERAL("FLIGHT_COMPUTER");
+    cfg.sender = SEDS_NAME_LITERAL("CONTROLLER");
     cfg.e2e_mode = SEDS_ROUTER_E2E_REQUIRED_ONLY;
     cfg.e2e_key_id = 7U;
     (void)seds_global_router_init(&cfg);

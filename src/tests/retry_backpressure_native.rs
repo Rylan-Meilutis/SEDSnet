@@ -50,7 +50,7 @@ fn setup_element(_name: &str, element: MessageElement) -> Fixture {
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let mode = Arc::new(AtomicUsize::new(1));
@@ -81,13 +81,13 @@ fn setup_element(_name: &str, element: MessageElement) -> Fixture {
         },
     );
     let topology = build_discovery_topology(
-        "FC",
+        "N1",
         0,
         &[TopologyBoardNode {
-            sender_id: "FC".into(),
+            sender_id: "N1".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         }],
     )
     .unwrap();
@@ -106,7 +106,7 @@ fn setup_element(_name: &str, element: MessageElement) -> Fixture {
 }
 fn publish(f: &Fixture) {
     f.router
-        .tx(Packet::new(f.ty, &[f.ep], "GS", 1, Arc::from([1u8])).unwrap())
+        .tx(Packet::new(f.ty, &[f.ep], "N0", 1, Arc::from([1u8])).unwrap())
         .unwrap();
     assert_eq!(f.router.state.lock().end_to_end_reliable_tx.len(), 1);
 }

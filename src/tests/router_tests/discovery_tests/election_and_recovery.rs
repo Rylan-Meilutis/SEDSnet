@@ -35,28 +35,28 @@ fn preferred_discovery_master_restart_request_gets_adjacent_snapshot() {
     ensure_topology_test_schema();
     let emitted: Arc<Mutex<Vec<Packet>>> = Arc::new(Mutex::new(Vec::new()));
     let emitted_tx = emitted.clone();
-    let gateway = Router::new_with_clock(
+    let hub = Router::new_with_clock(
         RouterConfig::default()
-            .with_sender("GB")
-            .with_preferred_discovery_master("GS"),
+            .with_sender("N8")
+            .with_preferred_discovery_master("N0"),
         zero_clock(),
     );
-    let side = gateway.add_side_packet("pico_i2c", move |pkt: &Packet| {
+    let side = hub.add_side_packet("pico_i2c", move |pkt: &Packet| {
         emitted_tx.lock().unwrap().push(pkt.clone());
         Ok(())
     });
 
-    let request = crate::discovery::build_discovery_topology_request("GS", 1).unwrap();
-    gateway.rx_from_side(&request, side).unwrap();
-    gateway.process_all_queues().unwrap();
+    let request = crate::discovery::build_discovery_topology_request("N0", 1).unwrap();
+    hub.rx_from_side(&request, side).unwrap();
+    hub.process_all_queues().unwrap();
 
-    assert_eq!(gateway.preferred_discovery_master().as_deref(), Some("GS"));
+    assert_eq!(hub.preferred_discovery_master().as_deref(), Some("N0"));
     assert!(
         emitted
             .lock()
             .unwrap()
             .iter()
-            .any(|pkt| { pkt.data_type() == DataType::DiscoveryTopology && pkt.sender() == "GB" })
+            .any(|pkt| { pkt.data_type() == DataType::DiscoveryTopology && pkt.sender() == "N8" })
     );
 }
 
@@ -65,27 +65,27 @@ fn missing_preferred_discovery_master_falls_back_to_normal_election() {
     ensure_topology_test_schema();
     let emitted: Arc<Mutex<Vec<Packet>>> = Arc::new(Mutex::new(Vec::new()));
     let emitted_tx = emitted.clone();
-    let gateway = Router::new_with_clock(
+    let hub = Router::new_with_clock(
         RouterConfig::default()
-            .with_sender("GB")
-            .with_preferred_discovery_master("GS"),
+            .with_sender("N8")
+            .with_preferred_discovery_master("N0"),
         zero_clock(),
     );
-    let side = gateway.add_side_packet("isolated", move |pkt: &Packet| {
+    let side = hub.add_side_packet("isolated", move |pkt: &Packet| {
         emitted_tx.lock().unwrap().push(pkt.clone());
         Ok(())
     });
 
     let request = crate::discovery::build_discovery_topology_request("CLIENT", 1).unwrap();
-    gateway.rx_from_side(&request, side).unwrap();
-    gateway.process_all_queues().unwrap();
+    hub.rx_from_side(&request, side).unwrap();
+    hub.process_all_queues().unwrap();
 
     assert!(
         emitted
             .lock()
             .unwrap()
             .iter()
-            .any(|pkt| { pkt.data_type() == DataType::DiscoveryTopology && pkt.sender() == "GB" })
+            .any(|pkt| { pkt.data_type() == DataType::DiscoveryTopology && pkt.sender() == "N8" })
     );
 }
 
@@ -94,44 +94,44 @@ fn topology_recovery_request_is_answered_on_ingress_without_master_identity() {
     ensure_topology_test_schema();
     let returned = Arc::new(Mutex::new(Vec::<Packet>::new()));
     let unrelated = Arc::new(Mutex::new(Vec::<Packet>::new()));
-    let gateway = Router::new_with_clock(
+    let hub = Router::new_with_clock(
         RouterConfig::default()
-            .with_sender("GB")
-            .with_preferred_discovery_master("GS"),
+            .with_sender("N8")
+            .with_preferred_discovery_master("N0"),
         zero_clock(),
     );
     let out = returned.clone();
-    let host = gateway.add_side_packet("pico", move |p| {
+    let host = hub.add_side_packet("pico", move |p| {
         out.lock().unwrap().push(p.clone());
         Ok(())
     });
     let out = unrelated.clone();
-    let can = gateway.add_side_packet("can", move |p| {
+    let can = hub.add_side_packet("can", move |p| {
         out.lock().unwrap().push(p.clone());
         Ok(())
     });
     let topology = build_discovery_topology(
-        "VB",
+        "N2",
         0,
         &[TopologyBoardNode {
-            sender_id: "VB".into(),
+            sender_id: "N2".into(),
             reachable_endpoints: vec![DataEndpoint::named("RADIO")],
             reachable_timesync_sources: vec![],
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         }],
     )
     .unwrap();
-    gateway.rx_from_side(&topology, can).unwrap();
-    gateway.announce_discovery().unwrap();
-    gateway.process_all_queues().unwrap();
+    hub.rx_from_side(&topology, can).unwrap();
+    hub.announce_discovery().unwrap();
+    hub.process_all_queues().unwrap();
     returned.lock().unwrap().clear();
     unrelated.lock().unwrap().clear();
 
     // The incumbent master is known, but this recovering neighbor's identity
     // advertisement was lost. A request cannot depend on already knowing it.
     let request = crate::discovery::build_discovery_topology_request("@addr:1234567", 1).unwrap();
-    gateway.rx_from_side(&request, host).unwrap();
-    gateway.process_all_queues().unwrap();
+    hub.rx_from_side(&request, host).unwrap();
+    hub.process_all_queues().unwrap();
     let packets = returned.lock().unwrap();
     let response = packets
         .iter()
@@ -142,7 +142,7 @@ fn topology_recovery_request_is_answered_on_ingress_without_master_identity() {
         !update.incremental,
         "a restarted receiver needs the full baseline"
     );
-    assert!(update.boards.iter().any(|b| b.sender_id == "VB"));
+    assert!(update.boards.iter().any(|b| b.sender_id == "N2"));
     assert!(
         !unrelated
             .lock()
@@ -156,23 +156,23 @@ fn topology_recovery_request_is_answered_on_ingress_without_master_identity() {
 #[test]
 fn compact_sender_resolves_from_bridge_connection_only_topology() {
     let topology_packet = build_discovery_topology(
-        "GB",
+        "N8",
         1,
         &[TopologyBoardNode {
-            sender_id: "GB".to_string(),
+            sender_id: "N8".to_string(),
             reachable_endpoints: Vec::new(),
             reachable_timesync_sources: Vec::new(),
-            connections: vec!["AB".to_string(), "DAQ".to_string(), "VB".to_string()],
+            connections: vec!["N3".to_string(), "N6".to_string(), "N2".to_string()],
         }],
     )
     .unwrap();
 
-    let router = Router::new_with_clock(RouterConfig::default().with_hostname("GS"), zero_clock());
+    let router = Router::new_with_clock(RouterConfig::default().with_hostname("N0"), zero_clock());
     let ingress = router.add_side_packet("pico_i2c", |_pkt: &Packet| Ok(()));
     router.rx_from_side(&topology_packet, ingress).unwrap();
     router.process_all_queues().unwrap();
 
-    for sender in ["AB", "DAQ", "VB"] {
+    for sender in ["N3", "N6", "N2"] {
         let address = crate::packet::sender_address_u32(sender);
         let resolved = router
             .resolve_address(address)
@@ -186,7 +186,7 @@ fn missing_topology_baseline_retries_bounded_recovery_until_full_snapshot_arrive
     ensure_topology_test_schema();
     let sent = Arc::new(Mutex::new(Vec::<Packet>::new()));
     let out = sent.clone();
-    let source = Router::new_with_clock(RouterConfig::default().with_sender("GB"), zero_clock());
+    let source = Router::new_with_clock(RouterConfig::default().with_sender("N8"), zero_clock());
     source.add_side_packet("pico", move |p| {
         out.lock().unwrap().push(p.clone());
         Ok(())
@@ -195,13 +195,13 @@ fn missing_topology_baseline_retries_bounded_recovery_until_full_snapshot_arrive
     source
         .rx_from_side(
             &build_discovery_topology(
-                "VB",
+                "N2",
                 0,
                 &[TopologyBoardNode {
-                    sender_id: "VB".into(),
+                    sender_id: "N2".into(),
                     reachable_endpoints: vec![DataEndpoint::named("RADIO")],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["AB".into(), "DAQ".into()],
+                    connections: vec!["N3".into(), "N6".into()],
                 }],
             )
             .unwrap(),
@@ -227,7 +227,7 @@ fn missing_topology_baseline_retries_bounded_recovery_until_full_snapshot_arrive
     let requests = Arc::new(AtomicUsize::new(0));
     let relay_requests = Arc::new(AtomicUsize::new(0));
     let receiver = Router::new_with_clock(
-        RouterConfig::default().with_sender("GS"),
+        RouterConfig::default().with_sender("N0"),
         Box::new(SharedClock {
             now_ms: now_ms.clone(),
         }),
@@ -299,7 +299,7 @@ fn missing_topology_baseline_retries_bounded_recovery_until_full_snapshot_arrive
         "recovery must stop after full snapshot"
     );
     assert_eq!(relay_requests.load(Ordering::SeqCst), 2);
-    for board in ["VB", "AB", "DAQ"] {
+    for board in ["N2", "N3", "N6"] {
         let address = crate::packet::sender_address_u32(board);
         assert_eq!(
             receiver.resolve_address(address).unwrap().hostname.as_ref(),
@@ -329,10 +329,10 @@ fn relay_answers_recovery_request_with_full_ingress_snapshot() {
         .rx_from_side(
             can,
             build_discovery_topology(
-                "VB",
+                "N2",
                 0,
                 &[TopologyBoardNode {
-                    sender_id: "VB".into(),
+                    sender_id: "N2".into(),
                     reachable_endpoints: vec![DataEndpoint::named("RADIO")],
                     reachable_timesync_sources: vec![],
                     connections: vec![],
@@ -352,7 +352,7 @@ fn relay_answers_recovery_request_with_full_ingress_snapshot() {
     relay
         .rx_from_side(
             host,
-            crate::discovery::build_discovery_topology_request("GS", 1).unwrap(),
+            crate::discovery::build_discovery_topology_request("N0", 1).unwrap(),
         )
         .unwrap();
     relay.process_all_queues().unwrap();
@@ -363,7 +363,7 @@ fn relay_answers_recovery_request_with_full_ingress_snapshot() {
         .unwrap();
     let update = crate::discovery::decode_discovery_topology_update(reply).unwrap();
     assert!(!update.incremental);
-    assert!(update.boards.iter().any(|b| b.sender_id == "VB"));
+    assert!(update.boards.iter().any(|b| b.sender_id == "N2"));
     assert!(
         !unrelated
             .lock()
@@ -379,7 +379,7 @@ fn relay_discovery_keeps_downstream_nodes_behind_the_bridge() {
     let sent = Arc::new(Mutex::new(Vec::<Packet>::new()));
     let out = sent.clone();
     let relay = Relay::new(zero_clock());
-    relay.set_sender("GB");
+    relay.set_sender("N8");
     relay.add_side_packet("pico", move |p| {
         out.lock().unwrap().push(p.clone());
         Ok(())
@@ -389,10 +389,10 @@ fn relay_discovery_keeps_downstream_nodes_behind_the_bridge() {
         .rx_from_side(
             can,
             build_discovery_topology(
-                "VB",
+                "N2",
                 0,
                 &[TopologyBoardNode {
-                    sender_id: "VB".into(),
+                    sender_id: "N2".into(),
                     reachable_endpoints: vec![DataEndpoint::named("RADIO")],
                     reachable_timesync_sources: vec![],
                     connections: vec![],
@@ -408,18 +408,18 @@ fn relay_discovery_keeps_downstream_nodes_behind_the_bridge() {
     assert!(
         !packets
             .iter()
-            .any(|p| p.data_type() == DataType::DiscoveryTopology && p.sender() == "VB"),
+            .any(|p| p.data_type() == DataType::DiscoveryTopology && p.sender() == "N2"),
         "forwarding a downstream advertisement makes it falsely appear directly attached"
     );
     assert!(
         packets
             .iter()
-            .filter(|p| p.data_type() == DataType::DiscoveryTopology && p.sender() == "GB")
+            .filter(|p| p.data_type() == DataType::DiscoveryTopology && p.sender() == "N8")
             .any(|p| crate::discovery::decode_discovery_topology_update(p)
                 .unwrap()
                 .boards
                 .iter()
-                .any(|b| b.sender_id == "VB")),
+                .any(|b| b.sender_id == "N2")),
         "the bridge must advertise its retained downstream topology instead"
     );
 }

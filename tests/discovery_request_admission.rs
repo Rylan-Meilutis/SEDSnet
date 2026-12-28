@@ -28,17 +28,17 @@ impl Drop for Reset {
 }
 fn requests() -> Vec<Packet> {
     vec![
-        discovery::build_discovery_topology_request("GS", 1).unwrap(),
-        discovery::build_discovery_schema_request("GS", 1).unwrap(),
+        discovery::build_discovery_topology_request("N0", 1).unwrap(),
+        discovery::build_discovery_schema_request("N0", 1).unwrap(),
     ]
 }
 #[test]
 fn empty_discovery_requests_reach_router_and_relay_under_control_only_headroom() {
     let _lock = LOCK.lock().unwrap();
     let _reset = Reset;
-    let router = Router::new(RouterConfig::default().with_sender("GB"));
+    let router = Router::new(RouterConfig::default().with_sender("N8"));
     let rs = router.add_side_packed("uart", |_| Ok(()));
-    let relay = Relay::new_with_config(RelayConfig::default().with_sender("RF"), Box::new(|| 1));
+    let relay = Relay::new_with_config(RelayConfig::default().with_sender("N5"), Box::new(|| 1));
     let ls = relay.add_side_packed("radio", |_| Ok(()));
     for packet in requests() {
         let wire = sedsnet::wire_format::pack_packet(&packet);
@@ -62,7 +62,7 @@ fn empty_discovery_requests_reach_router_and_relay_under_control_only_headroom()
 fn nonempty_wrong_endpoint_and_corrupt_requests_cannot_use_control_reserve() {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _reset = Reset;
-    let router = Router::new(RouterConfig::default().with_sender("GB"));
+    let router = Router::new(RouterConfig::default().with_sender("N8"));
     let side = router.add_side_packed("uart", |_| Ok(()));
     let other = sedsnet::config::register_endpoint("OTHER_REQUEST_DESTINATION", false).unwrap();
     let mut invalid = Vec::new();
@@ -71,7 +71,7 @@ fn nonempty_wrong_endpoint_and_corrupt_requests_cannot_use_control_reserve() {
             &Packet::new(
                 request.data_type(),
                 &[DataEndpoint::Discovery],
-                "GS",
+                "N0",
                 1,
                 vec![1].into(),
             )
@@ -81,7 +81,7 @@ fn nonempty_wrong_endpoint_and_corrupt_requests_cannot_use_control_reserve() {
             &Packet::new(
                 request.data_type(),
                 &[other],
-                "GS",
+                "N0",
                 1,
                 Vec::<u8>::new().into(),
             )
@@ -95,7 +95,7 @@ fn nonempty_wrong_endpoint_and_corrupt_requests_cannot_use_control_reserve() {
         &Packet::new(
             DataType::DiscoveryTopology,
             &[DataEndpoint::Discovery],
-            "GS",
+            "N0",
             1,
             Vec::<u8>::new().into(),
         )
@@ -115,7 +115,7 @@ fn legacy_probe_retains_full_ingress_estimate_for_discovery_requests() {
     extern "C" fn legacy(additional: usize, _: usize) -> bool {
         additional < 2048
     }
-    let router = Router::new(RouterConfig::default().with_sender("GB"));
+    let router = Router::new(RouterConfig::default().with_sender("N8"));
     let side = router.add_side_packed("uart", |_| Ok(()));
     sedsnet::memory_admission::set_probe(Some(legacy));
     for request in requests() {

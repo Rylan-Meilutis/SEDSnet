@@ -17,12 +17,12 @@ fn control() -> Packet {
     Packet::new_with_wire_contract(
         ty,
         &[ep],
-        "GS",
+        "N0",
         1,
         7,
         Arc::<[u8]>::from([1]),
         None,
-        Arc::from([Router::sender_hash("FC")]),
+        Arc::from([Router::sender_hash("N1")]),
     )
     .unwrap()
 }
@@ -112,7 +112,7 @@ fn best_effort_schema_frozen_contract_retries_through_standalone_relay() {
     );
     relay.set_route(Some(radio), can, true).unwrap();
     relay.set_route(Some(can), radio, true).unwrap();
-    let child = Router::new(RouterConfig::new([]).with_sender("FC"));
+    let child = Router::new(RouterConfig::new([]).with_sender("N1"));
     child
         .enable_network_variable(packet.data_type(), NetworkVariablePermissions::READ_ONLY)
         .unwrap();

@@ -62,7 +62,7 @@ pub mod batch;
 #[cfg(feature = "batch-delta")]
 pub mod lz_lite;
 
-// Out-of-line writers: inlined Vec growth at every field cost the RF image
+// Out-of-line writers: inlined Vec growth at every field cost a small radio-relay image
 // about a kilobyte.
 #[inline(never)]
 fn put_uleb(out: &mut Vec<u8>, v: u64) {

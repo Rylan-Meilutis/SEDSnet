@@ -236,7 +236,7 @@ fn c_abi_sender_id_setters_update_exported_topology() {
     assert_eq!(seds_router_current_address(router, &mut address), 0);
     assert_eq!(address, 0x1020_3040);
     assert_eq!(seds_router_configure_address(router, 9, 0), -10);
-    let preferred_master = b"GS";
+    let preferred_master = b"N0";
     assert_eq!(
         seds_router_set_preferred_discovery_master(
             router,
@@ -248,7 +248,7 @@ fn c_abi_sender_id_setters_update_exported_topology() {
     unsafe {
         assert_eq!(
             (*router).inner.preferred_discovery_master().as_deref(),
-            Some("GS")
+            Some("N0")
         );
     }
     assert_eq!(

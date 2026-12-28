@@ -81,7 +81,7 @@ fn existing_firmware_learns_schema_additions_from_router_and_relay() {
         assert_eq!(schema_bytes_used(), retained);
     }
     // Learned fields are advertised onward, together with the original schema.
-    let advertised = decode_discovery_schema(&build_discovery_schema("GB", 10).unwrap()).unwrap();
+    let advertised = decode_discovery_schema(&build_discovery_schema("N8", 10).unwrap()).unwrap();
     for original in compiled.types {
         assert!(advertised.types.contains(&original));
     }

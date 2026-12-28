@@ -231,7 +231,7 @@ fn reliable_ordered_delivers_in_order() {
 }
 
 #[test]
-fn ordered_end_to_end_waits_for_ack_across_unsequenced_gateway() {
+fn ordered_end_to_end_waits_for_ack_across_unsequenced_hub() {
     ensure_common_test_schema();
     let ep = DataEndpoint::named("RADIO");
     let ty = register_data_type_with_description(
@@ -260,8 +260,8 @@ fn ordered_end_to_end_waits_for_ack_across_unsequenced_gateway() {
         RouterConfig::new([]).with_sender("SOURCE"),
         shared_clock(now.clone()),
     );
-    let gateway = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GATEWAY"),
+    let hub = Router::new_with_clock(
+        RouterConfig::new([]).with_sender("HUB"),
         shared_clock(now.clone()),
     );
     let up = Arc::new(Mutex::new(VecDeque::<Vec<u8>>::new()));
@@ -283,7 +283,7 @@ fn ordered_end_to_end_waits_for_ack_across_unsequenced_gateway() {
         opts.clone(),
     );
     let q = back.clone();
-    let gs = gateway.add_side_packed_with_options(
+    let n0 = hub.add_side_packed_with_options(
         "can",
         move |b| {
             q.lock().unwrap().push_back(b.to_vec());
@@ -292,7 +292,7 @@ fn ordered_end_to_end_waits_for_ack_across_unsequenced_gateway() {
         opts.clone(),
     );
     let q = down.clone();
-    let gd = gateway.add_side_packed_with_options(
+    let gd = hub.add_side_packed_with_options(
         "uart",
         move |b| {
             q.lock().unwrap().push_back(b.to_vec());
@@ -311,7 +311,7 @@ fn ordered_end_to_end_waits_for_ack_across_unsequenced_gateway() {
     );
     let announce = build_discovery_announce("DEST", 0, &[ep]).unwrap();
     source.rx_from_side(&announce, ss).unwrap();
-    gateway.rx_from_side(&announce, gd).unwrap();
+    hub.rx_from_side(&announce, gd).unwrap();
     for q in [&up, &down, &back, &ack] {
         drain_queue(q);
     }
@@ -337,16 +337,16 @@ fn ordered_end_to_end_waits_for_ack_across_unsequenced_gateway() {
         "later ordered transitions must not leave the source before the first final ACK"
     );
     for b in initial {
-        gateway.rx_packed_from_side(&b, gs).unwrap();
+        hub.rx_packed_from_side(&b, n0).unwrap();
     }
     let mut dropped_ack = false;
     let mut wire_transitions = Vec::new();
     for _ in 0..40 {
         source.process_all_queues().unwrap();
-        gateway.process_all_queues().unwrap();
+        hub.process_all_queues().unwrap();
         dest.process_all_queues().unwrap();
         for b in drain_queue(&up) {
-            gateway.rx_packed_from_side(&b, gs).unwrap();
+            hub.rx_packed_from_side(&b, n0).unwrap();
         }
         for b in drain_queue(&down) {
             if wire_format::peek_envelope(&b).unwrap().ty == ty {
@@ -360,7 +360,7 @@ fn ordered_end_to_end_waits_for_ack_across_unsequenced_gateway() {
                 assert_eq!(*received.lock().unwrap(), vec![1]);
                 continue;
             }
-            gateway.rx_packed_from_side(&b, gd).unwrap();
+            hub.rx_packed_from_side(&b, gd).unwrap();
         }
         for b in drain_queue(&back) {
             source.rx_packed_from_side(&b, ss).unwrap();
@@ -410,8 +410,8 @@ fn unordered_pressure_batches_recover_lost_data_and_receipt_without_duplicates()
         RouterConfig::new([]).with_sender("SOURCE"),
         shared_clock(now.clone()),
     );
-    let gateway = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GATEWAY"),
+    let hub = Router::new_with_clock(
+        RouterConfig::new([]).with_sender("HUB"),
         shared_clock(now.clone()),
     );
     let up = Arc::new(Mutex::new(VecDeque::<Vec<u8>>::new()));
@@ -433,7 +433,7 @@ fn unordered_pressure_batches_recover_lost_data_and_receipt_without_duplicates()
         opts.clone(),
     );
     let q = back.clone();
-    let gs = gateway.add_side_packed_with_options(
+    let n0 = hub.add_side_packed_with_options(
         "can",
         move |b| {
             q.lock().unwrap().push_back(b.to_vec());
@@ -442,7 +442,7 @@ fn unordered_pressure_batches_recover_lost_data_and_receipt_without_duplicates()
         opts.clone(),
     );
     let q = down.clone();
-    let gd = gateway.add_side_packed_with_options(
+    let gd = hub.add_side_packed_with_options(
         "uart",
         move |b| {
             q.lock().unwrap().push_back(b.to_vec());
@@ -461,7 +461,7 @@ fn unordered_pressure_batches_recover_lost_data_and_receipt_without_duplicates()
     );
     let announce = build_discovery_announce("DEST", 0, &[ep]).unwrap();
     source.rx_from_side(&announce, ss).unwrap();
-    gateway.rx_from_side(&announce, gd).unwrap();
+    hub.rx_from_side(&announce, gd).unwrap();
     for q in [&up, &down, &back, &ack] {
         drain_queue(q);
     }
@@ -479,17 +479,17 @@ fn unordered_pressure_batches_recover_lost_data_and_receipt_without_duplicates()
     }
     let initial = drain_queue(&up);
     for b in initial {
-        gateway.rx_packed_from_side(&b, gs).unwrap();
+        hub.rx_packed_from_side(&b, n0).unwrap();
     }
     let mut dropped_ack = false;
     let mut dropped_data = false;
     let mut wire_transitions = Vec::new();
     for _ in 0..40 {
         source.process_all_queues().unwrap();
-        gateway.process_all_queues().unwrap();
+        hub.process_all_queues().unwrap();
         dest.process_all_queues().unwrap();
         for b in drain_queue(&up) {
-            gateway.rx_packed_from_side(&b, gs).unwrap();
+            hub.rx_packed_from_side(&b, n0).unwrap();
         }
         for b in drain_queue(&down) {
             if wire_format::peek_envelope(&b).unwrap().ty == ty {
@@ -507,7 +507,7 @@ fn unordered_pressure_batches_recover_lost_data_and_receipt_without_duplicates()
                 dropped_ack = true;
                 continue;
             }
-            gateway.rx_packed_from_side(&b, gd).unwrap();
+            hub.rx_packed_from_side(&b, gd).unwrap();
         }
         for b in drain_queue(&back) {
             source.rx_packed_from_side(&b, ss).unwrap();
@@ -593,8 +593,8 @@ fn pressure_sd_busy_case(decoded: bool, packed_handler: bool) {
         RouterConfig::new([]).with_sender("SOURCE"),
         shared_clock(now.clone()),
     );
-    let gateway = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GATEWAY"),
+    let hub = Router::new_with_clock(
+        RouterConfig::new([]).with_sender("HUB"),
         shared_clock(now.clone()),
     );
     let up = Arc::new(Mutex::new(VecDeque::<Vec<u8>>::new()));
@@ -616,7 +616,7 @@ fn pressure_sd_busy_case(decoded: bool, packed_handler: bool) {
         opts.clone(),
     );
     let q = back.clone();
-    let gs = gateway.add_side_packed_with_options(
+    let n0 = hub.add_side_packed_with_options(
         "can",
         move |b| {
             q.lock().unwrap().push_back(b.to_vec());
@@ -625,7 +625,7 @@ fn pressure_sd_busy_case(decoded: bool, packed_handler: bool) {
         opts.clone(),
     );
     let q = down.clone();
-    let gd = gateway.add_side_packed_with_options(
+    let gd = hub.add_side_packed_with_options(
         "uart",
         move |b| {
             q.lock().unwrap().push_back(b.to_vec());
@@ -644,7 +644,7 @@ fn pressure_sd_busy_case(decoded: bool, packed_handler: bool) {
     );
     let announce = build_discovery_announce("DEST", 0, &[ep]).unwrap();
     source.rx_from_side(&announce, ss).unwrap();
-    gateway.rx_from_side(&announce, gd).unwrap();
+    hub.rx_from_side(&announce, gd).unwrap();
     for q in [&up, &down, &back, &ack] {
         drain_queue(q);
     }
@@ -662,17 +662,17 @@ fn pressure_sd_busy_case(decoded: bool, packed_handler: bool) {
     }
     let initial = drain_queue(&up);
     for b in initial {
-        gateway.rx_packed_from_side(&b, gs).unwrap();
+        hub.rx_packed_from_side(&b, n0).unwrap();
     }
     let mut dropped_ack = false;
     let mut dropped_data = false;
     let mut wire_transitions = Vec::new();
     for _ in 0..40 {
         source.process_all_queues().unwrap();
-        gateway.process_all_queues().unwrap();
+        hub.process_all_queues().unwrap();
         dest.process_all_queues().unwrap();
         for b in drain_queue(&up) {
-            gateway.rx_packed_from_side(&b, gs).unwrap();
+            hub.rx_packed_from_side(&b, n0).unwrap();
         }
         for b in drain_queue(&down) {
             if wire_format::peek_envelope(&b).unwrap().ty == ty {
@@ -700,7 +700,7 @@ fn pressure_sd_busy_case(decoded: bool, packed_handler: bool) {
                 dropped_ack = true;
                 continue;
             }
-            gateway.rx_packed_from_side(&b, gd).unwrap();
+            hub.rx_packed_from_side(&b, gd).unwrap();
         }
         for b in drain_queue(&back) {
             source.rx_packed_from_side(&b, ss).unwrap();

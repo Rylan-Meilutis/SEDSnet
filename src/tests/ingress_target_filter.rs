@@ -12,8 +12,8 @@ fn fixture() -> (Router, usize, usize, Arc<AtomicU64>) {
     let a = node.add_side_packed("shared-can", |_| Ok(()));
     let b = node.add_side_packed("uplink", |_| Ok(()));
     node.clear_queues();
-    route(&node, a, "DAQ");
-    route(&node, a, "VB");
+    route(&node, a, "N6");
+    route(&node, a, "N2");
     (node, a, b, time)
 }
 fn route(node: &Router, side: usize, name: &str) {
@@ -35,7 +35,7 @@ fn wire(targets: &[&str], reliable: Option<wire_format::ReliableHeader>) -> Arc<
     let packet = Packet::new(
         ty,
         &[DataEndpoint::try_named("SD_CARD").unwrap()],
-        "VB",
+        "N2",
         1000,
         Arc::from([0u8; 8]),
     )
@@ -54,7 +54,7 @@ fn wire(targets: &[&str], reliable: Option<wire_format::ReliableHeader>) -> Arc<
 #[test]
 fn overheard_frozen_holder_keeps_liveness_without_copy_or_rx_queue_slot() {
     let (node, a, _, time) = fixture();
-    let bytes = wire(&["DAQ"], None);
+    let bytes = wire(&["N6"], None);
     time.store(2000, Ordering::Relaxed);
     assert!(
         node.decode_side_transport_frame(a, &bytes)
@@ -64,7 +64,7 @@ fn overheard_frozen_holder_keeps_liveness_without_copy_or_rx_queue_slot() {
     node.rx_packed_queue_from_side(&bytes, a).unwrap();
     let st = node.state.lock();
     assert_eq!(st.received_queue.len(), 0);
-    assert_eq!(st.discovery_routes[&a].announcers["VB"].last_seen_ms, 2000);
+    assert_eq!(st.discovery_routes[&a].announcers["N2"].last_seen_ms, 2000);
     assert!(st.reliable_return_routes.is_empty());
 }
 #[test]
@@ -72,7 +72,7 @@ fn unknown_mixed_local_or_alternate_holders_keep_normal_receive() {
     let (node, a, b, _) = fixture();
     for targets in [
         &["unknown"][..],
-        &["DAQ", "unknown"][..],
+        &["N6", "unknown"][..],
         &["bridge-under-test"][..],
     ] {
         assert!(
@@ -81,9 +81,9 @@ fn unknown_mixed_local_or_alternate_holders_keep_normal_receive() {
                 .is_some()
         );
     }
-    route(&node, b, "DAQ");
+    route(&node, b, "N6");
     assert!(
-        node.decode_side_transport_frame(a, &wire(&["DAQ"], None))
+        node.decode_side_transport_frame(a, &wire(&["N6"], None))
             .unwrap()
             .is_some()
     );
@@ -91,14 +91,14 @@ fn unknown_mixed_local_or_alternate_holders_keep_normal_receive() {
 #[test]
 fn stale_routes_managed_values_and_explicit_policy_keep_normal_receive() {
     let (node, a, b, time) = fixture();
-    let bytes = wire(&["DAQ"], None);
+    let bytes = wire(&["N6"], None);
     time.store(1000 + DISCOVERY_ROUTE_TTL_MS + 1, Ordering::Relaxed);
     assert!(
         node.decode_side_transport_frame(a, &bytes)
             .unwrap()
             .is_some()
     );
-    route(&node, a, "DAQ");
+    route(&node, a, "N6");
     let ty = DataType::try_named("BATTERY_STATUS").unwrap();
     node.state
         .lock()
@@ -130,7 +130,7 @@ fn stale_routes_managed_values_and_explicit_policy_keep_normal_receive() {
 fn hop_reliability_and_corrupt_frames_are_not_silently_consumed() {
     let (node, a, _, _) = fixture();
     let bytes = wire(
-        &["DAQ"],
+        &["N6"],
         Some(wire_format::ReliableHeader {
             seq: 1,
             ack: 0,
@@ -142,7 +142,7 @@ fn hop_reliability_and_corrupt_frames_are_not_silently_consumed() {
             .unwrap()
             .is_some()
     );
-    let mut corrupt = wire(&["DAQ"], None).to_vec();
+    let mut corrupt = wire(&["N6"], None).to_vec();
     let last = corrupt.len() - 1;
     corrupt[last] ^= 1;
     assert!(wire_format::peek_routing_frame_info(&corrupt).is_err());
@@ -174,7 +174,7 @@ fn runtime_added_schema_and_unsequenced_reliable_data_remain_dynamic() {
     let packet = Packet::new(
         ty,
         &[DataEndpoint::try_named("SD_CARD").unwrap()],
-        "VB",
+        "N2",
         1000,
         Arc::from([0u8; 4]),
     )
@@ -187,7 +187,7 @@ fn runtime_added_schema_and_unsequenced_reliable_data_remain_dynamic() {
             flags: wire_format::RELIABLE_FLAG_UNSEQUENCED,
         }),
         Some(element),
-        &[Router::sender_hash("DAQ")],
+        &[Router::sender_hash("N6")],
     )
     .unwrap();
     assert!(
@@ -207,7 +207,7 @@ fn runtime_added_schema_and_unsequenced_reliable_data_remain_dynamic() {
 fn known_discovery_checks_crc_once_and_preserves_liveness_and_rejection() {
     let (node, side, _, time) = fixture();
     let boards = vec![TopologyBoardNode {
-        sender_id: "DAQ".into(),
+        sender_id: "N6".into(),
         reachable_endpoints: vec![DataEndpoint::named("SD_CARD")],
         reachable_timesync_sources: vec![],
         connections: vec![],
@@ -215,10 +215,10 @@ fn known_discovery_checks_crc_once_and_preserves_liveness_and_rejection() {
     {
         let mut state = node.state.lock();
         let route = state.discovery_routes.get_mut(&side).unwrap();
-        route.announcers.get_mut("DAQ").unwrap().topology_boards = Arc::new(boards.clone());
+        route.announcers.get_mut("N6").unwrap().topology_boards = Arc::new(boards.clone());
         Router::recompute_discovery_side_state(route);
     }
-    let packet = discovery::build_discovery_topology("DAQ", 2000, &boards).unwrap();
+    let packet = discovery::build_discovery_topology("N6", 2000, &boards).unwrap();
     let bytes = wire_format::pack_packet(&packet);
     time.store(2000, Ordering::Relaxed);
     let before = wire_format::crc_verification_count();
@@ -233,7 +233,7 @@ fn known_discovery_checks_crc_once_and_preserves_liveness_and_rejection() {
         "known discovery must not hash the same frame again for liveness"
     );
     assert_eq!(
-        node.state.lock().discovery_routes[&side].announcers["DAQ"].last_seen_ms,
+        node.state.lock().discovery_routes[&side].announcers["N6"].last_seen_ms,
         2000
     );
     let mut corrupt = bytes.to_vec();
@@ -242,7 +242,7 @@ fn known_discovery_checks_crc_once_and_preserves_liveness_and_rejection() {
     time.store(3000, Ordering::Relaxed);
     assert!(node.decode_side_transport_frame(side, &corrupt).is_err());
     assert_eq!(
-        node.state.lock().discovery_routes[&side].announcers["DAQ"].last_seen_ms,
+        node.state.lock().discovery_routes[&side].announcers["N6"].last_seen_ms,
         2000,
         "corrupt discovery cannot keep a route alive"
     );

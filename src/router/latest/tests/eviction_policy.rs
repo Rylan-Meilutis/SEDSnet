@@ -9,7 +9,7 @@ fn disabled_is_lossless_enabled_keeps_newest_in_same_fifo_slot() {
     {
         let mut st = router.state.lock();
         for tick in 1..=3 {
-            st.push_transmit(queued(side, packet(ty, &[ep], "GS", tick, 1)))
+            st.push_transmit(queued(side, packet(ty, &[ep], "N0", tick, 1)))
                 .unwrap();
         }
         assert_eq!(ticks(&st), [1, 2, 3]);
@@ -17,12 +17,12 @@ fn disabled_is_lossless_enabled_keeps_newest_in_same_fifo_slot() {
     router.clear_tx_queue();
     router.set_latest_value_side(Some(side)).unwrap();
     let mut st = router.state.lock();
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 10, 1)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 10, 1)))
         .unwrap();
     st.push_transmit(queued(side, packet(ty, &[ep], "VALVE", 11, 1)))
         .unwrap();
     for tick in 12..=100 {
-        st.push_transmit(queued(side, packet(ty, &[ep], "GS", tick, 1)))
+        st.push_transmit(queued(side, packet(ty, &[ep], "N0", tick, 1)))
             .unwrap();
     }
     assert_eq!(
@@ -30,7 +30,7 @@ fn disabled_is_lossless_enabled_keeps_newest_in_same_fifo_slot() {
         [100, 11],
         "replacement retains FIFO turn beside another flow"
     );
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 99, 1)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 99, 1)))
         .unwrap();
     assert_eq!(
         ticks(&st),
@@ -38,7 +38,7 @@ fn disabled_is_lossless_enabled_keeps_newest_in_same_fifo_slot() {
         "stale arrivals do not replace newer timestamp"
     );
     let before = st.transmit_queue.bytes_used();
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 100, 2)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 100, 2)))
         .unwrap();
     assert!(st.transmit_queue.bytes_used() >= before);
     assert_eq!(st.transmit_queue.len(), 2);
@@ -53,13 +53,13 @@ fn flow_is_source_type_and_endpoint_multiset_and_selected_side_only() {
     router.set_latest_value_side(Some(side)).unwrap();
     let mut st = router.state.lock();
     for (dst, ty, eps, sender, tick) in [
-        (side, ty, vec![ep, ep2], "GS", 1),
-        (side, ty, vec![ep2, ep], "GS", 2),
-        (side, ty, vec![ep], "GS", 3),
-        (side, other, vec![ep2], "GS", 4),
+        (side, ty, vec![ep, ep2], "N0", 1),
+        (side, ty, vec![ep2, ep], "N0", 2),
+        (side, ty, vec![ep], "N0", 3),
+        (side, other, vec![ep2], "N0", 4),
         (side, ty, vec![ep], "VALVE", 5),
-        (sd, ty, vec![ep], "GS", 6),
-        (sd, ty, vec![ep], "GS", 7),
+        (sd, ty, vec![ep], "N0", 6),
+        (sd, ty, vec![ep], "N0", 7),
     ] {
         st.push_transmit(queued(dst, packet(ty, &eps, sender, tick, 1)))
             .unwrap();
@@ -72,14 +72,14 @@ fn attempted_retry_partial_and_priority_owners_are_never_replaced() {
     let (router, side) = setup();
     router.set_latest_value_side(Some(side)).unwrap();
     let mut st = router.state.lock();
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 1, 1)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 1, 1)))
         .unwrap();
     let work = Router::pop_transmit_queue_locked(&mut st, 0, false).unwrap();
     assert_eq!(work.queued.disposable & TX_LATEST_PENDING, 0);
     st.push_transmit(work.queued).unwrap(); // even immediate callback refusal protects history
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 2, 1)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 2, 1)))
         .unwrap();
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 3, 1)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 3, 1)))
         .unwrap();
     assert_eq!(ticks(&st), [1, 3]);
     st.side_transport.get_mut(&side).unwrap().tx_chunk_progress = Some(Box::default());
@@ -92,7 +92,7 @@ fn attempted_retry_partial_and_priority_owners_are_never_replaced() {
         .unwrap();
     progress.begin(123, 0, true).unwrap();
     progress.finish(123, 1, 0, &Err::<(), _>(TelemetryError::Io("side tx busy")));
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 4, 1)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 4, 1)))
         .unwrap();
     assert_eq!(ticks(&st), [1, 4]);
     st.side_transport
@@ -102,14 +102,14 @@ fn attempted_retry_partial_and_priority_owners_are_never_replaced() {
         .as_mut()
         .unwrap()
         .finish(123, 2, 0, &Ok(()));
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 5, 1)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 5, 1)))
         .unwrap();
     assert_eq!(
         ticks(&st),
         [1, 5],
         "partial cursor owner stays protected while never-attempted pending values coalesce"
     );
-    let mut high = queued(side, packet(ty, &[ep], "GS", 6, 1));
+    let mut high = queued(side, packet(ty, &[ep], "N0", 6, 1));
     high.priority = 200;
     st.push_transmit(high.clone()).unwrap();
     st.push_transmit(high).unwrap();
@@ -122,11 +122,11 @@ fn queue_budget_failure_never_evicts_the_previously_accepted_sample() {
     router.set_latest_value_side(Some(side)).unwrap();
     let mut st = router.state.lock();
     st.transmit_queue = BoundedDeque::new(256, 256, 1.0);
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 1, 1)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 1, 1)))
         .unwrap();
     let before = st.transmit_queue.bytes_used();
     assert!(
-        st.push_transmit(queued(side, packet(ty, &[ep], "GS", 2, 512)))
+        st.push_transmit(queued(side, packet(ty, &[ep], "N0", 2, 512)))
             .is_err()
     );
     assert_eq!(ticks(&st), [1]);
@@ -139,10 +139,10 @@ fn discovery_ack_and_ordered_schema_never_enter_latest_policy() {
     let (router, side) = setup();
     router.set_latest_value_side(Some(side)).unwrap();
     let st = router.state.lock();
-    assert!(!st.latest_data_eligible(&packet(ordered, &[ep], "GS", 1, 1), 0));
-    let discovery = crate::discovery::build_discovery_schema_request("GS", 0).unwrap();
+    assert!(!st.latest_data_eligible(&packet(ordered, &[ep], "N0", 1, 1), 0));
+    let discovery = crate::discovery::build_discovery_schema_request("N0", 0).unwrap();
     assert!(!st.latest_data_eligible(&RouterItem::Packet(discovery), 0));
-    let ack = wire_format::pack_reliable_ack("GS", ty, 0, 1);
+    let ack = wire_format::pack_reliable_ack("N0", ty, 0, 1);
     assert!(!st.latest_data_eligible(&RouterItem::Packed(crate::shared_bytes::convert(ack)), 0));
 }
 #[test]
@@ -151,13 +151,13 @@ fn shared_budget_failure_retains_old_sample_and_exact_accounting() {
     let (router, side) = setup();
     router.set_latest_value_side(Some(side)).unwrap();
     let mut st = router.state.lock();
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 1, 1)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 1, 1)))
         .unwrap();
     let old_bytes = st.transmit_queue.bytes_used();
     let old_shared = st.shared_queue_bytes_used();
     st.memory.max_queue_budget = old_shared;
     assert!(
-        st.push_transmit(queued(side, packet(ty, &[ep], "GS", 2, 512)))
+        st.push_transmit(queued(side, packet(ty, &[ep], "N0", 2, 512)))
             .is_err()
     );
     assert_eq!(ticks(&st), [1]);
@@ -170,11 +170,11 @@ fn reliable_managed_frozen_and_internal_owners_are_excluded() {
     let (reliable, rep) = schema("LATEST_RELIABLE", crate::ReliableMode::Unordered, 0);
     let (router, side) = setup();
     router.set_latest_value_side(Some(side)).unwrap();
-    let data = packet(ty, &[ep], "GS", 1, 1);
+    let data = packet(ty, &[ep], "N0", 1, 1);
     {
         let st = router.state.lock();
         assert!(st.latest_data_eligible(&data, 0));
-        assert!(!st.latest_data_eligible(&packet(reliable, &[rep], "GS", 1, 1), 0));
+        assert!(!st.latest_data_eligible(&packet(reliable, &[rep], "N0", 1, 1), 0));
         let RouterItem::Packet(p) = &data else {
             unreachable!()
         };
@@ -212,7 +212,7 @@ fn actual_transport_refusal_keeps_attempted_owner_beside_newest_pending() {
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let denied = Arc::new(AtomicBool::new(true));
@@ -233,14 +233,14 @@ fn actual_transport_refusal_keeps_attempted_owner_beside_newest_pending() {
     router.clear_tx_queue();
     router.set_latest_value_side(Some(side)).unwrap();
     router
-        .queue_latest_egress(side, None, &packet(ty, &[ep], "GS", 1, 1))
+        .queue_latest_egress(side, None, &packet(ty, &[ep], "N0", 1, 1))
         .unwrap();
     // One callback attempt creates an ordinary protected retry owner.
     let work = Router::pop_transmit_queue_locked(&mut router.state.lock(), 0, false).unwrap();
     router.dispatch_queued_item(work).unwrap();
     for tick in 2..=10 {
         router
-            .queue_latest_egress(side, None, &packet(ty, &[ep], "GS", tick, 1))
+            .queue_latest_egress(side, None, &packet(ty, &[ep], "N0", tick, 1))
             .unwrap();
     }
     assert_eq!(ticks(&router.state.lock()), [1, 10]);
@@ -264,7 +264,7 @@ fn partial_sdt_owner_resumes_exactly_while_pending_coalesces_and_control_passes(
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let allowance = Arc::new(AtomicUsize::new(1));
@@ -301,7 +301,7 @@ fn partial_sdt_owner_resumes_exactly_while_pending_coalesces_and_control_passes(
                 seed as u8
             })
             .collect::<Vec<_>>();
-        RouterItem::Packet(Packet::new(ty, &[ep], "GS", tick, Arc::from(payload)).unwrap())
+        RouterItem::Packet(Packet::new(ty, &[ep], "N0", tick, Arc::from(payload)).unwrap())
     };
     router.clear_tx_queue();
     router.set_latest_value_side(Some(side)).unwrap();
@@ -339,7 +339,7 @@ fn partial_sdt_owner_resumes_exactly_while_pending_coalesces_and_control_passes(
             RouterTxItem::ToSide {
                 src: None,
                 dst: side,
-                data: packet(command, &[command_ep], "GS", 30, 1),
+                data: packet(command, &[command_ep], "N0", 30, 1),
             },
             true,
             false,

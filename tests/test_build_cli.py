@@ -130,7 +130,7 @@ class BuildCliTests(unittest.TestCase):
             resolve.assert_called_once_with(root, env=env)
 
     def test_cargo_style_embedded_command(self):
-        args = build.parse_args(["build", "--release", "--target", "thumbv7em-none-eabihf", "--features", "embedded,compact-packet-store", "--device-id", "RF", "--max-queue-budget", "8192", "--env", "RUSTFLAGS=-C target-cpu=cortex-m4"])
+        args = build.parse_args(["build", "--release", "--target", "thumbv7em-none-eabihf", "--features", "embedded,compact-packet-store", "--device-id", "N5", "--max-queue-budget", "8192", "--env", "RUSTFLAGS=-C target-cpu=cortex-m4"])
         self.assertTrue(args.release)
         self.assertEqual(args.features, ["embedded", "compact-packet-store"])
         self.assertEqual(args.env_overrides["MAX_QUEUE_BUDGET"], "8192")

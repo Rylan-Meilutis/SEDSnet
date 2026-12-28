@@ -179,10 +179,10 @@ fn cached_relay_endpoint_count(endpoint_count: usize, inline_contract: bool, wra
         .rx_from_side(
             egress,
             build_discovery_topology(
-                "GS",
+                "N0",
                 0,
                 &[TopologyBoardNode {
-                    sender_id: "GS".into(),
+                    sender_id: "N0".into(),
                     reachable_endpoints: vec![ep],
                     reachable_timesync_sources: vec![],
                     connections: vec![],
@@ -334,7 +334,7 @@ fn large_snapshot_graph() -> Vec<sedsnet::discovery::TopologyBoardNode> {
             sender_id: format!("NODE_{i:02}_{}", "long_name".repeat(12)),
             reachable_endpoints: vec![],
             reachable_timesync_sources: vec![],
-            connections: vec!["GB".into()],
+            connections: vec!["N8".into()],
         })
         .collect()
 }

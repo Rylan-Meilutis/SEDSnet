@@ -22,7 +22,7 @@ pub fn run(mode: ReliableMode) {
     let tick = Arc::new(AtomicU64::new(1000));
     let clock = tick.clone();
     let source = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("VB"),
+        RouterConfig::new([]).with_sender("N2"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let wire = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
@@ -48,7 +48,7 @@ pub fn run(mode: ReliableMode) {
             seen.lock().unwrap().push(p.payload().to_vec());
             Ok(())
         })])
-        .with_sender("DAQ"),
+        .with_sender("N6"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let receipts = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
@@ -68,11 +68,11 @@ pub fn run(mode: ReliableMode) {
             sender_id: "GW".into(),
             reachable_endpoints: vec![],
             reachable_timesync_sources: vec![],
-            connections: if present { vec!["DAQ".into()] } else { vec![] },
+            connections: if present { vec!["N6".into()] } else { vec![] },
         }];
         if present {
             nodes.push(TopologyBoardNode {
-                sender_id: "DAQ".into(),
+                sender_id: "N6".into(),
                 reachable_endpoints: vec![ep],
                 reachable_timesync_sources: vec![],
                 connections: vec!["GW".into()],
@@ -102,7 +102,7 @@ pub fn run(mode: ReliableMode) {
         "real frozen data never reached transport"
     );
     // Lose the first physical transmission, then receive a real packed bridge
-    // snapshot which temporarily no longer lists DAQ. No receipt has arrived.
+    // snapshot which temporarily no longer lists N6. No receipt has arrived.
     wire.lock().unwrap().clear();
     tick.store(1010, Ordering::SeqCst);
     announce(false);

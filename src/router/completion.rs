@@ -592,7 +592,7 @@ mod tests {
     fn parent(limits: RetryTrackerLimits) -> (Router, RetryTracker, RouterItem, u64) {
         crate::tests::ensure_common_test_schema();
         let router =
-            Router::new_with_clock(RouterConfig::new([]).with_sender("GS"), Box::new(|| 0));
+            Router::new_with_clock(RouterConfig::new([]).with_sender("N0"), Box::new(|| 0));
         let (_, tracker) = router
             .add_side_packed_leased_with_priority_and_options(
                 "radio",
@@ -605,12 +605,12 @@ mod tests {
         let packet = Packet::new_with_wire_contract(
             ty,
             &[DataEndpoint::named("RADIO")],
-            "GS",
+            "N0",
             1,
             1,
             Arc::from([0u8; 12]),
             Some(crate::config::get_message_meta(ty).element),
-            vec![Router::sender_hash("FC")].into(),
+            vec![Router::sender_hash("N1")].into(),
         )
         .unwrap();
         let id = packet.packet_id();
@@ -618,7 +618,7 @@ mod tests {
         router
             .register_end_to_end_reliable_tx(
                 &item,
-                Some(OrdMap::from([(Router::sender_hash("FC"), 0)])),
+                Some(OrdMap::from([(Router::sender_hash("N1"), 0)])),
             )
             .unwrap();
         (router, tracker, item, id)

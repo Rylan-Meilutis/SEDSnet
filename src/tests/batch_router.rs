@@ -623,7 +623,7 @@ fn router_batches_never_use_the_node_table() {
     let mut log = Vec::new();
     // The table every SEDS build shares (as the compact-bundle tests set
     // it, so tests sharing a process see the same one); never cleared.
-    static NODES: [&str; 9] = ["GS", "RRLS", "RF", "FC", "PB", "AB", "VB", "GB", "DAQ"];
+    static NODES: [&str; 9] = ["N0", "N7", "N5", "N1", "N4", "N3", "N2", "N8", "N6"];
     crate::wire_bundle::set_node_table(&NODES);
     for i in 0..3 {
         send(&a, data_ty(), T0 + i, i as f32);

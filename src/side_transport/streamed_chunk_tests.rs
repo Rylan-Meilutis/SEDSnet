@@ -34,10 +34,10 @@ fn lazy_chunks_recheck_fragmentation_and_resume_without_skipping() {
     }
     let source: crate::SharedBytes =
         crate::shared_bytes::convert(Arc::<[u8]>::from(vec![0x55; 3000]));
-    let expected = SideTransportFrames::split(source.clone(), 1024, b"GB")
+    let expected = SideTransportFrames::split(source.clone(), 1024, b"N8")
         .unwrap()
         .collect::<Vec<_>>();
-    let mut frames = SideTransportFrames::split(source, 1024, b"GB").unwrap();
+    let mut frames = SideTransportFrames::split(source, 1024, b"N8").unwrap();
     let mut actual = Vec::new();
     let mut next = 0;
     ALLOW.store(true, Ordering::Relaxed);
@@ -109,7 +109,7 @@ fn streamed_chunks_match_canonical_frame_and_stop_on_callback_error() {
     let packet = crate::packet::Packet::new(
         DataType::DiscoverySchema,
         &[crate::DataEndpoint::Discovery],
-        "GB",
+        "N8",
         u64::MAX,
         Arc::from((0..3600).map(|i| (i % 251) as u8).collect::<Vec<_>>()),
     )
@@ -117,11 +117,11 @@ fn streamed_chunks_match_canonical_frame_and_stop_on_callback_error() {
     let raw = wire_format::pack_packet(&packet);
     for max_bytes in [32, 128, 1024, 4096] {
         let expected =
-            SideTransportFrames::split(crate::shared_bytes::convert(raw.clone()), max_bytes, b"GB")
+            SideTransportFrames::split(crate::shared_bytes::convert(raw.clone()), max_bytes, b"N8")
                 .unwrap()
                 .collect::<Vec<_>>();
         let mut actual = Vec::new();
-        send_packet_chunks(&packet, max_bytes, b"GB", &mut 0, |chunk| {
+        send_packet_chunks(&packet, max_bytes, b"N8", &mut 0, |chunk| {
             actual.push(Arc::<[u8]>::from(chunk));
             Ok(())
         })
@@ -132,7 +132,7 @@ fn streamed_chunks_match_canonical_frame_and_stop_on_callback_error() {
         );
     }
     let mut calls = 0;
-    let result = send_packet_chunks(&packet, 32, b"GB", &mut 0, |_| {
+    let result = send_packet_chunks(&packet, 32, b"N8", &mut 0, |_| {
         calls += 1;
         Err(TelemetryError::Io("test stop"))
     });

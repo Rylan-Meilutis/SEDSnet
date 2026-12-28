@@ -20,7 +20,7 @@ fn full_chunk_budget_reclaims_other_partial_transfers_before_active_schema() {
         23,
         crate::shared_bytes::convert(Arc::<[u8]>::from([1u8; 56])),
     );
-    // 16192 + (56 + 64) = 16312 bytes, as in the Gateway capture.
+    // 16192 + (56 + 64) = 16312 bytes, as in the Hub capture.
     state.refresh_rx_chunk_bytes();
     SideChunkAssembly::make_room(
         &mut state.rx_chunks,

@@ -235,7 +235,7 @@ mod tests {
         let packet = crate::packet::Packet::new(
             ty,
             &[crate::DataEndpoint::try_named("SD_CARD").unwrap()],
-            "VB",
+            "N2",
             1234,
             alloc::sync::Arc::from([7u8; 8]),
         )

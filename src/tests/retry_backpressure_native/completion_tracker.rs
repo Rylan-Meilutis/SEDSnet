@@ -17,7 +17,7 @@ fn egress_completion_audit_authoritative_local_receipt_leaves_no_completion_cach
         .unwrap();
     let target = Router::new_with_clock(
         RouterConfig::new([EndpointHandler::new_packet_handler(f.ep, |_| Ok(()))])
-            .with_sender("FC"),
+            .with_sender("N1"),
         Box::new(|| 0),
     );
     let receipts = Arc::new(Mutex::new(Vec::<Arc<[u8]>>::new()));
@@ -96,7 +96,7 @@ fn egress_completion_audit_packet_id_does_not_bind_frozen_owner_contract() {
         Packet::new_with_wire_contract(
             f.ty,
             &[f.ep],
-            "GS",
+            "N0",
             123,
             7,
             Arc::from([1u8]),
@@ -105,8 +105,8 @@ fn egress_completion_audit_packet_id_does_not_bind_frozen_owner_contract() {
         )
         .unwrap()
     };
-    let first = p(vec![Router::sender_hash("FC")]);
-    let changed = p(vec![Router::sender_hash("RF"), Router::sender_hash("FC")]);
+    let first = p(vec![Router::sender_hash("N1")]);
+    let changed = p(vec![Router::sender_hash("N5"), Router::sender_hash("N1")]);
     assert_eq!(first.packet_id(), changed.packet_id());
     assert_ne!(first.wire_target_senders(), changed.wire_target_senders());
     assert_ne!(
@@ -174,13 +174,13 @@ fn tracked_fixture(admit: bool) -> (Fixture, RetryTracker, Arc<Mutex<Vec<PackedW
         .unwrap();
     assert_eq!(side, f.side);
     let topology = build_discovery_topology(
-        "FC",
+        "N1",
         0,
         &[TopologyBoardNode {
-            sender_id: "FC".into(),
+            sender_id: "N1".into(),
             reachable_endpoints: vec![f.ep],
             reachable_timesync_sources: vec![],
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         }],
     )
     .unwrap();
@@ -197,7 +197,7 @@ fn next_tracked_retry(f: &Fixture) {
 }
 
 fn finish_tracked(f: &Fixture, wire: &[u8]) {
-    for receipt in completion_actual_receipts(f, "FC", wire) {
+    for receipt in completion_actual_receipts(f, "N1", wire) {
         f.router.rx_packed_from_side(&receipt, f.side).unwrap();
     }
 }
@@ -309,13 +309,13 @@ fn tracker_unrelated_side_reset_does_not_invalidate_radio() {
 fn tracker_waits_for_all_frozen_owners_and_rejects_unknown_receipts() {
     let (f, _t, leases) = tracked_fixture(true);
     let topology = build_discovery_topology(
-        "RF",
+        "N5",
         0,
         &[TopologyBoardNode {
-            sender_id: "RF".into(),
+            sender_id: "N5".into(),
             reachable_endpoints: vec![f.ep],
             reachable_timesync_sources: vec![],
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         }],
     )
     .unwrap();
@@ -329,7 +329,7 @@ fn tracker_waits_for_all_frozen_owners_and_rejects_unknown_receipts() {
     let retry = leases.lock().unwrap().last().unwrap().clone();
     finish_tracked(&f, first.bytes());
     assert!(!retry.discard_if_retired());
-    for receipt in completion_actual_receipts(&f, "RF", first.bytes()) {
+    for receipt in completion_actual_receipts(&f, "N5", first.bytes()) {
         f.router.rx_packed_from_side(&receipt, f.side).unwrap();
     }
     assert!(retry.discard_if_retired());
@@ -345,13 +345,13 @@ fn tracker_wrong_owner_publisher_and_legacy_receipts_retain_work() {
         first.report_drained().unwrap();
         next_tracked_retry(&f);
         let retry = leases.lock().unwrap().last().unwrap().clone();
-        let receipt = completion_actual_receipts(&f, "FC", first.bytes()).remove(0);
+        let receipt = completion_actual_receipts(&f, "N1", first.bytes()).remove(0);
         let ack = wire_format::unpack_packet(&receipt).unwrap();
         let altered = if mode == 2 {
             Packet::new(
                 ack.data_type(),
                 ack.endpoints(),
-                "E2EACK:FC",
+                "E2EACK:N1",
                 ack.timestamp(),
                 Arc::from(ack.payload()),
             )
@@ -366,10 +366,10 @@ fn tracker_wrong_owner_publisher_and_legacy_receipts_retain_work() {
                 Arc::from(ack.payload()),
                 ack.wire_shape(),
                 if mode == 0 {
-                    vec![Router::sender_hash("UNKNOWN"), Router::sender_hash("GS")]
+                    vec![Router::sender_hash("UNKNOWN"), Router::sender_hash("N0")]
                 } else {
                     vec![
-                        Router::sender_hash("FC"),
+                        Router::sender_hash("N1"),
                         Router::sender_hash("OTHER_PUBLISHER"),
                     ]
                 }
@@ -445,8 +445,8 @@ fn tracker_retry_provenance_survives_child_queue_admission_and_refusal() {
 
 #[test]
 fn retry_clock_starts_when_the_write_drains_not_at_handoff() {
-    // A transport that holds its write most of a retry interval (GS turn
-    // writer behind an RF burst) must not see a replay queued right behind
+    // A transport that holds its write most of a retry interval (N0 turn
+    // writer behind an N5 burst) must not see a replay queued right behind
     // the first copy: the retry interval counts from the physical drain.
     let (f, _t, leases) = tracked_fixture(true);
     publish(&f);

@@ -129,39 +129,39 @@ mod reliable_drop_tests {
     struct RocketTopology {
         now: Arc<AtomicU64>,
         callback_admission: Arc<CallbackAdmissionFacts>,
-        gs: Router,
+        n0: Router,
         gw: Relay,
-        rf: Relay,
+        n5: Relay,
         actuator_hits: Arc<Mutex<Vec<u32>>>,
-        gs_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        gw_gs_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        gs_rf_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        rf_gs_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        gw_ab_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        ab_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        gw_vb_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        vb_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        gw_daq_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        daq_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        rf_pb_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        pb_rf_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        rf_fc_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        fc_rf_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
-        gs_gw_side: usize,
-        gs_rf_side: usize,
-        gw_gs_side: usize,
-        gw_ab_side: usize,
-        gw_vb_side: usize,
-        gw_daq_side: usize,
-        rf_gs_side: usize,
-        rf_pb_side: usize,
-        rf_fc_side: usize,
+        n0_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        gw_n0_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        n0_n5_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        n5_n0_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        gw_n3_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        n3_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        gw_n2_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        n2_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        gw_n6_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        n6_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        n5_n4_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        n4_n5_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        n5_n1_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        n1_n5_tx: Arc<Mutex<VecDeque<Vec<u8>>>>,
+        n0_gw_side: usize,
+        n0_n5_side: usize,
+        gw_n0_side: usize,
+        gw_n3_side: usize,
+        gw_n2_side: usize,
+        gw_n6_side: usize,
+        n5_n0_side: usize,
+        n5_n4_side: usize,
+        n5_n1_side: usize,
         actuator: Router,
         actuator_side: usize,
         valve: Router,
         valve_side: usize,
-        daq: Router,
-        daq_side: usize,
+        n6: Router,
+        n6_side: usize,
         power: Router,
         power_side: usize,
         flight: Router,
@@ -177,16 +177,16 @@ mod reliable_drop_tests {
             ensure_common_test_schema();
             let callback_admission = Arc::new(CallbackAdmissionFacts::default());
             let now = Arc::new(AtomicU64::new(0));
-            let gs = Router::new_with_clock(
+            let n0 = Router::new_with_clock(
                 RouterConfig::default()
-                    .with_sender("GS")
+                    .with_sender("N0")
                     .with_static_address(0x1001),
                 shared_clock(now.clone()),
             );
             let gw = Relay::new(shared_clock(now.clone()));
-            let rf = Relay::new(shared_clock(now.clone()));
-            gw.set_sender("GB");
-            rf.set_sender("RF");
+            let n5 = Relay::new(shared_clock(now.clone()));
+            gw.set_sender("N8");
+            n5.set_sender("N5");
 
             let actuator_hits: Arc<Mutex<Vec<u32>>> = Arc::new(Mutex::new(Vec::new()));
             let actuator_handler_hits = actuator_hits.clone();
@@ -201,7 +201,7 @@ mod reliable_drop_tests {
                         Ok(())
                     },
                 )])
-                .with_sender("AB")
+                .with_sender("N3")
                 .with_static_address(0x2001),
                 shared_clock(now.clone()),
             );
@@ -210,43 +210,43 @@ mod reliable_drop_tests {
                     DataEndpoint::named("SD_CARD"),
                     |_pkt| Ok(()),
                 )])
-                .with_sender("VB")
+                .with_sender("N2")
                 .with_requested_address(0x2001),
                 shared_clock(now.clone()),
             );
-            let daq = Router::new_with_clock(
+            let n6 = Router::new_with_clock(
                 RouterConfig::default()
-                    .with_sender("DAQ")
+                    .with_sender("N6")
                     .with_dynamic_address(),
                 shared_clock(now.clone()),
             );
             let power = Router::new_with_clock(
                 RouterConfig::default()
-                    .with_sender("PB")
+                    .with_sender("N4")
                     .with_requested_address(0x3001),
                 shared_clock(now.clone()),
             );
             let flight = Router::new_with_clock(
                 RouterConfig::default()
-                    .with_sender("FC")
+                    .with_sender("N1")
                     .with_dynamic_address(),
                 shared_clock(now.clone()),
             );
 
-            let gs_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let gw_gs_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let gs_rf_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let rf_gs_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let gw_ab_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let ab_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let gw_vb_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let vb_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let gw_daq_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let daq_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let rf_pb_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let pb_rf_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let rf_fc_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let fc_rf_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let n0_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let gw_n0_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let n0_n5_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let n5_n0_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let gw_n3_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let n3_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let gw_n2_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let n2_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let gw_n6_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let n6_gw_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let n5_n4_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let n4_n5_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let n5_n1_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
+            let n1_n5_tx: Arc<Mutex<VecDeque<Vec<u8>>>> = Arc::new(Mutex::new(VecDeque::new()));
 
             let side_opts = RouterSideOptions {
                 reliable_enabled: true,
@@ -279,10 +279,10 @@ mod reliable_drop_tests {
                 ..RelaySideOptions::default()
             };
 
-            let gs_gw_side = gs.add_side_packed_with_options(
+            let n0_gw_side = n0.add_side_packed_with_options(
                 "gw",
                 {
-                    let q = gs_gw_tx.clone();
+                    let q = n0_gw_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 0, bounded, bytes)
@@ -290,10 +290,10 @@ mod reliable_drop_tests {
                 },
                 side_opts.clone(),
             );
-            let gs_rf_side = gs.add_side_packed_with_options(
-                "rf",
+            let n0_n5_side = n0.add_side_packed_with_options(
+                "n5",
                 {
-                    let q = gs_rf_tx.clone();
+                    let q = n0_n5_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 2, bounded, bytes)
@@ -302,10 +302,10 @@ mod reliable_drop_tests {
                 topology_side_opts,
             );
 
-            let gw_gs_side = gw.add_side_packed_with_options(
-                "gs",
+            let gw_n0_side = gw.add_side_packed_with_options(
+                "n0",
                 {
-                    let q = gw_gs_tx.clone();
+                    let q = gw_n0_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 1, bounded, bytes)
@@ -313,10 +313,10 @@ mod reliable_drop_tests {
                 },
                 relay_side_opts.clone(),
             );
-            let gw_ab_side = gw.add_side_packed_with_options(
-                "ab",
+            let gw_n3_side = gw.add_side_packed_with_options(
+                "n3",
                 {
-                    let q = gw_ab_tx.clone();
+                    let q = gw_n3_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 4, bounded, bytes)
@@ -324,10 +324,10 @@ mod reliable_drop_tests {
                 },
                 relay_side_opts,
             );
-            let gw_vb_side = gw.add_side_packed_with_options(
-                "vb",
+            let gw_n2_side = gw.add_side_packed_with_options(
+                "n2",
                 {
-                    let q = gw_vb_tx.clone();
+                    let q = gw_n2_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 6, bounded, bytes)
@@ -335,10 +335,10 @@ mod reliable_drop_tests {
                 },
                 leaf_relay_side_opts.clone(),
             );
-            let gw_daq_side = gw.add_side_packed_with_options(
-                "daq",
+            let gw_n6_side = gw.add_side_packed_with_options(
+                "n6",
                 {
-                    let q = gw_daq_tx.clone();
+                    let q = gw_n6_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 8, bounded, bytes)
@@ -347,10 +347,10 @@ mod reliable_drop_tests {
                 leaf_relay_side_opts.clone(),
             );
 
-            let rf_gs_side = rf.add_side_packed_with_options(
-                "gs",
+            let n5_n0_side = n5.add_side_packed_with_options(
+                "n0",
                 {
-                    let q = rf_gs_tx.clone();
+                    let q = n5_n0_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 3, bounded, bytes)
@@ -358,10 +358,10 @@ mod reliable_drop_tests {
                 },
                 topology_relay_side_opts,
             );
-            let rf_pb_side = rf.add_side_packed_with_options(
-                "pb",
+            let n5_n4_side = n5.add_side_packed_with_options(
+                "n4",
                 {
-                    let q = rf_pb_tx.clone();
+                    let q = n5_n4_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 10, bounded, bytes)
@@ -369,10 +369,10 @@ mod reliable_drop_tests {
                 },
                 leaf_relay_side_opts.clone(),
             );
-            let rf_fc_side = rf.add_side_packed_with_options(
-                "fc",
+            let n5_n1_side = n5.add_side_packed_with_options(
+                "n1",
                 {
-                    let q = rf_fc_tx.clone();
+                    let q = n5_n1_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 12, bounded, bytes)
@@ -384,7 +384,7 @@ mod reliable_drop_tests {
             let actuator_side = actuator.add_side_packed_with_options(
                 "gw",
                 {
-                    let q = ab_gw_tx.clone();
+                    let q = n3_gw_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 5, bounded, bytes)
@@ -395,7 +395,7 @@ mod reliable_drop_tests {
             let valve_side = valve.add_side_packed_with_options(
                 "gw",
                 {
-                    let q = vb_gw_tx.clone();
+                    let q = n2_gw_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 7, bounded, bytes)
@@ -403,10 +403,10 @@ mod reliable_drop_tests {
                 },
                 leaf_side_opts.clone(),
             );
-            let daq_side = daq.add_side_packed_with_options(
+            let n6_side = n6.add_side_packed_with_options(
                 "gw",
                 {
-                    let q = daq_gw_tx.clone();
+                    let q = n6_gw_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 9, bounded, bytes)
@@ -415,9 +415,9 @@ mod reliable_drop_tests {
                 leaf_side_opts.clone(),
             );
             let power_side = power.add_side_packed_with_options(
-                "rf",
+                "n5",
                 {
-                    let q = pb_rf_tx.clone();
+                    let q = n4_n5_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 11, bounded, bytes)
@@ -426,9 +426,9 @@ mod reliable_drop_tests {
                 leaf_side_opts.clone(),
             );
             let flight_side = flight.add_side_packed_with_options(
-                "rf",
+                "n5",
                 {
-                    let q = fc_rf_tx.clone();
+                    let q = n1_n5_tx.clone();
                     let facts = callback_admission.clone();
                     move |bytes: &[u8]| -> TelemetryResult<()> {
                         accept_callback_frame(&q, &facts, 13, bounded, bytes)
@@ -440,39 +440,39 @@ mod reliable_drop_tests {
             Self {
                 now,
                 callback_admission,
-                gs,
+                n0,
                 gw,
-                rf,
+                n5,
                 actuator_hits,
-                gs_gw_tx,
-                gw_gs_tx,
-                gs_rf_tx,
-                rf_gs_tx,
-                gw_ab_tx,
-                ab_gw_tx,
-                gw_vb_tx,
-                vb_gw_tx,
-                gw_daq_tx,
-                daq_gw_tx,
-                rf_pb_tx,
-                pb_rf_tx,
-                rf_fc_tx,
-                fc_rf_tx,
-                gs_gw_side,
-                gs_rf_side,
-                gw_gs_side,
-                gw_ab_side,
-                gw_vb_side,
-                gw_daq_side,
-                rf_gs_side,
-                rf_pb_side,
-                rf_fc_side,
+                n0_gw_tx,
+                gw_n0_tx,
+                n0_n5_tx,
+                n5_n0_tx,
+                gw_n3_tx,
+                n3_gw_tx,
+                gw_n2_tx,
+                n2_gw_tx,
+                gw_n6_tx,
+                n6_gw_tx,
+                n5_n4_tx,
+                n4_n5_tx,
+                n5_n1_tx,
+                n1_n5_tx,
+                n0_gw_side,
+                n0_n5_side,
+                gw_n0_side,
+                gw_n3_side,
+                gw_n2_side,
+                gw_n6_side,
+                n5_n0_side,
+                n5_n4_side,
+                n5_n1_side,
                 actuator,
                 actuator_side,
                 valve,
                 valve_side,
-                daq,
-                daq_side,
+                n6,
+                n6_side,
                 power,
                 power_side,
                 flight,
@@ -481,83 +481,83 @@ mod reliable_drop_tests {
         }
 
         fn pump_once(&self) {
-            self.gs.process_all_queues_with_timeout(0).unwrap();
+            self.n0.process_all_queues_with_timeout(0).unwrap();
             self.gw.process_all_queues_with_timeout(0).unwrap();
-            self.rf.process_all_queues_with_timeout(0).unwrap();
+            self.n5.process_all_queues_with_timeout(0).unwrap();
             self.actuator.process_all_queues_with_timeout(0).unwrap();
             self.valve.process_all_queues_with_timeout(0).unwrap();
-            self.daq.process_all_queues_with_timeout(0).unwrap();
+            self.n6.process_all_queues_with_timeout(0).unwrap();
             self.power.process_all_queues_with_timeout(0).unwrap();
             self.flight.process_all_queues_with_timeout(0).unwrap();
 
-            for frame in drain_queue(&self.gs_gw_tx) {
+            for frame in drain_queue(&self.n0_gw_tx) {
                 self.gw
-                    .rx_packed_from_side(self.gw_gs_side, &frame)
+                    .rx_packed_from_side(self.gw_n0_side, &frame)
                     .unwrap();
             }
-            for frame in drain_queue(&self.gw_gs_tx) {
-                self.gs
-                    .rx_packed_queue_from_side(&frame, self.gs_gw_side)
+            for frame in drain_queue(&self.gw_n0_tx) {
+                self.n0
+                    .rx_packed_queue_from_side(&frame, self.n0_gw_side)
                     .unwrap();
             }
-            for frame in drain_queue(&self.gs_rf_tx) {
-                self.rf
-                    .rx_packed_from_side(self.rf_gs_side, &frame)
+            for frame in drain_queue(&self.n0_n5_tx) {
+                self.n5
+                    .rx_packed_from_side(self.n5_n0_side, &frame)
                     .unwrap();
             }
-            for frame in drain_queue(&self.rf_gs_tx) {
-                self.gs
-                    .rx_packed_queue_from_side(&frame, self.gs_rf_side)
+            for frame in drain_queue(&self.n5_n0_tx) {
+                self.n0
+                    .rx_packed_queue_from_side(&frame, self.n0_n5_side)
                     .unwrap();
             }
-            for frame in drain_queue(&self.gw_ab_tx) {
+            for frame in drain_queue(&self.gw_n3_tx) {
                 self.actuator
                     .rx_packed_queue_from_side(&frame, self.actuator_side)
                     .unwrap();
             }
-            for frame in drain_queue(&self.ab_gw_tx) {
+            for frame in drain_queue(&self.n3_gw_tx) {
                 self.gw
-                    .rx_packed_from_side(self.gw_ab_side, &frame)
+                    .rx_packed_from_side(self.gw_n3_side, &frame)
                     .unwrap();
             }
-            for frame in drain_queue(&self.gw_vb_tx) {
+            for frame in drain_queue(&self.gw_n2_tx) {
                 self.valve
                     .rx_packed_queue_from_side(&frame, self.valve_side)
                     .unwrap();
             }
-            for frame in drain_queue(&self.vb_gw_tx) {
+            for frame in drain_queue(&self.n2_gw_tx) {
                 self.gw
-                    .rx_packed_from_side(self.gw_vb_side, &frame)
+                    .rx_packed_from_side(self.gw_n2_side, &frame)
                     .unwrap();
             }
-            for frame in drain_queue(&self.gw_daq_tx) {
-                self.daq
-                    .rx_packed_queue_from_side(&frame, self.daq_side)
+            for frame in drain_queue(&self.gw_n6_tx) {
+                self.n6
+                    .rx_packed_queue_from_side(&frame, self.n6_side)
                     .unwrap();
             }
-            for frame in drain_queue(&self.daq_gw_tx) {
+            for frame in drain_queue(&self.n6_gw_tx) {
                 self.gw
-                    .rx_packed_from_side(self.gw_daq_side, &frame)
+                    .rx_packed_from_side(self.gw_n6_side, &frame)
                     .unwrap();
             }
-            for frame in drain_queue(&self.rf_pb_tx) {
+            for frame in drain_queue(&self.n5_n4_tx) {
                 self.power
                     .rx_packed_queue_from_side(&frame, self.power_side)
                     .unwrap();
             }
-            for frame in drain_queue(&self.pb_rf_tx) {
-                self.rf
-                    .rx_packed_from_side(self.rf_pb_side, &frame)
+            for frame in drain_queue(&self.n4_n5_tx) {
+                self.n5
+                    .rx_packed_from_side(self.n5_n4_side, &frame)
                     .unwrap();
             }
-            for frame in drain_queue(&self.rf_fc_tx) {
+            for frame in drain_queue(&self.n5_n1_tx) {
                 self.flight
                     .rx_packed_queue_from_side(&frame, self.flight_side)
                     .unwrap();
             }
-            for frame in drain_queue(&self.fc_rf_tx) {
-                self.rf
-                    .rx_packed_from_side(self.rf_fc_side, &frame)
+            for frame in drain_queue(&self.n1_n5_tx) {
+                self.n5
+                    .rx_packed_from_side(self.n5_n1_side, &frame)
                     .unwrap();
             }
         }

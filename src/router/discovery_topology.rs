@@ -8,8 +8,8 @@ impl Router {
         // Managed-variable ownership has its own discovery field. Its message
         // endpoints describe delivery sinks, not ownership: treating them as
         // local endpoints makes every flight-state replica claim that it is
-        // GroundStation and prevents ordinary telemetry from reaching the
-        // real GroundStation route.
+        // the base station and prevents ordinary telemetry from reaching the
+        // real base-station route.
         let _ = st;
         #[cfg(feature = "timesync")]
         if self.cfg.timesync_config().is_some() {

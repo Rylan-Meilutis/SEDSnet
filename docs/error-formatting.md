@@ -11,7 +11,7 @@ details without recursion or an intermediate allocation. Regression coverage
 formats every error variant through both Display and ToString. This applies to
 host and embedded consumers; it does not increase thread stacks or hide errors.
 
-The triggering GroundStation simulation command also used an inferred i32 where
+The triggering base-station simulation command also used an inferred i32 where
 the schema requires u8. Its command generator is now explicitly byte-typed and
 tested independently. Neither change substitutes for route-recovery testing.
 

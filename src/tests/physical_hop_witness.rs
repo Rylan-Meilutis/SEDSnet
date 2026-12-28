@@ -61,7 +61,7 @@ fn forwarded_logical_addresses_do_not_disable_point_to_point_ordered_ack() {
     let receiver = node("PHYSICAL_LEAF", &clock);
     let (rs, acks) = side(&receiver);
     announce(&receiver, rs, "PHYSICAL_BRIDGE", 0);
-    for name in ["LOGICAL_GS", "LOGICAL_VB", "LOGICAL_DAQ"] {
+    for name in ["LOGICAL_N0", "LOGICAL_N2", "LOGICAL_N6"] {
         receiver
             .rx_packed_from_side(&address(name, &clock), rs)
             .unwrap();

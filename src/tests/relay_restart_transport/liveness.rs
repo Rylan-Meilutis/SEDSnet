@@ -84,7 +84,7 @@ fn ordinary_native_and_packed_traffic_renew_only_the_matching_peer() {
     let now = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let clock = now.clone();
     let node = Relay::new_with_config(
-        RelayConfig::new().with_sender("GS"),
+        RelayConfig::new().with_sender("N0"),
         Box::new(move || clock.load(std::sync::atomic::Ordering::Relaxed)),
     );
     let side = node.add_side_packet("CAN", |_| Ok(()));
@@ -201,7 +201,7 @@ fn compact_frames_refresh_live_peer_at_ingress_without_dispatch() {
     let now = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let clock = now.clone();
     let node = Relay::new_with_config(
-        RelayConfig::new().with_sender("GS"),
+        RelayConfig::new().with_sender("N0"),
         Box::new(move || clock.load(std::sync::atomic::Ordering::Relaxed)),
     );
     let source = Relay::new_with_config(RelayConfig::new().with_sender("LIVE"), Box::new(|| 0));

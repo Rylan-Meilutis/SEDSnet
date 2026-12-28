@@ -17,11 +17,11 @@ fn generic_retry_at_high_uptime_starts_its_own_deferral_clock() {
     let now = Arc::new(AtomicU64::new(123_456_789));
     let clock = now.clone();
     let node = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("VB"),
+        RouterConfig::new([]).with_sender("N2"),
         Box::new(move || clock.load(Ordering::Relaxed)),
     );
     node.clear_queues();
-    let packet = Packet::new(ty, &[ep], "VB", 1, Arc::<[u8]>::from([0, 0])).unwrap();
+    let packet = Packet::new(ty, &[ep], "N2", 1, Arc::<[u8]>::from([0, 0])).unwrap();
     node.tx_queue_item_for_retry(RouterTxItem::Broadcast(RouterItem::Packet(packet)), true)
         .unwrap();
     now.fetch_add(1, Ordering::Relaxed);

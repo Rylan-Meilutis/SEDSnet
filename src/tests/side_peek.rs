@@ -29,8 +29,7 @@ fn a_peeker_classifies_every_frame_a_small_packet_side_emits() {
     .unwrap();
     let frames = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
     let out = frames.clone();
-    let router =
-        Router::new_with_clock(RouterConfig::new([]).with_sender("RRLS"), Box::new(|| 1000));
+    let router = Router::new_with_clock(RouterConfig::new([]).with_sender("N7"), Box::new(|| 1000));
     router.add_side_packed_with_options(
         "radio",
         move |b| {
@@ -50,7 +49,7 @@ fn a_peeker_classifies_every_frame_a_small_packet_side_emits() {
             .tx(Packet::new(
                 small,
                 &[ep],
-                "RRLS",
+                "N7",
                 2000 + u64::from(i),
                 Arc::<[u8]>::from([i]),
             )
@@ -60,14 +59,7 @@ fn a_peeker_classifies_every_frame_a_small_packet_side_emits() {
         expected.push(Some(small));
     }
     router
-        .tx(Packet::new(
-            large,
-            &[ep],
-            "RRLS",
-            3000,
-            Arc::<[u8]>::from(vec![b'x'; 600]),
-        )
-        .unwrap())
+        .tx(Packet::new(large, &[ep], "N7", 3000, Arc::<[u8]>::from(vec![b'x'; 600])).unwrap())
         .unwrap();
     router.process_all_queues().unwrap();
     let frames = frames.lock().unwrap().clone();

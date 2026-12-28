@@ -147,7 +147,7 @@ fn unordered_end_to_end_exhaustion_is_counted_and_kept() {
     assert!(router.take_exhausted_reliable().is_empty());
 }
 /// End-to-end duplicates: a sender re-sends a reliable frame for up to its
-/// retry window (4.8 s at the GS). A copy that arrives after 64 other
+/// retry window (4.8 s at the N0). A copy that arrives after 64 other
 /// packets (the 16-entry recent-RX ring long rolled over) must not reach
 /// the application again, ordered or not; the receiver still ACKs it so
 /// the sender stops; a new frame from the same sender is delivered.
@@ -182,8 +182,8 @@ fn late_reliable_duplicates_are_not_delivered_twice_but_are_acked() {
                     Ok(())
                 },
             )])
-            .with_sender("FC")
-            // The FC firmware's ring (MAX_RECENT_RX_IDS = 16).
+            .with_sender("N1")
+            // The N1 firmware's ring (MAX_RECENT_RX_IDS = 16).
             .with_memory_config(
                 crate::config::RuntimeMemoryConfig::new(
                     crate::config::MAX_QUEUE_BUDGET,
@@ -207,7 +207,7 @@ fn late_reliable_duplicates_are_not_delivered_twice_but_are_acked() {
             Ok(())
         });
         let deploy =
-            Packet::new(ty, &[ep], "GS", 1_767_225_600_000, Arc::<[u8]>::from([7u8])).unwrap();
+            Packet::new(ty, &[ep], "N0", 1_767_225_600_000, Arc::<[u8]>::from([7u8])).unwrap();
         router.rx_from_side(&deploy, side).unwrap();
         let _ = router.process_all_queues();
         assert_eq!(delivered.load(Ordering::SeqCst), 1, "{name}");
@@ -229,7 +229,7 @@ fn late_reliable_duplicates_are_not_delivered_twice_but_are_acked() {
             let pkt = Packet::new(
                 other,
                 &[ep],
-                "GS",
+                "N0",
                 1_767_225_600_100 + i,
                 Arc::<[u8]>::from([i as u8]),
             )
@@ -252,7 +252,7 @@ fn late_reliable_duplicates_are_not_delivered_twice_but_are_acked() {
         );
         // A new frame from the same sender is delivered.
         let next =
-            Packet::new(ty, &[ep], "GS", 1_767_225_601_500, Arc::<[u8]>::from([8u8])).unwrap();
+            Packet::new(ty, &[ep], "N0", 1_767_225_601_500, Arc::<[u8]>::from([8u8])).unwrap();
         router.rx_from_side(&next, side).unwrap();
         let _ = router.process_all_queues();
         assert_eq!(
@@ -347,7 +347,7 @@ fn completing_older_sends_supersedes_them_for_ordered_and_unordered_types() {
 #[test]
 fn compact_reachability_survives_incomplete_detailed_topology() {
     crate::tests::ensure_common_test_schema();
-    let router = Router::new(RouterConfig::new([]).with_sender("GB"));
+    let router = Router::new(RouterConfig::new([]).with_sender("N8"));
     let endpoint = DataEndpoint::try_named("GROUND_STATION")
         .or_else(|| DataEndpoint::try_named("RADIO"))
         .unwrap();

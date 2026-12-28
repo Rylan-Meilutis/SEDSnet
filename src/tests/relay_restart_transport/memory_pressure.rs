@@ -21,7 +21,7 @@ fn wrapped_acks_use_reserved_headroom_during_memory_pressure() {
     let packet = Packet::new(
         crate::DataType::ReliableAck,
         &[crate::DataEndpoint::Discovery],
-        "GS",
+        "N0",
         100,
         Arc::<[u8]>::from([0; 8]),
     )
@@ -36,7 +36,7 @@ fn wrapped_acks_use_reserved_headroom_during_memory_pressure() {
     let ordinary = Packet::new(
         crate::DataType::DiscoverySchema,
         &[crate::DataEndpoint::Discovery],
-        "GS",
+        "N0",
         101,
         Arc::<[u8]>::from([1; 32]),
     )
@@ -75,7 +75,7 @@ fn short_budget_still_dispatches_retained_relay_tx() {
     let packet = Packet::new(
         ty,
         &[crate::DataEndpoint::named("RADIO")],
-        "GS",
+        "N0",
         1,
         Arc::<[u8]>::from([0; 12]),
     )
@@ -106,7 +106,7 @@ fn malformed_discovery_preserves_retained_relay_routes() {
     let side = relay.add_side_packed("CAN", |_| Ok(()));
     let mut route = DiscoverySideState::default();
     route.announcers.insert(
-        "VB".into(),
+        "N2".into(),
         Box::new(DiscoverySenderState {
             last_seen_ms: 1,
             advertised_reachable: vec![crate::DataEndpoint::named("RADIO")],
@@ -121,7 +121,7 @@ fn malformed_discovery_preserves_retained_relay_routes() {
     let packet = Packet::new(
         crate::DataType::DiscoveryTimeSyncSources,
         &[crate::DataEndpoint::Discovery],
-        "VB",
+        "N2",
         1,
         Arc::<[u8]>::from([0xff; 4]),
     )
@@ -144,7 +144,7 @@ fn discovery_growth_drops_telemetry_before_live_routes() {
         reachable: vec![endpoint],
         ..Default::default()
     };
-    for name in ["AB", "VB"] {
+    for name in ["N3", "N2"] {
         route.announcers.insert(
             name.into(),
             Box::new(DiscoverySenderState {
@@ -185,7 +185,7 @@ fn discovery_growth_drops_telemetry_before_live_routes() {
     assert_eq!(
         st.discovery_routes.get(&side),
         Some(&expected),
-        "a telemetry backlog erased AB and VB routes"
+        "a telemetry backlog erased N3 and N2 routes"
     );
     assert!(st.shared_queue_bytes_used() <= st.memory.max_queue_budget);
     assert_eq!(st.transmit_queue.len(), 1);
@@ -206,7 +206,7 @@ fn incoming_relay_packet_cannot_evict_the_only_live_route() {
         reachable: vec![endpoint],
         ..Default::default()
     };
-    for name in ["AB", "VB"] {
+    for name in ["N3", "N2"] {
         route.announcers.insert(
             name.into(),
             Box::new(DiscoverySenderState {
@@ -230,7 +230,7 @@ fn known_discovery_survives_snapshot_memory_pressure() {
     let now = Arc::new(core::sync::atomic::AtomicU64::new(1));
     let clock = now.clone();
     let node = Relay::new_with_config(
-        RelayConfig::default().with_sender("GB"),
+        RelayConfig::default().with_sender("N8"),
         Box::new(move || clock.load(core::sync::atomic::Ordering::Relaxed)),
     );
     let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -241,7 +241,7 @@ fn known_discovery_survives_snapshot_memory_pressure() {
     });
     let endpoint = crate::DataEndpoint::named("RADIO");
     let ad = discovery::AddressAdvertisement {
-        hostname: "AB".into(),
+        hostname: "N3".into(),
         address: 42,
         requested_address: 42,
         mode: discovery::ADDRESS_MODE_REQUESTED,
@@ -253,7 +253,7 @@ fn known_discovery_survives_snapshot_memory_pressure() {
         reachable_timesync_sources: vec![],
         link_capabilities: RelaySideOptions::default().link_capabilities(),
     };
-    let baseline = discovery::build_discovery_address("AB", 1, &ad).unwrap();
+    let baseline = discovery::build_discovery_address("N3", 1, &ad).unwrap();
     node.learn_discovery_item(side, &RouterItem::Packet(baseline))
         .unwrap();
     {
@@ -263,7 +263,7 @@ fn known_discovery_survives_snapshot_memory_pressure() {
             .get_mut(&side)
             .unwrap()
             .announcers
-            .get_mut("AB")
+            .get_mut("N3")
             .unwrap();
         peer.has_full_topology = true;
         peer.has_schema = true;
@@ -294,16 +294,16 @@ fn known_discovery_survives_snapshot_memory_pressure() {
                 .or_default()
                 .set_has_sent_full(false);
         }
-        let repeated = discovery::build_discovery_address("AB", ms, &ad).unwrap();
+        let repeated = discovery::build_discovery_address("N3", ms, &ad).unwrap();
         node.learn_discovery_item(side, &RouterItem::Packet(repeated))
             .unwrap();
-        let ping = discovery::build_discovery_announce("AB", ms, &[]).unwrap();
+        let ping = discovery::build_discovery_announce("N3", ms, &[]).unwrap();
         node.learn_discovery_item(side, &RouterItem::Packet(ping))
             .unwrap();
         node.queue_discovery_announce(false, true).unwrap();
         node.process_tx_queue().unwrap();
         let st = node.state.lock();
-        let peer = &st.discovery_routes[&side].announcers["AB"];
+        let peer = &st.discovery_routes[&side].announcers["N3"];
         assert_eq!(peer.last_seen_ms, ms);
         assert_eq!(peer.advertised_reachable, vec![endpoint]);
     }
@@ -338,7 +338,7 @@ fn known_discovery_survives_snapshot_memory_pressure() {
     changed
         .reachable_endpoints
         .push(crate::DataEndpoint::named("SD_CARD"));
-    let update = discovery::build_discovery_address("AB", 300_001, &changed).unwrap();
+    let update = discovery::build_discovery_address("N3", 300_001, &changed).unwrap();
     assert!(
         node.learn_discovery_item(side, &RouterItem::Packet(update))
             .is_err()
@@ -372,11 +372,11 @@ fn compact_address_bootstrap_survives_full_snapshot_refusal() {
             crate::memory_admission::set_probe(None);
         }
     }
-    let node = Relay::new_with_config(RelayConfig::default().with_sender("GB"), Box::new(|| 1));
+    let node = Relay::new_with_config(RelayConfig::default().with_sender("N8"), Box::new(|| 1));
     let side = node.add_side_packet("CAN", |_| Ok(()));
     let _reset = Reset;
     crate::memory_admission::set_probe(Some(summaries_only));
-    for (i, name) in ["AB", "VB", "DAQ"].into_iter().enumerate() {
+    for (i, name) in ["N3", "N2", "N6"].into_iter().enumerate() {
         let ad = discovery::AddressAdvertisement {
             hostname: name.into(),
             address: 42 + i as u32,
@@ -416,7 +416,7 @@ fn chunked_schema_resumes_after_transport_backpressure() {
         let callback_allowance = allowance.clone();
         let accepted = Arc::new(std::sync::Mutex::new(Vec::new()));
         let callback_accepted = accepted.clone();
-        let node = Relay::new_with_config(RelayConfig::default().with_sender("GB"), Box::new(|| 1));
+        let node = Relay::new_with_config(RelayConfig::default().with_sender("N8"), Box::new(|| 1));
         let side = node.add_side_packed_with_options(
             "bounded CAN",
             move |bytes| {
@@ -443,7 +443,7 @@ fn chunked_schema_resumes_after_transport_backpressure() {
         let packet = crate::packet::Packet::new(
             crate::DataType::DiscoverySchema,
             &[crate::DataEndpoint::Discovery],
-            "GB",
+            "N8",
             100,
             Arc::from((0..3600).map(|i| (i % 251) as u8).collect::<Vec<_>>()),
         )
@@ -452,7 +452,7 @@ fn chunked_schema_resumes_after_transport_backpressure() {
         let expected = crate::side_transport::SideTransportFrames::split(
             crate::shared_bytes::convert(raw.clone()),
             128,
-            b"GB",
+            b"N8",
         )
         .unwrap()
         .collect::<Vec<_>>();
@@ -500,10 +500,10 @@ fn chunked_schema_resumes_after_transport_backpressure() {
 #[test]
 fn new_peer_and_schema_cannot_evict_existing_routes() {
     crate::tests::ensure_common_test_schema();
-    let node = Relay::new_with_config(RelayConfig::default().with_sender("GB"), Box::new(|| 1));
+    let node = Relay::new_with_config(RelayConfig::default().with_sender("N8"), Box::new(|| 1));
     let side = node.add_side_packet("CAN", |_| Ok(()));
     let ad = discovery::AddressAdvertisement {
-        hostname: "AB".into(),
+        hostname: "N3".into(),
         address: 42,
         requested_address: 42,
         mode: discovery::ADDRESS_MODE_REQUESTED,
@@ -515,7 +515,7 @@ fn new_peer_and_schema_cannot_evict_existing_routes() {
         reachable_timesync_sources: vec![],
         link_capabilities: RelaySideOptions::default().link_capabilities(),
     };
-    let packet = discovery::build_discovery_address("AB", 1, &ad).unwrap();
+    let packet = discovery::build_discovery_address("N3", 1, &ad).unwrap();
     node.learn_discovery_item(side, &RouterItem::Packet(packet))
         .unwrap();
     let before = {
@@ -524,11 +524,11 @@ fn new_peer_and_schema_cannot_evict_existing_routes() {
         st.discovery_routes[&side].clone()
     };
     let mut new_peer = ad.clone();
-    new_peer.hostname = "VB".into();
+    new_peer.hostname = "N2".into();
     new_peer.address = 43;
     new_peer.requested_address = 43;
     new_peer.owner_hash = 43;
-    let packet = discovery::build_discovery_address("VB", 2, &new_peer).unwrap();
+    let packet = discovery::build_discovery_address("N2", 2, &new_peer).unwrap();
     assert!(
         node.learn_discovery_item(side, &RouterItem::Packet(packet))
             .is_err()

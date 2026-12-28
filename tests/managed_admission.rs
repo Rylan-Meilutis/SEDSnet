@@ -21,7 +21,7 @@ fn low_schema_priority_managed_control_retains_bounded_reserved_admission() {
         16,
     )
     .unwrap();
-    let router = Router::new(RouterConfig::new([]).with_sender("GATEWAY"));
+    let router = Router::new(RouterConfig::new([]).with_sender("HUB"));
     router
         .enable_network_variable(ty, NetworkVariablePermissions::READ_ONLY)
         .unwrap();
@@ -35,9 +35,9 @@ fn low_schema_priority_managed_control_retains_bounded_reserved_admission() {
         .unwrap();
     let side = router.add_side_packed("uart", |_| Ok(()));
     let wire = sedsnet::wire_format::pack_packet(
-        &Packet::new(ty, &endpoints, "GS", 1, Arc::<[u8]>::from([1])).unwrap(),
+        &Packet::new(ty, &endpoints, "N0", 1, Arc::<[u8]>::from([1])).unwrap(),
     );
-    // Allocate queue backing before the pressure event, as in the warmed gateway.
+    // Allocate queue backing before the pressure event, as in the warmed hub.
     router.rx_packed_queue_from_side(&wire, side).unwrap();
     router.clear_queues();
     let ordinary = Router::new(RouterConfig::new([]).with_sender("ORDINARY"));

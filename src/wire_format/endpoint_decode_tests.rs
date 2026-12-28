@@ -11,7 +11,7 @@ fn time_epoch_round_trips_in_the_header() {
     let plain = Packet::new_with_nonce(
         DataType::TimeSyncAnnounce,
         &[ep],
-        "GS",
+        "N0",
         1_793_000_000_000,
         77,
         crate::router::encode_slice_le(&[5u64, 6]),
@@ -46,7 +46,7 @@ fn time_epoch_round_trips_in_the_header() {
     let frozen = Packet::new_with_wire_contract(
         DataType::ReliableAck,
         message_meta(DataType::ReliableAck).endpoints_ref(),
-        "E2EACK:GS",
+        "E2EACK:N0",
         100,
         1,
         Arc::from(42u64.to_le_bytes()),
@@ -106,7 +106,7 @@ fn time_epoch_round_trips_in_the_header() {
     );
     let at = 1
         + uleb128_size(u64::from(DataType::TimeSyncAnnounce.as_u32()))
-        + uleb128_size(u64::from(sender_address_u32("GS")));
+        + uleb128_size(u64::from(sender_address_u32("N0")));
     assert_eq!(one[at], 1);
     // A present zero epoch is malformed.
     let mut zero = one[..one.len() - 4].to_vec();
@@ -136,8 +136,8 @@ fn numeric_sender_alias_keeps_packet_wire_and_receipt_identity() {
         )
         .unwrap()
     };
-    let named = make("FC");
-    let alias = alloc::format!("@addr:{}", sender_address_u32("FC"));
+    let named = make("N1");
+    let alias = alloc::format!("@addr:{}", sender_address_u32("N1"));
     let unresolved = make(&alias);
     assert_eq!(unresolved.packet_id(), named.packet_id());
     let named_wire = pack_packet(&named);
@@ -155,7 +155,7 @@ fn scheduling_type_is_bounded_and_never_replaces_frame_validation() {
     let pkt = Packet::new_with_wire_contract(
         DataType::ReliableAck,
         message_meta(DataType::ReliableAck).endpoints_ref(),
-        "E2EACK:GS",
+        "E2EACK:N0",
         100,
         1,
         Arc::from(42u64.to_le_bytes()),
@@ -208,7 +208,7 @@ fn receipt_contract_omits_redundant_builtin_endpoints() {
             Packet::new_with_wire_contract(
                 ty,
                 eps,
-                "E2EACK:GS",
+                "E2EACK:N0",
                 1791737696510,
                 1234,
                 payload.clone(),

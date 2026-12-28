@@ -215,7 +215,7 @@ fn reliable_control_survives_a_missing_compact_dictionary() {
         let packet = Packet::new(
             ty,
             crate::message_meta(ty).endpoints_ref(),
-            "GS",
+            "N0",
             100,
             Arc::<[u8]>::from(vec![0u8; crate::get_needed_message_size(ty)]),
         )
@@ -276,7 +276,7 @@ fn check_restarting_peer_header(schema_request: bool) {
         )
         .unwrap()
     });
-    let tx = Router::new_with_clock(RouterConfig::new([]).with_sender("GB"), Box::new(|| 100u64));
+    let tx = Router::new_with_clock(RouterConfig::new([]).with_sender("N8"), Box::new(|| 100u64));
     let opts = RouterSideOptions::default()
         .with_small_packet_transport(0)
         .with_point_to_point();
@@ -284,11 +284,11 @@ fn check_restarting_peer_header(schema_request: bool) {
     let unrelated = tx.add_side_packed_with_options("radio", |_| Ok(()), opts.clone());
     let endpoint = DataEndpoint::named("RADIO");
     tx.rx_from_side(
-        &discovery::build_discovery_announce("GS", 1, &[endpoint]).unwrap(),
+        &discovery::build_discovery_announce("N0", 1, &[endpoint]).unwrap(),
         side,
     )
     .unwrap();
-    let packet = Packet::new(ty, &[endpoint], "AB", 50, Arc::<[u8]>::from([0u8; 12])).unwrap();
+    let packet = Packet::new(ty, &[endpoint], "N3", 50, Arc::<[u8]>::from([0u8; 12])).unwrap();
     // The peer knew this template before its process restarted.
     let initial = tx
         .encode_side_transport_frames(
@@ -311,9 +311,9 @@ fn check_restarting_peer_header(schema_request: bool) {
     let restarted = Router::new(RouterConfig::default());
     let rx_side = restarted.add_side_packed_with_options("uart", |_| Ok(()), opts.clone());
     let request = if schema_request {
-        discovery::build_discovery_schema_request("GS", 2)
+        discovery::build_discovery_schema_request("N0", 2)
     } else {
-        discovery::build_discovery_topology_request("GS", 2)
+        discovery::build_discovery_topology_request("N0", 2)
     }
     .unwrap();
     tx.rx_from_side(&request, side).unwrap();
@@ -383,7 +383,7 @@ fn reliable_missing_route_is_an_error_and_same_packet_can_retry_after_discovery(
             side,
         )
         .unwrap();
-    let packet = Packet::new(ty, &[destination], "VB", 42, Arc::from([1u8].as_slice())).unwrap();
+    let packet = Packet::new(ty, &[destination], "N2", 42, Arc::from([1u8].as_slice())).unwrap();
     assert!(
         router.tx(packet.clone()).is_err(),
         "a missing remote route must not masquerade as successful delivery"
@@ -414,7 +414,7 @@ fn discovery_refresh_survives_a_missed_transport_template() {
     let tx_side = tx.add_side_packed_with_options("can", |_| Ok(()), opts.clone());
     let rx_side = rx.add_side_packed_with_options("can", |_| Ok(()), opts.clone());
     for timestamp in [1000, 6000] {
-        let packet = discovery::build_discovery_announce("GB", timestamp, &[]).unwrap();
+        let packet = discovery::build_discovery_announce("N8", timestamp, &[]).unwrap();
         let frames = tx
             .encode_side_transport_frames(
                 tx_side,
@@ -437,8 +437,8 @@ fn discovery_refresh_survives_a_missed_transport_template() {
 #[test]
 fn compact_loss_must_not_change_packet_identity() {
     crate::tests::ensure_common_test_schema();
-    let tx = Router::new_with_clock(RouterConfig::new([]).with_sender("VB"), Box::new(|| 0u64));
-    let rx = Router::new_with_clock(RouterConfig::new([]).with_sender("GS"), Box::new(|| 0u64));
+    let tx = Router::new_with_clock(RouterConfig::new([]).with_sender("N2"), Box::new(|| 0u64));
+    let rx = Router::new_with_clock(RouterConfig::new([]).with_sender("N0"), Box::new(|| 0u64));
     let opts = RouterSideOptions::default()
         .with_small_packet_transport(0)
         .with_point_to_point();
@@ -448,7 +448,7 @@ fn compact_loss_must_not_change_packet_identity() {
         let pkt = Packet::new(
             DataType::named("GPS_DATA"),
             &[DataEndpoint::named("RADIO")],
-            "VB",
+            "N2",
             timestamp,
             Arc::<[u8]>::from([0u8; 12]),
         )
@@ -483,19 +483,19 @@ fn compact_loss_must_not_change_packet_identity() {
 
 #[test]
 fn generated_ack_keeps_original_sender_after_return_cache_eviction() {
-    check_ack_return_identity("AB");
+    check_ack_return_identity("N3");
 }
 
 #[test]
 fn compact_sender_ack_returns_after_cache_eviction() {
-    check_ack_return_identity(&format!("@addr:{}", sender_address_u32("AB")));
+    check_ack_return_identity(&format!("@addr:{}", sender_address_u32("N3")));
 }
 
 fn check_ack_return_identity(original_sender: &str) {
     crate::tests::ensure_common_test_schema();
     let router = Router::new_with_clock(
         RouterConfig::new([])
-            .with_sender("GS")
+            .with_sender("N0")
             .with_reliable_enabled(true),
         Box::new(|| 0u64),
     );
@@ -512,7 +512,7 @@ fn check_ack_return_identity(original_sender: &str) {
     let endpoint = DataEndpoint::named("RADIO");
     router
         .rx_from_side(
-            &discovery::build_discovery_announce("AB", 0, &[endpoint]).unwrap(),
+            &discovery::build_discovery_announce("N3", 0, &[endpoint]).unwrap(),
             side,
         )
         .unwrap();
@@ -548,15 +548,15 @@ fn check_ack_return_identity(original_sender: &str) {
     assert_eq!(
         acks.len(),
         1,
-        "ACK must return to AB even after its per-packet return route is evicted"
+        "ACK must return to N3 even after its per-packet return route is evicted"
     );
     assert_eq!(
         Router::end_to_end_ack_sender_hash(&acks[0]),
-        Some(Router::sender_hash("GS"))
+        Some(Router::sender_hash("N0"))
     );
     assert_eq!(
         acks[0].wire_target_senders().get(1),
-        Some(&Router::sender_hash("AB"))
+        Some(&Router::sender_hash("N3"))
     );
 }
 
@@ -579,7 +579,7 @@ fn wrapped_acks_use_reserved_headroom_during_memory_pressure() {
     let packet = Packet::new(
         crate::DataType::ReliableAck,
         &[crate::DataEndpoint::Discovery],
-        "GS",
+        "N0",
         100,
         Arc::<[u8]>::from([0; 8]),
     )
@@ -594,7 +594,7 @@ fn wrapped_acks_use_reserved_headroom_during_memory_pressure() {
     let ordinary = Packet::new(
         crate::DataType::DiscoverySchema,
         &[crate::DataEndpoint::Discovery],
-        "GS",
+        "N0",
         101,
         Arc::<[u8]>::from([1; 32]),
     )
@@ -620,7 +620,7 @@ fn legacy_ack_recovers_after_return_cache_churn_on_two_side_bridge() {
     for packed in [false, true] {
         for extra_side in [false, true] {
             let router =
-                Router::new_with_clock(RouterConfig::new([]).with_sender("GB"), Box::new(|| 0));
+                Router::new_with_clock(RouterConfig::new([]).with_sender("N8"), Box::new(|| 0));
             let forwarded = Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
             let output = forwarded.clone();
             let uart = router.add_side_packed("uart", move |bytes| {
@@ -633,7 +633,7 @@ fn legacy_ack_recovers_after_return_cache_churn_on_two_side_bridge() {
             }
             router
                 .rx_from_side(
-                    &discovery::build_discovery_announce("GS", 0, &[DataEndpoint::named("RADIO")])
+                    &discovery::build_discovery_announce("N0", 0, &[DataEndpoint::named("RADIO")])
                         .unwrap(),
                     uart,
                 )
@@ -655,7 +655,7 @@ fn legacy_ack_recovers_after_return_cache_churn_on_two_side_bridge() {
             let ack = Packet::new(
                 DataType::ReliableAck,
                 &[DataEndpoint::Discovery],
-                "E2EACK:VB",
+                "E2EACK:N2",
                 1,
                 Arc::<[u8]>::from(packet_id.to_le_bytes()),
             )
@@ -664,7 +664,7 @@ fn legacy_ack_recovers_after_return_cache_churn_on_two_side_bridge() {
                 &ack,
                 None,
                 None,
-                &[Router::sender_hash("VB")],
+                &[Router::sender_hash("N2")],
             )
             .unwrap();
             if packed {
@@ -698,7 +698,7 @@ fn reliable_data_retry_survives_return_route_cache_churn() {
         let now = Arc::new(core::sync::atomic::AtomicU64::new(10_000));
         let clock = now.clone();
         let router = Router::new_with_clock(
-            RouterConfig::new([]).with_sender("GB"),
+            RouterConfig::new([]).with_sender("N8"),
             Box::new(move || clock.load(core::sync::atomic::Ordering::Relaxed)),
         );
         let forwarded = Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
@@ -711,7 +711,7 @@ fn reliable_data_retry_survives_return_route_cache_churn() {
         let ep = DataEndpoint::named("RADIO");
         router
             .rx_from_side(
-                &discovery::build_discovery_announce("GS", 0, &[ep]).unwrap(),
+                &discovery::build_discovery_announce("N0", 0, &[ep]).unwrap(),
                 uart,
             )
             .unwrap();
@@ -729,12 +729,12 @@ fn reliable_data_retry_survives_return_route_cache_churn() {
             200,
         )
         .unwrap();
-        let packet = Packet::new(ty, &[ep], "VB", 1, Arc::<[u8]>::from([1])).unwrap();
+        let packet = Packet::new(ty, &[ep], "N2", 1, Arc::<[u8]>::from([1])).unwrap();
         let raw = wire_format::pack_packet_with_wire_contract(
             &packet,
             None,
             None,
-            &[Router::sender_hash("GS")],
+            &[Router::sender_hash("N0")],
         )
         .unwrap();
         let deliver = || {
@@ -798,7 +798,7 @@ fn queued_radio_receipt_survives_echo(churn: bool) {
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF"),
+        RouterConfig::new([]).with_sender("N5"),
         Box::new(move || clock.load(Ordering::Relaxed)),
     );
     router
@@ -822,12 +822,12 @@ fn queued_radio_receipt_survives_echo(churn: bool) {
         Ok(())
     });
     router.clear_queues();
-    let packet = Packet::new(ty, &[ep], "GS", 123, Arc::<[u8]>::from([1])).unwrap();
+    let packet = Packet::new(ty, &[ep], "N0", 123, Arc::<[u8]>::from([1])).unwrap();
     let id = packet.packet_id();
     let RouterItem::Packed(wire) = router
         .attach_wire_contract_to_item(
             RouterItem::Packet(packet),
-            &[Router::sender_hash("RF"), Router::sender_hash("GB")],
+            &[Router::sender_hash("N5"), Router::sender_hash("N8")],
         )
         .unwrap()
     else {
@@ -917,7 +917,7 @@ fn final_command_retry_is_not_redelivered_after_telemetry_churn() {
                 Ok(())
             },
         )])
-        .with_sender("FC")
+        .with_sender("N1")
         .with_reliable_enabled(true)
         .with_memory_config(crate::config::RuntimeMemoryConfig::new(32768, 16, 512, 1.0).unwrap())
         .unwrap();
@@ -930,7 +930,7 @@ fn final_command_retry_is_not_redelivered_after_telemetry_churn() {
                 ..RouterSideOptions::default()
             },
         );
-        let first = Packet::new(command, &[endpoint], "GS", 1, Arc::<[u8]>::from([10u8])).unwrap();
+        let first = Packet::new(command, &[endpoint], "N0", 1, Arc::<[u8]>::from([10u8])).unwrap();
         let receive = |packet: &Packet| match (packed, queued) {
             (true, true) => {
                 router.rx_packed_queue_from_side(&wire_format::pack_packet(packet), side)
@@ -946,7 +946,7 @@ fn final_command_retry_is_not_redelivered_after_telemetry_churn() {
                 &Packet::new(
                     telemetry,
                     &[endpoint],
-                    "RF",
+                    "N5",
                     timestamp,
                     Arc::<[u8]>::from([0u8]),
                 )

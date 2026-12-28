@@ -10,7 +10,7 @@ fn router(slots: usize) -> (Router, Arc<AtomicU64>) {
     (
         Router::new_with_clock(
             RouterConfig::default()
-                .with_sender("PB")
+                .with_sender("N4")
                 .with_memory_config(memory)
                 .unwrap(),
             Box::new(move || now.load(Ordering::Relaxed)),
@@ -30,7 +30,7 @@ fn two_slot_full_announce_and_schema_request_recover_without_repeating_prefix() 
         });
         assert_eq!(router.state.lock().transmit_queue.capacity(), 2);
         if request {
-            let p = discovery::build_discovery_schema_request("FC", 0).unwrap();
+            let p = discovery::build_discovery_schema_request("N1", 0).unwrap();
             router.learn_discovery_packet(&p, Some(side), true).unwrap();
         } else {
             router.announce_discovery().unwrap();
@@ -119,9 +119,9 @@ fn clear_and_restart_during_catalog_build_rejects_the_stale_generation() {
     let side = router.add_side_packet("CAN", |_| Ok(()));
     router.announce_discovery().unwrap();
     router.drain_queues_with_timeout(0).unwrap();
-    let old = discovery::build_discovery_schema("PB", 10).unwrap();
+    let old = discovery::build_discovery_schema("N4", 10).unwrap();
     let old_id = old.packet_id();
-    let fresh = discovery::build_discovery_schema("PB", 11).unwrap();
+    let fresh = discovery::build_discovery_schema("N4", 11).unwrap();
     let fresh_id = fresh.packet_id();
     let admitted = router
         .admit_schema_response_catalog_with(side, || {
@@ -170,7 +170,7 @@ fn clear_racing_atomic_catalog_admission_cannot_leave_an_orphan() {
         let worker = router.clone();
         let thread = std::thread::spawn(move || {
             worker.admit_schema_response_catalog_with(side, || {
-                let packet = discovery::build_discovery_schema("PB", 1)?;
+                let packet = discovery::build_discovery_schema("N4", 1)?;
                 entered.wait();
                 Ok(packet)
             })
@@ -273,7 +273,7 @@ fn old_prefix_payload_cannot_enqueue_after_clear_and_new_generation() {
         phase.schema_response_packet_id = claim;
         claim
     };
-    let old = discovery::build_discovery_topology("PB", 0, &[]).unwrap();
+    let old = discovery::build_discovery_topology("N4", 0, &[]).unwrap();
     router.clear_tx_queue();
     router.announce_discovery().unwrap();
     let before = router.state.lock().transmit_queue.len();
@@ -328,7 +328,7 @@ fn continuously_refilled_bulk_cannot_block_catalog_priority_admission() {
             let packet = Packet::new(
                 ty,
                 &[DataEndpoint::Discovery],
-                "PB",
+                "N4",
                 tick * 2 + offset,
                 vec![1].into(),
             )
@@ -379,7 +379,7 @@ fn topology_and_catalog_recover_under_protected_refill_with_existing_eviction_po
         Packet::new(
             protected_type,
             &[DataEndpoint::Discovery],
-            "RF",
+            "N5",
             tick,
             vec![0].into(),
         )

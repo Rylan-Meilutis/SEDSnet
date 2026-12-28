@@ -48,10 +48,10 @@ fn compact_cached_bridge_admits_only_reconstruction_before_cached_dispatch() {
     router
         .rx_from_side(
             &build_discovery_topology(
-                "GS",
+                "N0",
                 0,
                 &[TopologyBoardNode {
-                    sender_id: "GS".into(),
+                    sender_id: "N0".into(),
                     reachable_endpoints: vec![ep],
                     reachable_timesync_sources: vec![],
                     connections: vec![],
@@ -160,7 +160,7 @@ fn compact_cached_relay_admits_only_reconstruction_before_cached_dispatch() {
     }
 }
 
-// A captured gateway OOM occurred while constructing a full discovery reply.
+// A captured hub OOM occurred while constructing a full discovery reply.
 // The old schema branch checked a fixed 8 KiB and skipped the learned graph.
 static FIRST_SNAPSHOT_SCRATCH: AtomicUsize = AtomicUsize::new(0);
 
@@ -174,7 +174,7 @@ extern "C" fn reject_snapshot_scratch(additional: usize, _largest: usize) -> boo
 fn router_full_schema_snapshot_admits_learned_graph_before_allocating() {
     let _lock = TEST_LOCK.lock().unwrap();
     let _reset = Reset;
-    let router = Router::new_with_clock(RouterConfig::default().with_sender("GB"), Box::new(|| 0));
+    let router = Router::new_with_clock(RouterConfig::default().with_sender("N8"), Box::new(|| 0));
     router.add_side_packed("radio", |_| Ok(()));
     let ingress = router.add_side_packed("can", |_| Ok(()));
     router
@@ -212,7 +212,7 @@ fn relay_full_schema_snapshot_admits_learned_graph_before_allocating() {
     use sedsnet::relay::{Relay, RelayConfig};
     let _lock = TEST_LOCK.lock().unwrap();
     let _reset = Reset;
-    let relay = Relay::new_with_config(RelayConfig::default().with_sender("GB"), Box::new(|| 0));
+    let relay = Relay::new_with_config(RelayConfig::default().with_sender("N8"), Box::new(|| 0));
     relay.add_side_packed("radio", |_| Ok(()));
     let ingress = relay.add_side_packed("can", |_| Ok(()));
     relay
@@ -282,10 +282,10 @@ fn compressed_opaque_transit_uses_bounded_admission_on_router_and_relay() {
     );
     assert!(raw(0).len() <= 64);
     let topology = build_discovery_topology(
-        "GS",
+        "N0",
         0,
         &[TopologyBoardNode {
-            sender_id: "GS".into(),
+            sender_id: "N0".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
             connections: vec![],
@@ -297,10 +297,10 @@ fn compressed_opaque_transit_uses_bounded_admission_on_router_and_relay() {
     let mut capabilities = RouterSideOptions::default().link_capabilities();
     capabilities.flags |= sedsnet::discovery::LINK_CAPABILITY_PAYLOAD_COMPRESSION;
     let sink_address = sedsnet::discovery::build_discovery_address(
-        "GS",
+        "N0",
         0,
         &sedsnet::discovery::AddressAdvertisement {
-            hostname: "GS".into(),
+            hostname: "N0".into(),
             address: 42,
             requested_address: 42,
             mode: sedsnet::discovery::ADDRESS_MODE_STATIC,

@@ -53,13 +53,13 @@ fn mixed_frames() -> Vec<Vec<u8>> {
     let ts0 = 1_767_225_607_518u64;
     for i in 0..3u64 {
         out.push(
-            wire_format::pack_packet(&packet(imu(), "FC", ts0 + i * 20, vec![i as u8; 24]))
+            wire_format::pack_packet(&packet(imu(), "N1", ts0 + i * 20, vec![i as u8; 24]))
                 .to_vec(),
         );
     }
     out.push(
         wire_format::pack_packet_with_reliable(
-            &packet(battery(), "PB", ts0 + 5, vec![1, 2, 3, 4]),
+            &packet(battery(), "N4", ts0 + 5, vec![1, 2, 3, 4]),
             ReliableHeader {
                 flags: 0,
                 seq: 77,
@@ -68,7 +68,7 @@ fn mixed_frames() -> Vec<Vec<u8>> {
         )
         .to_vec(),
     );
-    let targeted = packet(battery(), "PB", ts0 - 40, vec![9, 9, 9, 9]);
+    let targeted = packet(battery(), "N4", ts0 - 40, vec![9, 9, 9, 9]);
     out.push(
         wire_format::pack_packet_with_wire_contract(
             &targeted,
@@ -85,7 +85,7 @@ fn mixed_frames() -> Vec<Vec<u8>> {
     );
     out.push(
         wire_format::pack_packet_with_wire_contract(
-            &packet(battery(), "PB", ts0 - 39, vec![8, 8, 8, 8]),
+            &packet(battery(), "N4", ts0 - 39, vec![8, 8, 8, 8]),
             Some(ReliableHeader {
                 flags: 0,
                 seq: 79,
@@ -97,10 +97,10 @@ fn mixed_frames() -> Vec<Vec<u8>> {
         .unwrap()
         .to_vec(),
     );
-    out.push(wire_format::pack_reliable_ack("GS", battery(), ts0 + 1, 77).to_vec());
+    out.push(wire_format::pack_reliable_ack("N0", battery(), ts0 + 1, 77).to_vec());
     out.push(
         wire_format::pack_packet(
-            &discovery::build_discovery_announce("RF", ts0, &[DataEndpoint::named("RADIO")])
+            &discovery::build_discovery_announce("N5", ts0, &[DataEndpoint::named("RADIO")])
                 .unwrap(),
         )
         .to_vec(),
@@ -109,13 +109,13 @@ fn mixed_frames() -> Vec<Vec<u8>> {
     let multi = Packet::new(
         blob(),
         &[DataEndpoint::named("RADIO"), DataEndpoint::named("SD_CARD")],
-        "RF",
+        "N5",
         ts0 + 1_000_000,
         Arc::<[u8]>::from(vec![b'A'; 600]),
     )
     .unwrap();
     out.push(wire_format::pack_packet(&multi).to_vec());
-    out.push(wire_format::pack_packet(&packet(blob(), "RF", 0, vec![])).to_vec());
+    out.push(wire_format::pack_packet(&packet(blob(), "N5", 0, vec![])).to_vec());
     out
 }
 
@@ -153,7 +153,7 @@ fn bundling_shrinks_a_telemetry_train() {
     let ts0 = 1_767_225_607_518u64;
     let frames: Vec<Vec<u8>> = (0..4u64)
         .map(|i| {
-            wire_format::pack_packet(&packet(imu(), "FC", ts0 + i * 20, vec![i as u8; 24])).to_vec()
+            wire_format::pack_packet(&packet(imu(), "N1", ts0 + i * 20, vec![i as u8; 24])).to_vec()
         })
         .collect();
     let refs: Vec<&[u8]> = frames.iter().map(Vec::as_slice).collect();
@@ -171,7 +171,7 @@ fn bundling_shrinks_a_telemetry_train() {
 
 #[test]
 fn side_wrapped_sealed_and_damaged_frames_stay_standalone() {
-    let frame = wire_format::pack_packet(&packet(imu(), "FC", 5, vec![0; 24])).to_vec();
+    let frame = wire_format::pack_packet(&packet(imu(), "N1", 5, vec![0; 24])).to_vec();
     let mut damaged = frame.clone();
     damaged[4] ^= 0x40;
     assert!(!frame_bundleable(&damaged));
@@ -282,7 +282,7 @@ fn fuzz_decoder_behind_a_valid_crc() {
 // ---------------------------------------------------------------- node table
 
 /// The node table every SEDS build shares (order matters).
-static NODES: [&str; 9] = ["GS", "RRLS", "RF", "FC", "PB", "AB", "VB", "GB", "DAQ"];
+static NODES: [&str; 9] = ["N0", "N7", "N5", "N1", "N4", "N3", "N2", "N8", "N6"];
 
 fn with_table() {
     crate::wire_bundle::set_node_table(&NODES);
@@ -292,14 +292,14 @@ fn ack_and_battery_frames() -> Vec<Vec<u8>> {
     // Run alone (one process per test), RADIO is known only once registered.
     crate::tests::ensure_common_test_schema();
     let ts0 = 1_767_225_607_518u64;
-    let gs = Router::sender_hash("GS");
-    let pb = Router::sender_hash("PB");
+    let n0 = Router::sender_hash("N0");
+    let n4 = Router::sender_hash("N4");
     let mut out = Vec::new();
     for i in 0..3u64 {
         let ack = Packet::new(
             DataType::ReliableAck,
             &[DataEndpoint::named("RADIO")],
-            "E2EACK:GS",
+            "E2EACK:N0",
             ts0 + i,
             Arc::<[u8]>::from((1000 + i).to_le_bytes().to_vec()),
         )
@@ -309,13 +309,13 @@ fn ack_and_battery_frames() -> Vec<Vec<u8>> {
                 &ack,
                 None,
                 None,
-                &[gs, if i == 1 { 0x55AA } else { pb }],
+                &[n0, if i == 1 { 0x55AA } else { n4 }],
             )
             .unwrap()
             .to_vec(),
         );
     }
-    out.push(wire_format::pack_packet(&packet(imu(), "PB", ts0 + 9, vec![3; 24])).to_vec());
+    out.push(wire_format::pack_packet(&packet(imu(), "N4", ts0 + 9, vec![3; 24])).to_vec());
     out
 }
 
@@ -376,7 +376,7 @@ fn sender_node(side_bundle: bool) -> (Router, RouterSideId, Frames) {
     crate::tests::ensure_common_test_schema();
     let out: Frames = Arc::new(Mutex::new(Vec::new()));
     let cap = out.clone();
-    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("RF"), Box::new(|| 100));
+    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("N5"), Box::new(|| 100));
     let side = node.add_side_packed_with_options(
         "radio",
         move |f| {
@@ -403,7 +403,7 @@ fn receiver_node() -> (Router, RouterSideId, Received) {
             Ok(())
         },
     )])
-    .with_sender("GS");
+    .with_sender("N0");
     let node = Router::new_with_clock(cfg, Box::new(|| 100));
     let side = node.add_side_packed_with_options("radio", |_| Ok(()), opts(true));
     (node, side, seen)
@@ -419,7 +419,7 @@ fn emit(node: &Router, side: RouterSideId, item: &RouterItem) {
         .unwrap();
 }
 
-/// The writer the boards and GS run: bundle consecutive bundleable frames.
+/// The writer the boards and N0 run: bundle consecutive bundleable frames.
 fn writer(frames: &[Vec<u8>]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut run: Vec<&[u8]> = Vec::new();
@@ -450,7 +450,7 @@ fn a_bundle_side_hands_its_writer_canonical_frames() {
             emit(
                 &tx,
                 side,
-                &RouterItem::Packet(packet(imu(), "RF", 100 + i, vec![1; 24])),
+                &RouterItem::Packet(packet(imu(), "N5", 100 + i, vec![1; 24])),
             );
         }
         let frames = out.lock().unwrap().clone();
@@ -468,16 +468,16 @@ fn a_bundle_side_hands_its_writer_canonical_frames() {
     assert!(tx.side_compact_bundle_active(side));
 }
 
-/// Whole new stack: a bundle-side RF router's stream reaches a bundle-side GS
+/// Whole new stack: a bundle-side N5 router's stream reaches a bundle-side N0
 /// router through bundles (direct and queued receive) with every packet.
 #[test]
 fn routers_deliver_every_packet_through_bundles() {
     with_table();
     let stream: Vec<Packet> = (0..12u64)
         .map(|i| match i % 3 {
-            0 => packet(imu(), "RF", 1_000 + i * 20, vec![i as u8; 24]),
-            1 => packet(blob(), "FC", 1_000 + i * 20, vec![i as u8; 7]),
-            _ => packet(imu(), "PB", 1_000 + i * 20 - 50, vec![0xEE; 24]),
+            0 => packet(imu(), "N5", 1_000 + i * 20, vec![i as u8; 24]),
+            1 => packet(blob(), "N1", 1_000 + i * 20, vec![i as u8; 7]),
+            _ => packet(imu(), "N4", 1_000 + i * 20 - 50, vec![0xEE; 24]),
         })
         .collect();
     let mut want: Vec<(DataType, Vec<u8>)> = stream
@@ -525,7 +525,7 @@ fn a_canonical_abort_decodes_with_no_prior_state() {
         MessageElement::Dynamic(MessageDataType::String, MessageClass::Error),
         ReliableMode::None,
     );
-    let frame = wire_format::pack_packet(&packet(abort, "GS", 5, b"ABORT".to_vec())).to_vec();
+    let frame = wire_format::pack_packet(&packet(abort, "N0", 5, b"ABORT".to_vec())).to_vec();
     let (rx, rx_side, seen) = receiver_node();
     rx.rx_packed_from_side(&frame, rx_side).unwrap();
     rx.process_all_queues().unwrap();

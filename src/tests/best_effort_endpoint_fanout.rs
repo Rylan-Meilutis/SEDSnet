@@ -54,7 +54,7 @@ impl Fixture {
         let now = Arc::new(AtomicU64::new(1000));
         let clock = now.clone();
         let router = Arc::new(Router::new_with_clock(
-            RouterConfig::new([]).with_sender("RF"),
+            RouterConfig::new([]).with_sender("N5"),
             Box::new(move || clock.load(Ordering::Relaxed)),
         ));
         let capture: Capture = Arc::new(Mutex::new(Vec::new()));
@@ -155,7 +155,7 @@ fn actual_gps_c_abi_reaches_can_roles_and_ground_station_once() {
         .map(|s| s.to_string())
         .collect();
     // build.py seeds its generic GPS test definition (Ordered, SD+RADIO).
-    // This isolated child instead exercises the actual RF contract while
+    // This isolated child instead exercises the actual N5 contract while
     // retaining seeded canonical IDs and all endpoint metadata unchanged.
     let existing_card = crate::config::endpoint_definition_by_name("SD_CARD");
     let existing_type_id =
@@ -298,10 +298,10 @@ fn each_role_uses_its_shortest_path_without_reflected_radio_duplicates() {
                     sender_id: "REFLECT_BRIDGE".into(),
                     reachable_endpoints: Vec::new(),
                     reachable_timesync_sources: Vec::new(),
-                    connections: vec![peer.clone(), "REFLECT_GS".into()],
+                    connections: vec![peer.clone(), "REFLECT_N0".into()],
                 },
                 TopologyBoardNode {
-                    sender_id: "REFLECT_GS".into(),
+                    sender_id: "REFLECT_N0".into(),
                     reachable_endpoints: vec![fixture.endpoints[0]],
                     reachable_timesync_sources: Vec::new(),
                     connections: vec!["REFLECT_BRIDGE".into()],

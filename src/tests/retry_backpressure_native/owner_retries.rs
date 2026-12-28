@@ -78,7 +78,7 @@ fn lost_first_write_still_retries_and_delivers_with_real_receipt() {
         Ok(())
     });
     let receiver = Router::new_with_clock(
-        RouterConfig::new([handler]).with_sender("FC"),
+        RouterConfig::new([handler]).with_sender("N1"),
         Box::new(move || interval),
     );
     let acks = Arc::new(Mutex::new(Vec::<Arc<[u8]>>::new()));
@@ -118,7 +118,7 @@ fn blocked_radio_does_not_suppress_genuine_retry_on_another_destination() {
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let radio = Arc::new(AtomicUsize::new(0));
@@ -138,7 +138,7 @@ fn blocked_radio_does_not_suppress_genuine_retry_on_another_destination() {
         }
         Ok(())
     });
-    for (side, sender, ep) in [(a, "FC", ep1), (b, "VB", ep2)] {
+    for (side, sender, ep) in [(a, "N1", ep1), (b, "N2", ep2)] {
         let t = build_discovery_topology(
             sender,
             0,
@@ -146,7 +146,7 @@ fn blocked_radio_does_not_suppress_genuine_retry_on_another_destination() {
                 sender_id: sender.into(),
                 reachable_endpoints: vec![ep],
                 reachable_timesync_sources: vec![],
-                connections: vec!["GS".into()],
+                connections: vec!["N0".into()],
             }],
         )
         .unwrap();
@@ -154,7 +154,7 @@ fn blocked_radio_does_not_suppress_genuine_retry_on_another_destination() {
     }
     router.clear_tx_queue();
     router
-        .tx(Packet::new(ty, &[ep1, ep2], "GS", 1, Arc::from([1u8])).unwrap())
+        .tx(Packet::new(ty, &[ep1, ep2], "N0", 1, Arc::from([1u8])).unwrap())
         .unwrap();
     assert_eq!(
         router
@@ -192,7 +192,7 @@ fn reentrant_timeout_during_initial_and_claimed_child_callbacks_cannot_mint_copy
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let router = Arc::new(Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     ));
     let weak: Weak<Router> = Arc::downgrade(&router);
@@ -222,20 +222,20 @@ fn reentrant_timeout_during_initial_and_claimed_child_callbacks_cannot_mint_copy
         Ok(())
     });
     let t = build_discovery_topology(
-        "FC",
+        "N1",
         0,
         &[TopologyBoardNode {
-            sender_id: "FC".into(),
+            sender_id: "N1".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         }],
     )
     .unwrap();
     router.rx_from_side(&t, side).unwrap();
     router.clear_tx_queue();
     router
-        .tx(Packet::new(ty, &[ep], "GS", 1, Arc::from([1u8])).unwrap())
+        .tx(Packet::new(ty, &[ep], "N0", 1, Arc::from([1u8])).unwrap())
         .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     now.fetch_add(1, Ordering::SeqCst);
@@ -353,7 +353,7 @@ fn partial_sdt_history_resumes_once_with_one_parent_owned_slot() {
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let quota = Arc::new(AtomicUsize::new(1000));
@@ -386,13 +386,13 @@ fn partial_sdt_history_resumes_once_with_one_parent_owned_slot() {
         options.clone(),
     );
     let topo = build_discovery_topology(
-        "FC",
+        "N1",
         0,
         &[TopologyBoardNode {
-            sender_id: "FC".into(),
+            sender_id: "N1".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         }],
     )
     .unwrap();
@@ -408,7 +408,7 @@ fn partial_sdt_history_resumes_once_with_one_parent_owned_slot() {
             .collect::<Vec<_>>(),
     );
     router
-        .tx(Packet::new(ty, &[ep], "GS", 1, payload.clone()).unwrap())
+        .tx(Packet::new(ty, &[ep], "N0", 1, payload.clone()).unwrap())
         .unwrap();
     assert_eq!(chunk_calls.load(Ordering::SeqCst), 2);
     assert_eq!(
@@ -454,7 +454,7 @@ fn partial_sdt_history_resumes_once_with_one_parent_owned_slot() {
             seen.lock().unwrap().push(p.payload().to_vec());
             Ok(())
         })])
-        .with_sender("FC"),
+        .with_sender("N1"),
         Box::new(|| 0),
     );
     let acks = Arc::new(Mutex::new(Vec::<Arc<[u8]>>::new()));
@@ -491,7 +491,7 @@ fn lost_first_owner_ack_replays_receipt_without_reapplying_control() {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok(())
         })])
-        .with_sender("FC"),
+        .with_sender("N1"),
         Box::new(move || interval),
     );
     let acks = Arc::new(Mutex::new(Vec::<Arc<[u8]>>::new()));
@@ -533,7 +533,7 @@ fn compressed_downgrade_refusal_keeps_parent_and_publishes_prepared_owner_before
     f.mode.store(0, Ordering::SeqCst);
     let payload: Arc<[u8]> = Arc::from([7u8; 512]);
     f.router
-        .tx(Packet::new(f.ty, &[f.ep], "GS", 1, payload.clone()).unwrap())
+        .tx(Packet::new(f.ty, &[f.ep], "N0", 1, payload.clone()).unwrap())
         .unwrap();
     let (index, mut owner) = {
         let st = f.router.state.lock();

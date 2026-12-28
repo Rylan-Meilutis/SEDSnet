@@ -11,7 +11,7 @@ fn partially_admitted_large_report_finishes_before_canonical_turns_resume() {
     let now = Arc::new(AtomicU64::new(0));
     let time = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || time.load(Ordering::SeqCst)),
     );
     let allowance = Arc::new(AtomicUsize::new(1));
@@ -33,10 +33,11 @@ fn partially_admitted_large_report_finishes_before_canonical_turns_resume() {
     router.clear_tx_queue();
     router.set_latest_value_side(Some(side)).unwrap();
     let schema_packet =
-        wire_format::unpack_packet(include_bytes!("../../../tests/captured-local-gs.bin")).unwrap();
+        wire_format::unpack_packet(include_bytes!("../../../tests/bootstrap-catalog-a.bin"))
+            .unwrap();
     let (ty, ep) = schema("LATEST_LARGE_MARKED_OWNER", crate::ReliableMode::None, 0);
     let original =
-        Packet::new_with_nonce(ty, &[ep], "FC", 0, 7, Arc::from(vec![0x55; 1024])).unwrap();
+        Packet::new_with_nonce(ty, &[ep], "N1", 0, 7, Arc::from(vec![0x55; 1024])).unwrap();
     router
         .emit_internal_tx(
             RouterTxItem::ToSide {
@@ -54,7 +55,7 @@ fn partially_admitted_large_report_finishes_before_canonical_turns_resume() {
     router.dispatch_tx_queue_with_timeout(0).unwrap();
     let receiver_time = now.clone();
     let receiver = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF"),
+        RouterConfig::new([]).with_sender("N5"),
         Box::new(move || receiver_time.load(Ordering::SeqCst)),
     );
     let input = receiver.add_side_packed_with_options("radio", |_| Ok(()), opts);
@@ -67,7 +68,7 @@ fn partially_admitted_large_report_finishes_before_canonical_turns_resume() {
         now.store(ms, Ordering::SeqCst);
         allowance.store(1, Ordering::SeqCst);
         router
-            .queue_latest_egress(side, None, &packet(ty, &[ep], "FC", ms, 16))
+            .queue_latest_egress(side, None, &packet(ty, &[ep], "N1", ms, 16))
             .unwrap();
         router.dispatch_tx_queue_with_timeout(0).unwrap();
         {
@@ -123,7 +124,7 @@ fn partially_admitted_large_report_finishes_before_canonical_turns_resume() {
 
 #[test]
 fn queued_dispatch_snapshot_cannot_pick_up_a_later_policy_generation() {
-    let router = Router::new_with_clock(RouterConfig::new([]).with_sender("GS"), Box::new(|| 0));
+    let router = Router::new_with_clock(RouterConfig::new([]).with_sender("N0"), Box::new(|| 0));
     let allowance = Arc::new(std::sync::atomic::AtomicUsize::new(1));
     let credit = allowance.clone();
     let side = router.add_side_packed("radio", move |_| {
@@ -139,7 +140,8 @@ fn queued_dispatch_snapshot_cannot_pick_up_a_later_policy_generation() {
     router.clear_tx_queue();
     router.set_latest_value_side(Some(side)).unwrap();
     let original =
-        wire_format::unpack_packet(include_bytes!("../../../tests/captured-local-gs.bin")).unwrap();
+        wire_format::unpack_packet(include_bytes!("../../../tests/bootstrap-catalog-a.bin"))
+            .unwrap();
     let work = {
         let mut st = router.state.lock();
         st.sides[side].as_mut().unwrap().opts =
@@ -195,7 +197,8 @@ fn egress_transition_and_service_sequence_exhaustion_fail_closed_without_owner_l
     assert_eq!(router.state.lock().latest_turn_credit, 0);
     assert_eq!(router.state.lock().latest_turn_phase, 0);
     let original =
-        wire_format::unpack_packet(include_bytes!("../../../tests/captured-local-gs.bin")).unwrap();
+        wire_format::unpack_packet(include_bytes!("../../../tests/bootstrap-catalog-a.bin"))
+            .unwrap();
     {
         let mut st = router.state.lock();
         st.sides[side].as_mut().unwrap().opts =
@@ -235,7 +238,7 @@ fn five_concurrent_catalogs_retain_all_owners_under_fresh_report_pressure() {
     let memory = crate::config::RuntimeMemoryConfig::new(1024 * 1024, 128, 4096, 1.5).unwrap();
     let router = Router::new_with_clock(
         RouterConfig::new([])
-            .with_sender("RF")
+            .with_sender("N5")
             .with_memory_config(memory)
             .unwrap(),
         Box::new(move || time.load(Ordering::SeqCst)),
@@ -282,7 +285,7 @@ fn five_concurrent_catalogs_retain_all_owners_under_fresh_report_pressure() {
     }
     let time = now.clone();
     let receiver = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || time.load(Ordering::SeqCst)),
     );
     let input = receiver.add_side_packed_with_options("finite-radio", |_| Ok(()), options);
@@ -295,7 +298,7 @@ fn five_concurrent_catalogs_retain_all_owners_under_fresh_report_pressure() {
         for &(ty, ep) in &flows {
             assert!(
                 router
-                    .queue_latest_egress(side, None, &packet(ty, &[ep], "FC", ms, 16))
+                    .queue_latest_egress(side, None, &packet(ty, &[ep], "N1", ms, 16))
                     .unwrap()
             );
         }
@@ -364,7 +367,7 @@ fn late_fragmented_fresh_report_survives_four_existing_catalog_prefixes() {
     let memory = crate::config::RuntimeMemoryConfig::new(1024 * 1024, 128, 4096, 1.5).unwrap();
     let router = Router::new_with_clock(
         RouterConfig::new([])
-            .with_sender("RF")
+            .with_sender("N5")
             .with_memory_config(memory)
             .unwrap(),
         Box::new(move || time.load(Ordering::SeqCst)),
@@ -459,7 +462,7 @@ fn late_fragmented_fresh_report_survives_four_existing_catalog_prefixes() {
     let original = Packet::new_with_nonce(
         ty,
         &[ep],
-        "FC",
+        "N1",
         now.load(Ordering::SeqCst),
         7,
         Arc::from(vec![0x55; 1024]),
@@ -472,7 +475,7 @@ fn late_fragmented_fresh_report_survives_four_existing_catalog_prefixes() {
     );
     let time = now.clone();
     let receiver = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || time.load(Ordering::SeqCst)),
     );
     let input = receiver.add_side_packed_with_options("finite-radio", |_| Ok(()), options);

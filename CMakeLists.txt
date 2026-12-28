@@ -69,7 +69,7 @@ option(SEDSNET_BATCH_DELTA "Router-owned delta batching per side (lz-lite outer 
 option(SEDSNET_BATCH_ZSTD "Delta batching with the zstd outer codec too (implies SEDSNET_BATCH_DELTA)" OFF)
 option(SEDSNET_ZSTD_WORKSPACE "zstd contexts from SEDSnet's allocator, sized by seds_init_zstd_workspace" OFF)
 option(SEDSNET_FEC "Embedded: build packet FEC (Reed-Solomon repairs; host builds always have it)" OFF)
-option(SEDSNET_FEC_XOR "Build packet FEC limited to one XOR repair per block (smaller; RF boards)" OFF)
+option(SEDSNET_FEC_XOR "Build packet FEC limited to one XOR repair per block (smaller; radio-relay boards)" OFF)
 option(SEDSNET_FEC_DECODE_XOR
     "Embedded: receive-only packet FEC (rebuild one lost frame per block, never send; smallest)"
     OFF)

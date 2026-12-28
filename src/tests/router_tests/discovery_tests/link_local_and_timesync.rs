@@ -634,7 +634,7 @@ fn timesync_announcements_propagate_away_from_the_source() {
         Ok(())
     });
 
-    let announce = crate::timesync::build_timesync_announce_with_sender("RF", 1, 1_000).unwrap();
+    let announce = crate::timesync::build_timesync_announce_with_sender("N5", 1, 1_000).unwrap();
     relay.rx_from_side(&announce, side_a).unwrap();
 
     assert!(seen_a.lock().unwrap().is_empty());

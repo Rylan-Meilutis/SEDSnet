@@ -3,41 +3,41 @@
 use super::*;
 
 #[test]
-fn discovered_endpoint_routes_reliably_back_across_a_two_sided_gateway() {
+fn discovered_endpoint_routes_reliably_back_across_a_two_sided_hub() {
     ensure_topology_test_schema();
     let reliable_ty = ensure_reliable_overlap_test_schema();
-    let gs_endpoint = DataEndpoint::named("GROUND_STATION");
+    let n0_endpoint = DataEndpoint::named("GROUND_STATION");
     let delivered: Arc<Mutex<Vec<Packet>>> = Arc::new(Mutex::new(Vec::new()));
     let delivered_c = delivered.clone();
 
-    let gs = Arc::new(Router::new_with_clock(
+    let n0 = Arc::new(Router::new_with_clock(
         RouterConfig::new(vec![EndpointHandler::new_packet_handler(
-            gs_endpoint,
+            n0_endpoint,
             move |pkt| {
                 delivered_c.lock().unwrap().push(pkt.clone());
                 Ok(())
             },
         )])
-        .with_sender("GS"),
+        .with_sender("N0"),
         zero_clock(),
     ));
-    // Gateway also owns this schema endpoint locally. The frozen
+    // Hub also owns this schema endpoint locally. The frozen
     // destination contract must still identify it as an intermediate
-    // hop and continue toward GroundStation.
-    let gateway = Arc::new(Router::new_with_clock(
-        RouterConfig::new([EndpointHandler::new_packet_handler(gs_endpoint, |_| Ok(()))])
+    // hop and continue toward BaseStation.
+    let hub = Arc::new(Router::new_with_clock(
+        RouterConfig::new([EndpointHandler::new_packet_handler(n0_endpoint, |_| Ok(()))])
             .with_sender("GW"),
         zero_clock(),
     ));
     let valve = Arc::new(Router::new_with_clock(
-        RouterConfig::default().with_sender("VB"),
+        RouterConfig::default().with_sender("N2"),
         zero_clock(),
     ));
 
-    let gs_from_gateway = Arc::new(Mutex::new(None));
-    let gateway_from_gs = Arc::new(Mutex::new(None));
-    let gateway_from_valve = Arc::new(Mutex::new(None));
-    let valve_from_gateway = Arc::new(Mutex::new(None));
+    let n0_from_hub = Arc::new(Mutex::new(None));
+    let hub_from_n0 = Arc::new(Mutex::new(None));
+    let hub_from_valve = Arc::new(Mutex::new(None));
+    let valve_from_hub = Arc::new(Mutex::new(None));
     let opts = RouterSideOptions {
         reliable_enabled: true,
         ..RouterSideOptions::default()
@@ -47,78 +47,78 @@ fn discovered_endpoint_routes_reliably_back_across_a_two_sided_gateway() {
         ..RouterSideOptions::default()
     };
 
-    let gateway_c = gateway.clone();
-    let gateway_from_gs_c = gateway_from_gs.clone();
-    let gs_side = gs.add_side_packed_with_options(
-        "GS_TO_GW",
+    let hub_c = hub.clone();
+    let hub_from_n0_c = hub_from_n0.clone();
+    let n0_side = n0.add_side_packed_with_options(
+        "N0_TO_GW",
         move |bytes| {
-            if let Some(side) = *gateway_from_gs_c.lock().unwrap() {
-                gateway_c.rx_packed_from_side(bytes, side)?;
+            if let Some(side) = *hub_from_n0_c.lock().unwrap() {
+                hub_c.rx_packed_from_side(bytes, side)?;
             }
             Ok(())
         },
         opts.clone(),
     );
-    let gs_c = gs.clone();
-    let gs_from_gateway_c = gs_from_gateway.clone();
-    let gateway_uplink = gateway.add_side_packed_with_options(
-        "GW_TO_GS",
+    let n0_c = n0.clone();
+    let n0_from_hub_c = n0_from_hub.clone();
+    let hub_uplink = hub.add_side_packed_with_options(
+        "GW_TO_N0",
         move |bytes| {
-            if let Some(side) = *gs_from_gateway_c.lock().unwrap() {
-                gs_c.rx_packed_from_side(bytes, side)?;
+            if let Some(side) = *n0_from_hub_c.lock().unwrap() {
+                n0_c.rx_packed_from_side(bytes, side)?;
             }
             Ok(())
         },
         best_effort_opts,
     );
-    *gs_from_gateway.lock().unwrap() = Some(gs_side);
-    *gateway_from_gs.lock().unwrap() = Some(gateway_uplink);
+    *n0_from_hub.lock().unwrap() = Some(n0_side);
+    *hub_from_n0.lock().unwrap() = Some(hub_uplink);
 
     let valve_c = valve.clone();
-    let valve_from_gateway_c = valve_from_gateway.clone();
-    let gateway_downlink = gateway.add_side_packed_with_options(
-        "GW_TO_VB",
+    let valve_from_hub_c = valve_from_hub.clone();
+    let hub_downlink = hub.add_side_packed_with_options(
+        "GW_TO_N2",
         move |bytes| {
-            if let Some(side) = *valve_from_gateway_c.lock().unwrap() {
+            if let Some(side) = *valve_from_hub_c.lock().unwrap() {
                 valve_c.rx_packed_from_side(bytes, side)?;
             }
             Ok(())
         },
         opts.clone(),
     );
-    let gateway_c = gateway.clone();
-    let gateway_from_valve_c = gateway_from_valve.clone();
+    let hub_c = hub.clone();
+    let hub_from_valve_c = hub_from_valve.clone();
     let valve_side = valve.add_side_packed_with_options(
-        "VB_TO_GW",
+        "N2_TO_GW",
         move |bytes| {
-            if let Some(side) = *gateway_from_valve_c.lock().unwrap() {
-                gateway_c.rx_packed_from_side(bytes, side)?;
+            if let Some(side) = *hub_from_valve_c.lock().unwrap() {
+                hub_c.rx_packed_from_side(bytes, side)?;
             }
             Ok(())
         },
         opts,
     );
-    *valve_from_gateway.lock().unwrap() = Some(valve_side);
-    *gateway_from_valve.lock().unwrap() = Some(gateway_downlink);
+    *valve_from_hub.lock().unwrap() = Some(valve_side);
+    *hub_from_valve.lock().unwrap() = Some(hub_downlink);
 
-    gs.announce_discovery().unwrap();
-    gateway.announce_discovery().unwrap();
+    n0.announce_discovery().unwrap();
+    hub.announce_discovery().unwrap();
     valve.announce_discovery().unwrap();
-    pump_routers(&[gs.as_ref(), gateway.as_ref(), valve.as_ref()], 24);
+    pump_routers(&[n0.as_ref(), hub.as_ref(), valve.as_ref()], 24);
 
     let valve_topology = valve.export_topology();
     assert!(
         valve_topology
             .routes
             .iter()
-            .any(|route| { route.reachable_endpoints.contains(&gs_endpoint) }),
-        "Valve must discover the GroundStation endpoint through Gateway"
+            .any(|route| { route.reachable_endpoints.contains(&n0_endpoint) }),
+        "Valve must discover the BaseStation endpoint through Hub"
     );
 
     valve
-        .tx(Packet::from_f32_slice(reliable_ty, &[1.0], &[gs_endpoint], 10).unwrap())
+        .tx(Packet::from_f32_slice(reliable_ty, &[1.0], &[n0_endpoint], 10).unwrap())
         .unwrap();
-    pump_routers(&[valve.as_ref(), gateway.as_ref(), gs.as_ref()], 24);
+    pump_routers(&[valve.as_ref(), hub.as_ref(), n0.as_ref()], 24);
     assert_eq!(delivered.lock().unwrap().len(), 1);
 }
 
@@ -132,20 +132,20 @@ fn managed_variable_reaches_every_owner_behind_a_two_sided_router() {
     // ownership is advertised independently through discovery.  No
     // board registers this endpoint as a normal packet handler.
     let endpoint = DataEndpoint::named("SD_CARD");
-    let gs = Arc::new(Router::new_with_clock(
-        RouterConfig::default().with_sender("GS"),
+    let n0 = Arc::new(Router::new_with_clock(
+        RouterConfig::default().with_sender("N0"),
         zero_clock(),
     ));
-    let rf = Arc::new(Router::new_with_clock(
-        RouterConfig::default().with_sender("RF"),
+    let n5 = Arc::new(Router::new_with_clock(
+        RouterConfig::default().with_sender("N5"),
         zero_clock(),
     ));
     let power = Arc::new(Router::new_with_clock(
-        RouterConfig::default().with_sender("PB"),
+        RouterConfig::default().with_sender("N4"),
         zero_clock(),
     ));
     let flight = Arc::new(Router::new_with_clock(
-        RouterConfig::default().with_sender("FC"),
+        RouterConfig::default().with_sender("N1"),
         zero_clock(),
     ));
 
@@ -163,13 +163,13 @@ fn managed_variable_reaches_every_owner_behind_a_two_sided_router() {
             .unwrap();
         values
     };
-    let rf_values = observed(&rf);
+    let n5_values = observed(&n5);
     let power_values = observed(&power);
     let flight_values = observed(&flight);
-    gs.enable_network_variable(ty, NetworkVariablePermissions::READ_WRITE)
+    n0.enable_network_variable(ty, NetworkVariablePermissions::READ_WRITE)
         .unwrap();
     assert!(
-        !rf.export_topology()
+        !n5.export_topology()
             .advertised_endpoints
             .contains(&endpoint),
         "managed-variable metadata endpoints must not become local endpoint claims",
@@ -183,15 +183,15 @@ fn managed_variable_reaches_every_owner_behind_a_two_sided_router() {
         reliable_enabled: false,
         ..RouterSideOptions::default()
     };
-    let gs_c = gs.clone();
-    rf.add_side_packed_with_options(
+    let n0_c = n0.clone();
+    n5.add_side_packed_with_options(
         "radio",
-        move |bytes| gs_c.rx_packed_from_side(bytes, 0),
+        move |bytes| n0_c.rx_packed_from_side(bytes, 0),
         reliable.clone(),
     );
     let power_c = power.clone();
     let flight_c = flight.clone();
-    rf.add_side_packed_with_options(
+    n5.add_side_packed_with_options(
         "can",
         move |bytes| {
             power_c.rx_packed_from_side(bytes, 0)?;
@@ -199,65 +199,65 @@ fn managed_variable_reaches_every_owner_behind_a_two_sided_router() {
         },
         best_effort.clone(),
     );
-    let rf_c = rf.clone();
-    let _gs_radio = gs.add_side_packed_with_options(
+    let n5_c = n5.clone();
+    let _n0_radio = n0.add_side_packed_with_options(
         "radio",
-        move |bytes| rf_c.rx_packed_from_side(bytes, 0),
+        move |bytes| n5_c.rx_packed_from_side(bytes, 0),
         reliable,
     );
-    let rf_c = rf.clone();
+    let n5_c = n5.clone();
     let flight_c = flight.clone();
     power.add_side_packed_with_options(
         "can",
         move |bytes| {
-            rf_c.rx_packed_from_side(bytes, 1)?;
+            n5_c.rx_packed_from_side(bytes, 1)?;
             flight_c.rx_packed_from_side(bytes, 0)
         },
         best_effort.clone(),
     );
-    let rf_c = rf.clone();
+    let n5_c = n5.clone();
     let power_c = power.clone();
     flight.add_side_packed_with_options(
         "can",
         move |bytes| {
-            rf_c.rx_packed_from_side(bytes, 1)?;
+            n5_c.rx_packed_from_side(bytes, 1)?;
             power_c.rx_packed_from_side(bytes, 0)
         },
         best_effort,
     );
 
-    for router in [&gs, &rf, &power, &flight] {
+    for router in [&n0, &n5, &power, &flight] {
         router.announce_discovery().unwrap();
     }
     pump_routers(
-        &[gs.as_ref(), rf.as_ref(), power.as_ref(), flight.as_ref()],
+        &[n0.as_ref(), n5.as_ref(), power.as_ref(), flight.as_ref()],
         96,
     );
-    // RF has now learned the two CAN-side owners; publish its
+    // N5 has now learned the two CAN-side owners; publish its
     // aggregate split-horizon snapshot back across the radio side.
-    rf.announce_discovery().unwrap();
+    n5.announce_discovery().unwrap();
     pump_routers(
-        &[gs.as_ref(), rf.as_ref(), power.as_ref(), flight.as_ref()],
+        &[n0.as_ref(), n5.as_ref(), power.as_ref(), flight.as_ref()],
         96,
     );
     // Managed-variable subscriptions advertise their type-specific ownership without a
     // conventional endpoint callback. Discovery must identify all three replicas without
     // turning the message's delivery endpoints into false local endpoint claims.
-    // Queue a complete control burst before servicing any router. Real GroundStation
+    // Queue a complete control burst before servicing any router. Real BaseStation
     // startup publishes several managed variables together; serializing each publish
     // behind its ACKs hid packet-id/return-route bugs under concurrent traffic.
     for (index, value) in [1.0_f32, 0.0, 1.0].into_iter().enumerate() {
         let packet = Packet::from_f32_slice(ty, &[value], &[endpoint], 100 + index as u64)
             .unwrap()
             .with_nonce(index as u16 + 1);
-        gs.set_network_variable(packet).unwrap();
+        n0.set_network_variable(packet).unwrap();
     }
     pump_routers(
-        &[gs.as_ref(), rf.as_ref(), power.as_ref(), flight.as_ref()],
+        &[n0.as_ref(), n5.as_ref(), power.as_ref(), flight.as_ref()],
         256,
     );
     assert_eq!(
-        gs.export_runtime_stats()
+        n0.export_runtime_stats()
             .reliable
             .end_to_end_pending_destination_count,
         0,
@@ -265,7 +265,7 @@ fn managed_variable_reaches_every_owner_behind_a_two_sided_router() {
     );
 
     let expected = vec![1.0_f32, 0.0, 1.0];
-    assert_eq!(*rf_values.lock().unwrap(), expected);
+    assert_eq!(*n5_values.lock().unwrap(), expected);
     assert_eq!(*power_values.lock().unwrap(), expected);
     assert_eq!(*flight_values.lock().unwrap(), expected);
 }
@@ -275,9 +275,9 @@ fn address_summary_does_not_replace_detailed_endpoint_ownership() {
     ensure_topology_test_schema();
     let endpoint = DataEndpoint::named("SD_CARD");
     let router = Router::new_with_clock(RouterConfig::default(), zero_clock());
-    let side = router.add_side_packet("gateway-link", |_| Ok(()));
+    let side = router.add_side_packet("hub-link", |_| Ok(()));
     let summary = crate::discovery::AddressAdvertisement {
-        hostname: "GB".into(),
+        hostname: "N8".into(),
         address: 42,
         requested_address: 0,
         mode: crate::discovery::ADDRESS_MODE_DYNAMIC,
@@ -296,7 +296,7 @@ fn address_summary_does_not_replace_detailed_endpoint_ownership() {
             max_side_transport_templates: 0,
         },
     };
-    let address = crate::discovery::build_discovery_address("GB", 2, &summary).unwrap();
+    let address = crate::discovery::build_discovery_address("N8", 2, &summary).unwrap();
     router.rx_from_side(&address, side).unwrap();
 
     let summarized_route = &router.export_topology().routes[0];
@@ -307,20 +307,20 @@ fn address_summary_does_not_replace_detailed_endpoint_ownership() {
     );
 
     let topology = build_discovery_topology(
-        "GB",
+        "N8",
         3,
         &[
             TopologyBoardNode {
-                sender_id: "GB".into(),
+                sender_id: "N8".into(),
                 reachable_endpoints: vec![],
                 reachable_timesync_sources: vec![],
-                connections: vec!["GS".into()],
+                connections: vec!["N0".into()],
             },
             TopologyBoardNode {
-                sender_id: "GS".into(),
+                sender_id: "N0".into(),
                 reachable_endpoints: vec![endpoint],
                 reachable_timesync_sources: vec![],
-                connections: vec!["GB".into()],
+                connections: vec!["N8".into()],
             },
         ],
     )
@@ -328,18 +328,18 @@ fn address_summary_does_not_replace_detailed_endpoint_ownership() {
     router.rx_from_side(&topology, side).unwrap();
 
     let route = &router.export_topology().routes[0].announcers[0];
-    let gateway = route
+    let hub = route
         .routers
         .iter()
-        .find(|board| board.sender_id == "GB")
-        .expect("gateway topology node");
-    let groundstation = route
+        .find(|board| board.sender_id == "N8")
+        .expect("hub topology node");
+    let base = route
         .routers
         .iter()
-        .find(|board| board.sender_id == "GS")
-        .expect("groundstation topology node");
-    assert!(gateway.reachable_endpoints.is_empty());
-    assert_eq!(groundstation.reachable_endpoints, vec![endpoint]);
+        .find(|board| board.sender_id == "N0")
+        .expect("base topology node");
+    assert!(hub.reachable_endpoints.is_empty());
+    assert_eq!(base.reachable_endpoints, vec![endpoint]);
 }
 
 #[test]
@@ -347,15 +347,15 @@ fn minimal_discovery_ping_preserves_ownership_until_explicit_withdrawal() {
     ensure_topology_test_schema();
     let endpoint = DataEndpoint::named("RADIO");
     let router = Router::new_with_clock(RouterConfig::default(), zero_clock());
-    let side = router.add_side_packet("gs", |_| Ok(()));
+    let side = router.add_side_packet("n0", |_| Ok(()));
     let relay = Relay::new(zero_clock());
-    let relay_side = relay.add_side_packet("gs", |_| Ok(()));
+    let relay_side = relay.add_side_packet("n0", |_| Ok(()));
     for endpoints in [vec![endpoint], vec![]] {
         let topology = build_discovery_topology(
-            "GS",
+            "N0",
             1,
             &[TopologyBoardNode {
-                sender_id: "GS".into(),
+                sender_id: "N0".into(),
                 reachable_endpoints: endpoints.clone(),
                 reachable_timesync_sources: vec![],
                 connections: vec![],
@@ -364,7 +364,7 @@ fn minimal_discovery_ping_preserves_ownership_until_explicit_withdrawal() {
         .unwrap();
         router.rx_from_side(&topology, side).unwrap();
         relay.rx_from_side(relay_side, topology).unwrap();
-        let ping = build_discovery_announce("GS", 2, &[]).unwrap();
+        let ping = build_discovery_announce("N0", 2, &[]).unwrap();
         router.rx_from_side(&ping, side).unwrap();
         relay.rx_from_side(relay_side, ping).unwrap();
         relay.process_all_queues().unwrap();
@@ -372,7 +372,7 @@ fn minimal_discovery_ping_preserves_ownership_until_explicit_withdrawal() {
             let board = snapshot.routes[0].announcers[0]
                 .routers
                 .iter()
-                .find(|board| board.sender_id == "GS")
+                .find(|board| board.sender_id == "N0")
                 .unwrap();
             assert_eq!(
                 board.reachable_endpoints, endpoints,

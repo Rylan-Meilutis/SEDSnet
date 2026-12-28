@@ -76,7 +76,7 @@ fn model_profile(period: u64, latest_enabled: bool, data_start: u64) -> serde_js
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let physical = Arc::new(Mutex::new(Physical::default()));
@@ -99,7 +99,7 @@ fn model_profile(period: u64, latest_enabled: bool, data_start: u64) -> serde_js
     let fill = router.add_side_packed("fill-source", |_| Ok(()));
     // Configure shared-bus dictionary context before measurement, while the callback
     // refuses ALL output. No accepted physical bytes are cleared by this setup.
-    for sender in ["RF", "PB", "FC"] {
+    for sender in ["N5", "N4", "N1"] {
         let announce =
             discovery::build_discovery_announce(sender, 0, &[DataEndpoint::TelemetryError])
                 .unwrap();
@@ -117,16 +117,16 @@ fn model_profile(period: u64, latest_enabled: bool, data_start: u64) -> serde_js
     #[cfg(not(feature = "latest-value-egress"))]
     assert!(!latest_enabled);
     armed.store(true, Ordering::SeqCst);
-    let gs_raw = &include_bytes!("captured-local-gs.bin")[..];
-    let gw_raw = &include_bytes!("gateway-catalog-original.bin")[..];
-    let gs = wire_format::unpack_packet(gs_raw).unwrap();
+    let n0_raw = &include_bytes!("bootstrap-catalog-a.bin")[..];
+    let gw_raw = &include_bytes!("bootstrap-catalog-b.bin")[..];
+    let n0 = wire_format::unpack_packet(n0_raw).unwrap();
     let gw = wire_format::unpack_packet(gw_raw).unwrap();
-    assert_eq!(gs.packet_id(), 5077784926204178393);
-    assert_eq!(gw.packet_id(), 17396325380979447247);
-    assert_eq!(wire_format::pack_packet(&gs).as_ref(), gs_raw);
+    assert_eq!(n0.packet_id(), 14815121467115551204);
+    assert_eq!(gw.packet_id(), 10408878000218680853);
+    assert_eq!(wire_format::pack_packet(&n0).as_ref(), n0_raw);
     assert_eq!(wire_format::pack_packet(&gw).as_ref(), gw_raw);
     let expected = [
-        (gs.packet_id(), gs_raw.to_vec()),
+        (n0.packet_id(), n0_raw.to_vec()),
         (gw.packet_id(), gw_raw.to_vec()),
     ];
     let flows = [
@@ -157,7 +157,7 @@ fn model_profile(period: u64, latest_enabled: bool, data_start: u64) -> serde_js
                     RouterTxItem::ToSide {
                         src: None,
                         dst: side,
-                        data: RouterItem::Packet(gs.clone()),
+                        data: RouterItem::Packet(n0.clone()),
                     },
                     true,
                     true,
@@ -178,7 +178,7 @@ fn model_profile(period: u64, latest_enabled: bool, data_start: u64) -> serde_js
                 .unwrap();
         }
         if ms % 1000 == 0 {
-            for sender in ["RF", "PB", "FC"] {
+            for sender in ["N5", "N4", "N1"] {
                 let a = discovery::build_discovery_announce(sender, ms, &[]).unwrap();
                 router.refresh_known_discovery_liveness(&a, side).unwrap();
             }
@@ -187,7 +187,7 @@ fn model_profile(period: u64, latest_enabled: bool, data_start: u64) -> serde_js
             for (i, &(ty, ep)) in flows.iter().enumerate() {
                 source_offers[i] += 1;
                 let packet =
-                    Packet::new(ty, &[ep], "FC", ms, Arc::from(vec![i as u8; [12, 24][i]]))
+                    Packet::new(ty, &[ep], "N1", ms, Arc::from(vec![i as u8; [12, 24][i]]))
                         .unwrap();
                 if latest_enabled {
                     #[cfg(feature = "latest-value-egress")]
@@ -211,7 +211,7 @@ fn model_profile(period: u64, latest_enabled: bool, data_start: u64) -> serde_js
         }
         if ms % 2000 == 0 {
             let packet =
-                Packet::new(command.0, &[command.1], "GS", ms, Arc::from(vec![1u8])).unwrap();
+                Packet::new(command.0, &[command.1], "N0", ms, Arc::from(vec![1u8])).unwrap();
             control_offers.push((ms, packet.packet_id()));
             router
                 .emit_internal_tx(

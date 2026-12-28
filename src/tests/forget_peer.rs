@@ -3,7 +3,7 @@ use super::*;
 /// Frames in flight: (destination, side, bytes).
 type Air = Arc<std::sync::Mutex<Vec<(Arc<Router>, RouterSideId, Vec<u8>)>>>;
 
-/// An application that has decided a peer is out of range (an RRLS that took
+/// An application that has decided a peer is out of range (an N7 that took
 /// over from a primary it can no longer hear) retires it at once: a frame
 /// owed to it and to a reachable owner completes on the reachable owner's
 /// receipt, and one owed only to it completes now, instead of both waiting
@@ -21,13 +21,13 @@ fn forgetting_a_peer_retires_it_from_pending_frames() {
         16,
     )
     .unwrap();
-    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("RRLS"), Box::new(|| 1000));
+    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("N7"), Box::new(|| 1000));
     let radio = node.add_side_packed("radio", |_| Ok(()));
     node.clear_queues();
-    let (rf, gs) = (Router::sender_hash("RF"), Router::sender_hash("GS"));
+    let (n5, n0) = (Router::sender_hash("N5"), Router::sender_hash("N0"));
     let frame = |timestamp: u64, owners: &[u64]| {
         let packet =
-            Packet::new(ty, &[endpoint], "RRLS", timestamp, Arc::<[u8]>::from([1u8])).unwrap();
+            Packet::new(ty, &[endpoint], "N7", timestamp, Arc::<[u8]>::from([1u8])).unwrap();
         let item = RouterItem::Packed(crate::shared_bytes::convert(wire_format::pack_packet(
             &packet,
         )));
@@ -44,11 +44,11 @@ fn forgetting_a_peer_retires_it_from_pending_frames() {
         .unwrap();
         id
     };
-    let both = frame(1, &[rf, gs]);
-    let gs_only = frame(2, &[gs]);
-    let rf_only = frame(3, &[rf]);
+    let both = frame(1, &[n5, n0]);
+    let n0_only = frame(2, &[n0]);
+    let n5_only = frame(3, &[n5]);
 
-    assert_eq!(node.forget_peer("GS").unwrap(), 2);
+    assert_eq!(node.forget_peer("N0").unwrap(), 2);
     {
         let st = node.state.lock();
         assert_eq!(
@@ -57,15 +57,15 @@ fn forgetting_a_peer_retires_it_from_pending_frames() {
                 .keys()
                 .copied()
                 .collect::<Vec<_>>(),
-            vec![rf],
+            vec![n5],
             "still owed to the reachable owner"
         );
         assert!(
-            !st.end_to_end_reliable_tx.contains_key(&gs_only),
+            !st.end_to_end_reliable_tx.contains_key(&n0_only),
             "owed to no one else: complete"
         );
         assert_eq!(
-            st.end_to_end_reliable_tx[&rf_only]
+            st.end_to_end_reliable_tx[&n5_only]
                 .pending_destinations
                 .len(),
             1,
@@ -75,12 +75,12 @@ fn forgetting_a_peer_retires_it_from_pending_frames() {
     let receipt = Packet::new_with_wire_contract(
         DataType::ReliableAck,
         message_meta(DataType::ReliableAck).endpoints_ref(),
-        "E2EACK:RF",
+        "E2EACK:N5",
         2,
         3,
         Arc::<[u8]>::from(both.to_le_bytes()),
         None,
-        Arc::from([rf, Router::sender_hash("RRLS")]),
+        Arc::from([n5, Router::sender_hash("N7")]),
     )
     .unwrap();
     node.handle_internal_reliable_packet(&receipt, Some(radio), true)
@@ -89,7 +89,7 @@ fn forgetting_a_peer_retires_it_from_pending_frames() {
         !node.state.lock().end_to_end_reliable_tx.contains_key(&both),
         "the reachable owner's receipt completes it"
     );
-    assert_eq!(node.forget_peer("GS").unwrap(), 0, "nothing left to retire");
+    assert_eq!(node.forget_peer("N0").unwrap(), 0, "nothing left to retire");
 }
 
 /// Forgetting a peer never completes an ABORT or another urgent frame (as
@@ -130,13 +130,13 @@ fn forgetting_a_peer_never_completes_an_abort_or_urgent_frame() {
     .unwrap();
     let urgent = register("FORGET_PEER_URGENT");
     assert!(crate::set_type_scheduling_class(urgent, -1));
-    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("RRLS"), Box::new(|| 1000));
+    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("N7"), Box::new(|| 1000));
     let radio = node.add_side_packed("radio", |_| Ok(()));
     node.clear_queues();
-    let (rf, gs) = (Router::sender_hash("RF"), Router::sender_hash("GS"));
+    let (n5, n0) = (Router::sender_hash("N5"), Router::sender_hash("N0"));
     let frame = |ty: DataType, timestamp: u64, owners: &[u64]| {
         let ep = if ty == abort { abort_ep } else { endpoint };
-        let packet = Packet::new(ty, &[ep], "RRLS", timestamp, Arc::<[u8]>::from(*b"K")).unwrap();
+        let packet = Packet::new(ty, &[ep], "N7", timestamp, Arc::<[u8]>::from(*b"K")).unwrap();
         let item = RouterItem::Packed(crate::shared_bytes::convert(wire_format::pack_packet(
             &packet,
         )));
@@ -153,26 +153,26 @@ fn forgetting_a_peer_never_completes_an_abort_or_urgent_frame() {
         .unwrap();
         id
     };
-    let abort_gs_only = frame(abort, 1, &[gs]);
-    let urgent_gs_only = frame(urgent, 2, &[gs]);
-    let abort_both = frame(abort, 3, &[rf, gs]);
+    let abort_n0_only = frame(abort, 1, &[n0]);
+    let urgent_n0_only = frame(urgent, 2, &[n0]);
+    let abort_both = frame(abort, 3, &[n5, n0]);
     assert_eq!(
-        node.forget_peer("GS").unwrap(),
+        node.forget_peer("N0").unwrap(),
         1,
         "only the frame a reachable owner still owes"
     );
     let st = node.state.lock();
     assert_eq!(
-        st.end_to_end_reliable_tx[&abort_gs_only]
+        st.end_to_end_reliable_tx[&abort_n0_only]
             .pending_destinations
             .keys()
             .copied()
             .collect::<Vec<_>>(),
-        vec![gs],
+        vec![n0],
         "an ABORT owed to no one else is never completed by forget_peer"
     );
     assert!(
-        st.end_to_end_reliable_tx.contains_key(&urgent_gs_only),
+        st.end_to_end_reliable_tx.contains_key(&urgent_n0_only),
         "nor an urgent frame"
     );
     assert_eq!(
@@ -181,7 +181,7 @@ fn forgetting_a_peer_never_completes_an_abort_or_urgent_frame() {
             .keys()
             .copied()
             .collect::<Vec<_>>(),
-        vec![rf],
+        vec![n5],
         "an ABORT still owed to a reachable owner waits for its receipt"
     );
     drop(st);
@@ -189,8 +189,8 @@ fn forgetting_a_peer_never_completes_an_abort_or_urgent_frame() {
 }
 
 /// A station that went silent (its discovery leave lost): an Unordered
-/// frame the GS acknowledged but the RRLS never did completes for the GS when
-/// its retries run out, and the RRLS is retired from the other Unordered
+/// frame the N0 acknowledged but the N7 never did completes for the N0 when
+/// its retries run out, and the N7 is retired from the other Unordered
 /// frames still pending. It stays owed every Ordered frame (the application
 /// re-sends from an Ordered exhaustion and its owners) and every ABORT.
 #[test]
@@ -229,14 +229,14 @@ fn an_owner_that_missed_every_retry_is_retired_not_the_stream() {
     let now = Arc::new(core::sync::atomic::AtomicU64::new(1_000));
     let clock = now.clone();
     let node = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF"),
+        RouterConfig::new([]).with_sender("N5"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let radio = node.add_side_packed("radio", |_| Ok(()));
     node.clear_queues();
-    let (gs, rr) = (Router::sender_hash("GS"), Router::sender_hash("RRLS"));
+    let (n0, rr) = (Router::sender_hash("N0"), Router::sender_hash("N7"));
     let frame = |ty: DataType, ep: DataEndpoint, timestamp: u64, owners: &[u64]| {
-        let packet = Packet::new(ty, &[ep], "RF", timestamp, Arc::<[u8]>::from(*b"K")).unwrap();
+        let packet = Packet::new(ty, &[ep], "N5", timestamp, Arc::<[u8]>::from(*b"K")).unwrap();
         let item = node
             .attach_wire_contract_to_item(RouterItem::Packet(packet), owners)
             .unwrap();
@@ -253,25 +253,25 @@ fn an_owner_that_missed_every_retry_is_retired_not_the_stream() {
         .unwrap();
         id
     };
-    let head = frame(ty, endpoint, 1, &[gs, rr]);
-    // The GS acknowledges the head; the RRLS never answers.
+    let head = frame(ty, endpoint, 1, &[n0, rr]);
+    // The N0 acknowledges the head; the N7 never answers.
     node.state
         .lock()
         .end_to_end_reliable_tx
         .get_mut(&head)
         .unwrap()
         .pending_destinations
-        .remove(&gs);
+        .remove(&n0);
     let span = runtime_reliable_retransmit_ms() * (u64::from(runtime_reliable_max_retries()) + 2);
     let (mut later, mut ordered_rr, mut abort_rr) = (None, None, None);
     let mut elapsed = 0;
     while node.state.lock().end_to_end_reliable_tx.contains_key(&head) && elapsed < 2 * span {
         if later.is_none() && elapsed >= span / 2 {
             // Sent while the head still retries: another Unordered frame, an
-            // Ordered one and an ABORT, each also owed to the RRLS.
-            later = Some(frame(ty, endpoint, 2, &[gs, rr]));
-            ordered_rr = Some(frame(ordered, endpoint, 3, &[gs, rr]));
-            abort_rr = Some(frame(abort, abort_ep, 4, &[gs, rr]));
+            // Ordered one and an ABORT, each also owed to the N7.
+            later = Some(frame(ty, endpoint, 2, &[n0, rr]));
+            ordered_rr = Some(frame(ordered, endpoint, 3, &[n0, rr]));
+            abort_rr = Some(frame(abort, abort_ep, 4, &[n0, rr]));
         }
         now.fetch_add(10, Ordering::SeqCst);
         elapsed += 10;
@@ -280,7 +280,7 @@ fn an_owner_that_missed_every_retry_is_retired_not_the_stream() {
     let st = node.state.lock();
     assert!(
         !st.end_to_end_reliable_tx.contains_key(&head),
-        "the head completed for the GS"
+        "the head completed for the N0"
     );
     let owners = |id: u64| {
         st.end_to_end_reliable_tx[&id]
@@ -291,10 +291,10 @@ fn an_owner_that_missed_every_retry_is_retired_not_the_stream() {
     };
     assert_eq!(
         owners(later.unwrap()),
-        vec![gs],
-        "the silent RRLS is retired from the other Unordered frames"
+        vec![n0],
+        "the silent N7 is retired from the other Unordered frames"
     );
-    let mut both = vec![gs, rr];
+    let mut both = vec![n0, rr];
     both.sort_unstable();
     assert_eq!(
         owners(ordered_rr.unwrap()),
@@ -307,7 +307,7 @@ fn an_owner_that_missed_every_retry_is_retired_not_the_stream() {
         "an ABORT keeps every owner"
     );
     drop(st);
-    // Counted with the exhaustion counters: the RRLS retired from the head
+    // Counted with the exhaustion counters: the N7 retired from the head
     // and the later Unordered frame, the head completed only after it.
     let counts = node.export_runtime_stats().reliable.exhausted;
     assert_eq!(
@@ -323,10 +323,10 @@ fn an_owner_that_missed_every_retry_is_retired_not_the_stream() {
     );
 }
 
-/// RRLS and GS share a radio bus with RF, which relays onto a CAN side where
-/// FC is. After the GS is cut and the RRLS forgets it (its takeover), a
-/// reliable frame from the RRLS to an FC endpoint must still reach FC through
-/// RF and FC's receipt must complete it at the RRLS.
+/// N7 and N0 share a radio bus with N5, which relays onto a CAN side where
+/// N1 is. After the N0 is cut and the N7 forgets it (its takeover), a
+/// reliable frame from the N7 to an N1 endpoint must still reach N1 through
+/// N5 and N1's receipt must complete it at the N7.
 #[test]
 fn after_forgetting_the_primary_a_frame_still_reaches_a_board_behind_the_relay() {
     use std::sync::Mutex;
@@ -349,33 +349,33 @@ fn after_forgetting_the_primary_a_frame_still_reaches_a_board_behind_the_relay()
     };
     let got = Arc::new(AtomicU32::new(0));
     let g = got.clone();
-    let fc = Arc::new(Router::new_with_clock(
+    let n1 = Arc::new(Router::new_with_clock(
         RouterConfig::new([EndpointHandler::new_packet_handler(ep, move |_| {
             g.fetch_add(1, Ordering::Relaxed);
             Ok(())
         })])
-        .with_sender("FC"),
+        .with_sender("N1"),
         clock(&now),
     ));
-    let rf = Arc::new(Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF"),
+    let n5 = Arc::new(Router::new_with_clock(
+        RouterConfig::new([]).with_sender("N5"),
         clock(&now),
     ));
-    let rrls = Arc::new(Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RRLS"),
+    let n7 = Arc::new(Router::new_with_clock(
+        RouterConfig::new([]).with_sender("N7"),
         clock(&now),
     ));
-    let gs = Arc::new(Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+    let n0 = Arc::new(Router::new_with_clock(
+        RouterConfig::new([]).with_sender("N0"),
         clock(&now),
     ));
     // Frames in flight: (destination, side, bytes)
     let air: Air = Arc::new(Mutex::new(Vec::new()));
-    let gs_up = Arc::new(AtomicBool::new(true));
-    // Side ids: rf 0 radio, 1 can; rrls 0 radio; gs 0 radio; fc 0 can.
-    let (a, f, g2, r2) = (air.clone(), fc.clone(), gs.clone(), rrls.clone());
-    let up = gs_up.clone();
-    rf.add_side_packed("radio", move |b| {
+    let n0_up = Arc::new(AtomicBool::new(true));
+    // Side ids: n5 0 radio, 1 can; n7 0 radio; n0 0 radio; n1 0 can.
+    let (a, f, g2, r2) = (air.clone(), n1.clone(), n0.clone(), n7.clone());
+    let up = n0_up.clone();
+    n5.add_side_packed("radio", move |b| {
         let mut q = a.lock().unwrap();
         q.push((r2.clone(), 0, b.to_vec()));
         if up.load(Ordering::Relaxed) {
@@ -384,13 +384,13 @@ fn after_forgetting_the_primary_a_frame_still_reaches_a_board_behind_the_relay()
         Ok(())
     });
     let a = air.clone();
-    rf.add_side_packed("can", move |b| {
+    n5.add_side_packed("can", move |b| {
         a.lock().unwrap().push((f.clone(), 0, b.to_vec()));
         Ok(())
     });
-    let (a, rfc, g3) = (air.clone(), rf.clone(), gs.clone());
-    let up = gs_up.clone();
-    rrls.add_side_packed("radio", move |b| {
+    let (a, rfc, g3) = (air.clone(), n5.clone(), n0.clone());
+    let up = n0_up.clone();
+    n7.add_side_packed("radio", move |b| {
         let mut q = a.lock().unwrap();
         q.push((rfc.clone(), 0, b.to_vec()));
         if up.load(Ordering::Relaxed) {
@@ -398,9 +398,9 @@ fn after_forgetting_the_primary_a_frame_still_reaches_a_board_behind_the_relay()
         }
         Ok(())
     });
-    let (a, rfc, r3) = (air.clone(), rf.clone(), rrls.clone());
-    let up = gs_up.clone();
-    gs.add_side_packed("radio", move |b| {
+    let (a, rfc, r3) = (air.clone(), n5.clone(), n7.clone());
+    let up = n0_up.clone();
+    n0.add_side_packed("radio", move |b| {
         if up.load(Ordering::Relaxed) {
             let mut q = a.lock().unwrap();
             q.push((rfc.clone(), 0, b.to_vec()));
@@ -408,12 +408,12 @@ fn after_forgetting_the_primary_a_frame_still_reaches_a_board_behind_the_relay()
         }
         Ok(())
     });
-    let (a, rfc) = (air.clone(), rf.clone());
-    fc.add_side_packed("can", move |b| {
+    let (a, rfc) = (air.clone(), n5.clone());
+    n1.add_side_packed("can", move |b| {
         a.lock().unwrap().push((rfc.clone(), 1, b.to_vec()));
         Ok(())
     });
-    let all = [fc.clone(), rf.clone(), rrls.clone(), gs.clone()];
+    let all = [n1.clone(), n5.clone(), n7.clone(), n0.clone()];
     let pump = |rounds: usize| {
         for _ in 0..rounds {
             for r in &all {
@@ -434,7 +434,7 @@ fn after_forgetting_the_primary_a_frame_still_reaches_a_board_behind_the_relay()
     }
     pump(20);
     let send = |ts: u64| {
-        rrls.tx(Packet::new(ty, &[ep], "RRLS", ts, Arc::<[u8]>::from([1u8])).unwrap())
+        n7.tx(Packet::new(ty, &[ep], "N7", ts, Arc::<[u8]>::from([1u8])).unwrap())
             .unwrap();
         pump(20);
     };
@@ -442,32 +442,32 @@ fn after_forgetting_the_primary_a_frame_still_reaches_a_board_behind_the_relay()
     assert_eq!(
         got.load(Ordering::Relaxed),
         1,
-        "baseline: FC receives through RF"
+        "baseline: N1 receives through N5"
     );
     assert!(
-        rrls.export_reliable_pending_stats().is_empty(),
-        "baseline: FC's receipt completes it"
+        n7.export_reliable_pending_stats().is_empty(),
+        "baseline: N1's receipt completes it"
     );
-    gs_up.store(false, Ordering::Relaxed);
-    assert!(rrls.forget_peer("GS").is_ok());
+    n0_up.store(false, Ordering::Relaxed);
+    assert!(n7.forget_peer("N0").is_ok());
     send(3);
     assert_eq!(
         got.load(Ordering::Relaxed),
         2,
-        "after forgetting the primary FC still receives"
+        "after forgetting the primary N1 still receives"
     );
     assert!(
-        rrls.export_reliable_pending_stats().is_empty(),
+        n7.export_reliable_pending_stats().is_empty(),
         "and its receipt still completes it"
     );
 }
 
-/// fullnet C-fix2/Cshort: the primary forgot an idle (listening) RRLS when it
-/// went Offline, and later the FC behind RF refused the RRLS's takeover
+/// fullnet C-fix2/Cshort: the primary forgot an idle (listening) N7 when it
+/// went Offline, and later the N1 behind N5 refused the N7's takeover
 /// FLIGHT_STATE and FLIGHT_COMMAND (its handler-level refusal counter rose)
-/// while RF accepted them. The FC authorizes a station by resolving the
+/// while N5 accepted them. The N1 authorizes a station by resolving the
 /// frame's compact sender address to its hostname. Does the primary's forget
-/// make a board behind the relay lose the RRLS?
+/// make a board behind the relay lose the N7?
 #[test]
 fn a_board_behind_the_relay_keeps_resolving_a_peer_another_station_forgot() {
     use std::sync::Mutex;
@@ -478,25 +478,25 @@ fn a_board_behind_the_relay_keeps_resolving_a_peer_another_station_forgot() {
         let n = n.clone();
         Box::new(move || n.load(Ordering::Relaxed)) as Box<dyn Clock + Send + Sync>
     };
-    let fc = Arc::new(Router::new_with_clock(
-        RouterConfig::new([]).with_sender("FC"),
+    let n1 = Arc::new(Router::new_with_clock(
+        RouterConfig::new([]).with_sender("N1"),
         clock(&now),
     ));
-    let rf = Arc::new(Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF"),
+    let n5 = Arc::new(Router::new_with_clock(
+        RouterConfig::new([]).with_sender("N5"),
         clock(&now),
     ));
-    let rrls = Arc::new(Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RRLS"),
+    let n7 = Arc::new(Router::new_with_clock(
+        RouterConfig::new([]).with_sender("N7"),
         clock(&now),
     ));
-    let gs = Arc::new(Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+    let n0 = Arc::new(Router::new_with_clock(
+        RouterConfig::new([]).with_sender("N0"),
         clock(&now),
     ));
     let air: Air = Arc::new(Mutex::new(Vec::new()));
-    let radio = [rf.clone(), rrls.clone(), gs.clone()];
-    for (me, side) in [(rf.clone(), 0usize), (rrls.clone(), 0), (gs.clone(), 0)] {
+    let radio = [n5.clone(), n7.clone(), n0.clone()];
+    for (me, side) in [(n5.clone(), 0usize), (n7.clone(), 0), (n0.clone(), 0)] {
         let (a, peers) = (air.clone(), radio.clone());
         let mine = me.clone();
         me.add_side_packed("radio", move |b| {
@@ -510,17 +510,17 @@ fn a_board_behind_the_relay_keeps_resolving_a_peer_another_station_forgot() {
         });
         let _ = side;
     }
-    let (a, f) = (air.clone(), fc.clone());
-    rf.add_side_packed("can", move |b| {
+    let (a, f) = (air.clone(), n1.clone());
+    n5.add_side_packed("can", move |b| {
         a.lock().unwrap().push((f.clone(), 0, b.to_vec()));
         Ok(())
     });
-    let (a, r) = (air.clone(), rf.clone());
-    fc.add_side_packed("can", move |b| {
+    let (a, r) = (air.clone(), n5.clone());
+    n1.add_side_packed("can", move |b| {
         a.lock().unwrap().push((r.clone(), 1, b.to_vec()));
         Ok(())
     });
-    let all = [fc.clone(), rf.clone(), rrls.clone(), gs.clone()];
+    let all = [n1.clone(), n5.clone(), n7.clone(), n0.clone()];
     let pump = |rounds: usize| {
         for _ in 0..rounds {
             for r in &all {
@@ -538,29 +538,29 @@ fn a_board_behind_the_relay_keeps_resolving_a_peer_another_station_forgot() {
         }
         pump(20);
     }
-    // What the RRLS's frames carry as their source (seen on air: the name's identity).
-    let rrls_sender = format!("@addr:{}", crate::packet::sender_address_u32("RRLS"));
+    // What the N7's frames carry as their source (seen on air: the name's identity).
+    let n7_sender = format!("@addr:{}", crate::packet::sender_address_u32("N7"));
     assert!(
-        rf.sender_matches_hostname(&rrls_sender, "RRLS"),
-        "RF resolves the RRLS"
+        n5.sender_matches_hostname(&n7_sender, "N7"),
+        "N5 resolves the N7"
     );
     assert!(
-        fc.sender_matches_hostname(&rrls_sender, "RRLS"),
-        "FC resolves the RRLS through RF"
+        n1.sender_matches_hostname(&n7_sender, "N7"),
+        "N1 resolves the N7 through N5"
     );
-    // The primary decides the RRLS is out of range and forgets it, then keeps announcing.
-    gs.forget_peer("RRLS").unwrap();
+    // The primary decides the N7 is out of range and forgets it, then keeps announcing.
+    n0.forget_peer("N7").unwrap();
     now.fetch_add(1_000, Ordering::Relaxed);
-    for r in [&gs, &rf] {
+    for r in [&n0, &n5] {
         r.announce_discovery().unwrap();
     }
     pump(20);
     assert!(
-        rf.sender_matches_hostname(&rrls_sender, "RRLS"),
-        "RF still resolves the RRLS"
+        n5.sender_matches_hostname(&n7_sender, "N7"),
+        "N5 still resolves the N7"
     );
     assert!(
-        fc.sender_matches_hostname(&rrls_sender, "RRLS"),
-        "FC still resolves the RRLS after the primary forgot it"
+        n1.sender_matches_hostname(&n7_sender, "N7"),
+        "N1 still resolves the N7 after the primary forgot it"
     );
 }

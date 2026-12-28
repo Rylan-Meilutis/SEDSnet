@@ -103,8 +103,8 @@ fn bridge(kind: Kind) -> Bridge {
         Kind::Router => {
             let n = Router::new_with_clock(
                 RouterConfig::default()
-                    .with_sender("GB")
-                    .with_preferred_discovery_master("GS"),
+                    .with_sender("N8")
+                    .with_preferred_discovery_master("N0"),
                 Box::new(|| 0),
             );
             assert_eq!(n.add_side_packed("can", |_| Ok(())), 0);
@@ -113,7 +113,7 @@ fn bridge(kind: Kind) -> Bridge {
         }
         Kind::Relay => {
             let n =
-                Relay::new_with_config(RelayConfig::default().with_sender("GB"), Box::new(|| 0));
+                Relay::new_with_config(RelayConfig::default().with_sender("N8"), Box::new(|| 0));
             assert_eq!(n.add_side_packed("can", |_| Ok(())), 0);
             n.add_side_packed("uart", |_| Ok(()));
             Bridge::Relay(Box::new(n))
@@ -165,9 +165,9 @@ fn setup(kind: Kind, rich: bool) -> (Bridge, Vec<TopologyBoardNode>) {
     TRACK.with(|v| v.set(true));
     let n = bridge(kind);
     let names = if rich {
-        vec!["AB", "DAQ", "VB", "GB", "FC", "PB", "RF"]
+        vec!["N3", "N6", "N2", "N8", "N1", "N4", "N5"]
     } else {
-        vec!["AB", "DAQ", "VB"]
+        vec!["N3", "N6", "N2"]
     };
     let graph = names
         .iter()
@@ -186,14 +186,14 @@ fn setup(kind: Kind, rich: bool) -> (Bridge, Vec<TopologyBoardNode>) {
                     .map(|peer| (*peer).to_string())
                     .collect()
             } else {
-                vec!["GB".into()]
+                vec!["N8".into()]
             },
         })
         .collect::<Vec<_>>();
     let peers = if rich {
-        vec!["AB", "DAQ", "VB", "FC", "PB", "RF"]
+        vec!["N3", "N6", "N2", "N1", "N4", "N5"]
     } else {
-        vec!["AB", "DAQ", "VB"]
+        vec!["N3", "N6", "N2"]
     };
     for peer in peers {
         install(&n, peer, &graph);
@@ -225,7 +225,7 @@ fn small_case(kind: Kind) {
     let (n, graph) = setup(kind, false);
     let before = n.topology().routes;
     let packet =
-        discovery::build_discovery_topology_delta("AB", 1, &[changed(&graph, "NEW_EDGE")], &[])
+        discovery::build_discovery_topology_delta("N3", 1, &[changed(&graph, "NEW_EDGE")], &[])
             .unwrap();
     assert!(packet.payload().len() <= 128);
     let (result, peak, declared, largest, declared_largest) = run_measured(&n, &packet, Some(8192));
@@ -233,9 +233,9 @@ fn small_case(kind: Kind) {
     assert!(peak <= 8192);
     assert!(peak as usize <= declared);
     assert!(largest <= declared_largest);
-    assert_node(&n, "AB", "AB", &["NEW_EDGE"]);
+    assert_node(&n, "N3", "N3", &["NEW_EDGE"]);
     let after = n.topology();
-    for peer in ["DAQ", "VB"] {
+    for peer in ["N6", "N2"] {
         let prior = before
             .iter()
             .find(|r| r.side_id == 0)
@@ -268,14 +268,14 @@ fn small_case(kind: Kind) {
     assert_eq!(n.topology().routes, stable);
     let mut large_node = changed(&graph, "OTHER");
     large_node.connections = vec!["x".repeat(1024)];
-    let large = discovery::build_discovery_topology_delta("AB", 3, &[large_node], &[]).unwrap();
+    let large = discovery::build_discovery_topology_delta("N3", 3, &[large_node], &[]).unwrap();
     assert!(large.payload().len() > 128);
     assert!(run_measured(&n, &large, Some(8192)).0.is_err());
     assert_eq!(n.topology().routes, stable);
     let malformed = Packet::new(
         sedsnet::config::DataType::DiscoveryTopology,
         &[sedsnet::config::DataEndpoint::Discovery],
-        "AB",
+        "N3",
         4,
         std::sync::Arc::<[u8]>::from([0xff]),
     )
@@ -288,7 +288,7 @@ fn peak_case(kind: Kind) {
     let _reset = Reset;
     let (n, graph) = setup(kind, true);
     let packet =
-        discovery::build_discovery_topology_delta("AB", 1, &[changed(&graph, "NEW_EDGE")], &[])
+        discovery::build_discovery_topology_delta("N3", 1, &[changed(&graph, "NEW_EDGE")], &[])
             .unwrap();
     let (result, peak, declared, largest, declared_largest) = run_measured(&n, &packet, None);
     result.unwrap();
@@ -300,7 +300,7 @@ fn peak_case(kind: Kind) {
         "topology transaction allocated {peak} bytes after declaring only {declared}"
     );
     assert!(largest <= declared_largest);
-    assert_node(&n, "AB", "AB", &["NEW_EDGE"]);
+    assert_node(&n, "N3", "N3", &["NEW_EDGE"]);
 }
 fn replace_case(kind: Kind) {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -311,23 +311,23 @@ fn replace_case(kind: Kind) {
     let graph = (0..100)
         .map(|i| TopologyBoardNode {
             sender_id: if i == 0 {
-                "AB".into()
+                "N3".into()
             } else {
                 format!("NODE{i:03}")
             },
             reachable_endpoints: vec![],
             reachable_timesync_sources: vec![],
-            connections: vec!["GB".into()],
+            connections: vec!["N8".into()],
         })
         .collect::<Vec<_>>();
-    install(&n, "AB", &graph);
+    install(&n, "N3", &graph);
     let replacement = TopologyBoardNode {
-        sender_id: "AB".into(),
+        sender_id: "N3".into(),
         reachable_endpoints: vec![],
         reachable_timesync_sources: vec![],
-        connections: vec!["GS".into()],
+        connections: vec!["N0".into()],
     };
-    let packet = discovery::build_discovery_topology("AB", 1, &[replacement]).unwrap();
+    let packet = discovery::build_discovery_topology("N3", 1, &[replacement]).unwrap();
     let (result, peak, declared, largest, declared_largest) = run_measured(&n, &packet, Some(8192));
     result.unwrap();
     assert!(peak <= 8192);
@@ -340,9 +340,9 @@ fn replace_case(kind: Kind) {
         .find(|r| r.side_id == 0)
         .unwrap()
         .announcers[0];
-    assert_eq!(sender.sender_id, "AB");
+    assert_eq!(sender.sender_id, "N3");
     assert_eq!(sender.routers.len(), 1);
-    assert_node(&n, "AB", "AB", &["GS"]);
+    assert_node(&n, "N3", "N3", &["N0"]);
 }
 #[test]
 fn router_known_update_fits_and_preserves_other_peers() {

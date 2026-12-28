@@ -82,7 +82,7 @@ fn ensure_reliable_overlap_test_schema() -> DataType {
     static INIT: Once = Once::new();
 
     INIT.call_once(|| {
-        let gs = DataEndpoint::try_named("GROUND_STATION").unwrap_or_else(|| {
+        let n0 = DataEndpoint::try_named("GROUND_STATION").unwrap_or_else(|| {
             register_endpoint_with_description(
                 "GROUND_STATION",
                 "test ground station endpoint",
@@ -90,16 +90,16 @@ fn ensure_reliable_overlap_test_schema() -> DataType {
             )
             .expect("register GROUND_STATION")
         });
-        let actuator = DataEndpoint::try_named("ACTUATOR_BOARD").unwrap_or_else(|| {
-            register_endpoint_with_description("ACTUATOR_BOARD", "test actuator endpoint", false)
-                .expect("register ACTUATOR_BOARD")
+        let actuator = DataEndpoint::try_named("ACTUATOR_NODE").unwrap_or_else(|| {
+            register_endpoint_with_description("ACTUATOR_NODE", "test actuator endpoint", false)
+                .expect("register ACTUATOR_NODE")
         });
         if DataType::try_named("RELIABLE_COMMAND_TEST").is_none() {
             register_data_type_with_description(
                 "RELIABLE_COMMAND_TEST",
                 "test reliable command type",
                 MessageElement::Static(1, MessageDataType::Float32, MessageClass::Data),
-                &[gs, actuator],
+                &[n0, actuator],
                 ReliableMode::Ordered,
                 1,
             )
@@ -112,7 +112,7 @@ fn ensure_reliable_overlap_test_schema() -> DataType {
 
 fn ensure_managed_variable_test_schema() -> DataType {
     ensure_reliable_overlap_test_schema();
-    let actuator = DataEndpoint::named("ACTUATOR_BOARD");
+    let actuator = DataEndpoint::named("ACTUATOR_NODE");
     if DataType::try_named("MANAGED_VARIABLE_TEST").is_none() {
         register_data_type_with_description(
             "MANAGED_VARIABLE_TEST",

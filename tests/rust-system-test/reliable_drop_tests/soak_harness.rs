@@ -66,9 +66,9 @@ impl SoakLinkPolicy {
             self.down_until_tick[3] = tick + 45;
             self.planned_disconnects += 1;
         }
-        // Only the Gateway's replies to the station are lost, for longer
+        // Only the Hub's replies to the station are lost, for longer
         // than the hop retry window: the station's Ordered Schema frames
-        // reach the Gateway but their ACKs do not, so that stream gives up
+        // reach the Hub but their ACKs do not, so that stream gives up
         // on its frames and must resynchronise once the link returns. The
         // window is 8 retries 200 ms apart, each timer started when the
         // frame is modelled to have left the wire (path-estimation): about
@@ -178,88 +178,84 @@ pub(super) fn pump_soak_topology(
     tick: usize,
     policy: &mut SoakLinkPolicy,
 ) {
-    tolerate_soak_backpressure(topology.gs.process_all_queues_with_timeout(0));
+    tolerate_soak_backpressure(topology.n0.process_all_queues_with_timeout(0));
     tolerate_soak_backpressure(topology.gw.process_all_queues_with_timeout(0));
-    tolerate_soak_backpressure(topology.rf.process_all_queues_with_timeout(0));
+    tolerate_soak_backpressure(topology.n5.process_all_queues_with_timeout(0));
     tolerate_soak_backpressure(topology.actuator.process_all_queues_with_timeout(0));
     tolerate_soak_backpressure(topology.valve.process_all_queues_with_timeout(0));
-    tolerate_soak_backpressure(topology.daq.process_all_queues_with_timeout(0));
+    tolerate_soak_backpressure(topology.n6.process_all_queues_with_timeout(0));
     tolerate_soak_backpressure(topology.power.process_all_queues_with_timeout(0));
     tolerate_soak_backpressure(topology.flight.process_all_queues_with_timeout(0));
 
-    deliver_soak_link(&topology.gs_gw_tx, 0, tick, policy, |frame| {
-        tolerate_soak_backpressure(topology.gw.rx_packed_from_side(topology.gw_gs_side, &frame));
+    deliver_soak_link(&topology.n0_gw_tx, 0, tick, policy, |frame| {
+        tolerate_soak_backpressure(topology.gw.rx_packed_from_side(topology.gw_n0_side, &frame));
     });
-    deliver_soak_link(&topology.gw_gs_tx, 1, tick, policy, |frame| {
+    deliver_soak_link(&topology.gw_n0_tx, 1, tick, policy, |frame| {
         tolerate_soak_backpressure(
             topology
-                .gs
-                .rx_packed_queue_from_side(&frame, topology.gs_gw_side),
+                .n0
+                .rx_packed_queue_from_side(&frame, topology.n0_gw_side),
         );
     });
-    deliver_soak_link(&topology.gs_rf_tx, 2, tick, policy, |frame| {
-        tolerate_soak_backpressure(topology.rf.rx_packed_from_side(topology.rf_gs_side, &frame));
+    deliver_soak_link(&topology.n0_n5_tx, 2, tick, policy, |frame| {
+        tolerate_soak_backpressure(topology.n5.rx_packed_from_side(topology.n5_n0_side, &frame));
     });
-    deliver_soak_link(&topology.rf_gs_tx, 3, tick, policy, |frame| {
+    deliver_soak_link(&topology.n5_n0_tx, 3, tick, policy, |frame| {
         tolerate_soak_backpressure(
             topology
-                .gs
-                .rx_packed_queue_from_side(&frame, topology.gs_rf_side),
+                .n0
+                .rx_packed_queue_from_side(&frame, topology.n0_n5_side),
         );
     });
-    deliver_soak_link(&topology.gw_ab_tx, 4, tick, policy, |frame| {
+    deliver_soak_link(&topology.gw_n3_tx, 4, tick, policy, |frame| {
         tolerate_soak_backpressure(
             topology
                 .actuator
                 .rx_packed_queue_from_side(&frame, topology.actuator_side),
         );
     });
-    deliver_soak_link(&topology.ab_gw_tx, 5, tick, policy, |frame| {
-        tolerate_soak_backpressure(topology.gw.rx_packed_from_side(topology.gw_ab_side, &frame));
+    deliver_soak_link(&topology.n3_gw_tx, 5, tick, policy, |frame| {
+        tolerate_soak_backpressure(topology.gw.rx_packed_from_side(topology.gw_n3_side, &frame));
     });
-    deliver_soak_link(&topology.gw_vb_tx, 6, tick, policy, |frame| {
+    deliver_soak_link(&topology.gw_n2_tx, 6, tick, policy, |frame| {
         tolerate_soak_backpressure(
             topology
                 .valve
                 .rx_packed_queue_from_side(&frame, topology.valve_side),
         );
     });
-    deliver_soak_link(&topology.vb_gw_tx, 7, tick, policy, |frame| {
-        tolerate_soak_backpressure(topology.gw.rx_packed_from_side(topology.gw_vb_side, &frame));
+    deliver_soak_link(&topology.n2_gw_tx, 7, tick, policy, |frame| {
+        tolerate_soak_backpressure(topology.gw.rx_packed_from_side(topology.gw_n2_side, &frame));
     });
-    deliver_soak_link(&topology.gw_daq_tx, 8, tick, policy, |frame| {
+    deliver_soak_link(&topology.gw_n6_tx, 8, tick, policy, |frame| {
         tolerate_soak_backpressure(
             topology
-                .daq
-                .rx_packed_queue_from_side(&frame, topology.daq_side),
+                .n6
+                .rx_packed_queue_from_side(&frame, topology.n6_side),
         );
     });
-    deliver_soak_link(&topology.daq_gw_tx, 9, tick, policy, |frame| {
-        tolerate_soak_backpressure(
-            topology
-                .gw
-                .rx_packed_from_side(topology.gw_daq_side, &frame),
-        );
+    deliver_soak_link(&topology.n6_gw_tx, 9, tick, policy, |frame| {
+        tolerate_soak_backpressure(topology.gw.rx_packed_from_side(topology.gw_n6_side, &frame));
     });
-    deliver_soak_link(&topology.rf_pb_tx, 10, tick, policy, |frame| {
+    deliver_soak_link(&topology.n5_n4_tx, 10, tick, policy, |frame| {
         tolerate_soak_backpressure(
             topology
                 .power
                 .rx_packed_queue_from_side(&frame, topology.power_side),
         );
     });
-    deliver_soak_link(&topology.pb_rf_tx, 11, tick, policy, |frame| {
-        tolerate_soak_backpressure(topology.rf.rx_packed_from_side(topology.rf_pb_side, &frame));
+    deliver_soak_link(&topology.n4_n5_tx, 11, tick, policy, |frame| {
+        tolerate_soak_backpressure(topology.n5.rx_packed_from_side(topology.n5_n4_side, &frame));
     });
-    deliver_soak_link(&topology.rf_fc_tx, 12, tick, policy, |frame| {
+    deliver_soak_link(&topology.n5_n1_tx, 12, tick, policy, |frame| {
         tolerate_soak_backpressure(
             topology
                 .flight
                 .rx_packed_queue_from_side(&frame, topology.flight_side),
         );
     });
-    deliver_soak_link(&topology.fc_rf_tx, 13, tick, policy, |frame| {
-        tolerate_soak_backpressure(topology.rf.rx_packed_from_side(topology.rf_fc_side, &frame));
+    deliver_soak_link(&topology.n1_n5_tx, 13, tick, policy, |frame| {
+        tolerate_soak_backpressure(topology.n5.rx_packed_from_side(topology.n5_n1_side, &frame));
     });
 }
 

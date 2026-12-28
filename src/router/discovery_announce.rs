@@ -121,7 +121,7 @@ impl Router {
                                             .topology_boards
                                             .iter()
                                             // A bridge describes the peer only with its
-                                            // endpoints: an RRLS lists a primary it lost
+                                            // endpoints: a backup station lists a primary it lost
                                             // with none (R2-C: the returning primary owned
                                             // no status for 5.4 s).
                                             .any(|board| {

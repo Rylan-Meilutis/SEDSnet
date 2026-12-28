@@ -5,9 +5,9 @@ use super::*;
 #[test]
 fn lost_chunk_cannot_poison_later_frames_from_same_router() {
     crate::tests::ensure_common_test_schema();
-    let rf = Router::new_with_clock(RouterConfig::new([]).with_sender("RF"), Box::new(|| 0));
-    let fc = Router::new_with_clock(RouterConfig::new([]).with_sender("FC"), Box::new(|| 0));
-    let side = fc.add_side_packed_with_options("CAN", |_| Ok(()), RouterSideOptions::default());
+    let n5 = Router::new_with_clock(RouterConfig::new([]).with_sender("N5"), Box::new(|| 0));
+    let n1 = Router::new_with_clock(RouterConfig::new([]).with_sender("N1"), Box::new(|| 0));
+    let side = n1.add_side_packed_with_options("CAN", |_| Ok(()), RouterSideOptions::default());
     // Real frames: a reassembled FULL body is CRC-checked as it enters.
     let body_a = crate::tests::canonical_frame_with_payload(160, 1);
     let body_b = crate::tests::canonical_frame_with_payload(160, 2);
@@ -18,11 +18,11 @@ fn lost_chunk_cannot_poison_later_frames_from_same_router() {
         crate::side_transport::crc32_bytes(&first),
         crate::side_transport::crc32_bytes(&second)
     );
-    let a = rf
+    let a = n5
         .split_side_transport_frame(0, first, 128)
         .unwrap()
         .collect::<Vec<_>>();
-    let b = rf
+    let b = n5
         .split_side_transport_frame(0, second, 128)
         .unwrap()
         .collect::<Vec<_>>();
@@ -32,14 +32,14 @@ fn lost_chunk_cannot_poison_later_frames_from_same_router() {
         "different packets need different transfer IDs"
     );
     assert!(
-        fc.decode_side_transport_frame(side, &a[0])
+        n1.decode_side_transport_frame(side, &a[0])
             .unwrap()
             .is_none()
     );
     // Drop A's tail; all of B must still be decodable.
     let mut result = None;
     for frame in b {
-        result = fc.decode_side_transport_frame(side, &frame).unwrap();
+        result = n1.decode_side_transport_frame(side, &frame).unwrap();
     }
     assert_eq!(result.unwrap().as_ref(), body_b.as_ref());
 }
@@ -47,7 +47,7 @@ fn lost_chunk_cannot_poison_later_frames_from_same_router() {
 #[test]
 fn incomplete_side_transfers_stay_bounded_under_repeated_loss() {
     crate::tests::ensure_common_test_schema();
-    let router = Router::new_with_clock(RouterConfig::new([]).with_sender("RF"), Box::new(|| 0));
+    let router = Router::new_with_clock(RouterConfig::new([]).with_sender("N5"), Box::new(|| 0));
     let side = router.add_side_packed_with_options("CAN", |_| Ok(()), RouterSideOptions::default());
     for i in 0..1000u32 {
         let mut data = vec![0; 180];
@@ -74,11 +74,11 @@ fn unacknowledged_schema_does_not_silence_discovery_liveness() {
     let clock = now.clone();
     let emitted = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
     let output = emitted.clone();
-    let rf = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF"),
+    let n5 = Router::new_with_clock(
+        RouterConfig::new([]).with_sender("N5"),
         Box::new(move || clock.load(Ordering::Relaxed)),
     );
-    let side = rf.add_side_packed_with_options(
+    let side = n5.add_side_packed_with_options(
         "CAN",
         move |packet| {
             output.lock().unwrap().push(packet.to_vec());
@@ -89,12 +89,12 @@ fn unacknowledged_schema_does_not_silence_discovery_liveness() {
             ..Default::default()
         },
     );
-    rf.announce_discovery().unwrap();
-    rf.process_tx_queue().unwrap();
-    let held_schema = rf.test_hold_schema_owner(side, 0).unwrap();
+    n5.announce_discovery().unwrap();
+    n5.process_tx_queue().unwrap();
+    let held_schema = n5.test_hold_schema_owner(side, 0).unwrap();
     // Deliberately withhold the hop ACK for a transmitted schema baseline.
     assert!(
-        rf.state
+        n5.state
             .lock()
             .reliable_tx
             .iter()
@@ -103,7 +103,7 @@ fn unacknowledged_schema_does_not_silence_discovery_liveness() {
                 && !tx.sent.is_empty())
     );
     assert!(
-        rf.state
+        n5.state
             .lock()
             .reliable_tx
             .get(&(side, DataType::DiscoverySchema.as_u32()))
@@ -111,15 +111,15 @@ fn unacknowledged_schema_does_not_silence_discovery_liveness() {
             .is_some_and(|sent| sent.bytes.as_ref() == held_schema.1.as_ref())
     );
     emitted.lock().unwrap().clear();
-    let fc_clock = now.clone();
-    let fc = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("FC"),
-        Box::new(move || fc_clock.load(Ordering::Relaxed)),
+    let n1_clock = now.clone();
+    let n1 = Router::new_with_clock(
+        RouterConfig::new([]).with_sender("N1"),
+        Box::new(move || n1_clock.load(Ordering::Relaxed)),
     );
     let endpoint = DataEndpoint::named("RADIO");
     let sensor_type = crate::config::register_data_type_with_description(
         "DISCOVERY_LIVENESS_SENSOR",
-        "live sensor across RF",
+        "live sensor across N5",
         MessageElement::Static(1, crate::MessageDataType::UInt8, crate::MessageClass::Data),
         &[endpoint],
         crate::ReliableMode::None,
@@ -128,28 +128,28 @@ fn unacknowledged_schema_does_not_silence_discovery_liveness() {
     .unwrap();
     let sensor_count = Arc::new(AtomicU64::new(0));
     let sent = sensor_count.clone();
-    let ingress = fc.add_side_packet("CAN", move |packet| {
+    let ingress = n1.add_side_packet("CAN", move |packet| {
         if packet.data_type() == sensor_type {
             sent.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
     });
-    fc.rx_from_side(
+    n1.rx_from_side(
         &discovery::build_discovery_topology(
-            "RF",
+            "N5",
             0,
             &[
                 TopologyBoardNode {
-                    sender_id: "RF".into(),
+                    sender_id: "N5".into(),
                     reachable_endpoints: vec![],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["GS".into()],
+                    connections: vec!["N0".into()],
                 },
                 TopologyBoardNode {
-                    sender_id: "GS".into(),
+                    sender_id: "N0".into(),
                     reachable_endpoints: vec![endpoint],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["RF".into()],
+                    connections: vec!["N5".into()],
                 },
             ],
         )
@@ -160,48 +160,48 @@ fn unacknowledged_schema_does_not_silence_discovery_liveness() {
     let mut delivered = 0;
     for ms in (1_000..=60_000).step_by(1_000) {
         now.store(ms, Ordering::Relaxed);
-        rf.poll_discovery().unwrap();
+        n5.poll_discovery().unwrap();
         // Drain newly queued advertisements without running timeout/retry
         // maintenance: keep the original pending ACK outstanding throughout.
         loop {
             let queued =
-                Router::pop_transmit_queue_locked(&mut rf.state.lock(), rf.clock.now_ms(), false);
+                Router::pop_transmit_queue_locked(&mut n5.state.lock(), n5.clock.now_ms(), false);
             let Some(queued) = queued else {
                 break;
             };
-            rf.dispatch_queued_item(queued).unwrap();
+            n5.dispatch_queued_item(queued).unwrap();
         }
         let frames = emitted.lock().unwrap();
         for frame in &frames[delivered..] {
             let packet = crate::wire_format::unpack_packet(frame).unwrap();
-            fc.rx_from_side(&packet, ingress).unwrap();
+            n1.rx_from_side(&packet, ingress).unwrap();
         }
         delivered = frames.len();
         drop(frames);
-        // PB continues to announce on the same CAN segment but is not a
-        // GroundStation subscriber. Its liveness must not hide loss of RF.
-        fc.rx_from_side(
-            &discovery::build_discovery_announce("PB", ms, &[]).unwrap(),
+        // N4 continues to announce on the same CAN segment but is not a
+        // BaseStation subscriber. Its liveness must not hide loss of N5.
+        n1.rx_from_side(
+            &discovery::build_discovery_announce("N4", ms, &[]).unwrap(),
             ingress,
         )
         .unwrap();
         assert!(
-            fc.export_topology()
+            n1.export_topology()
                 .routes
                 .iter()
                 .any(|route| route.reachable_endpoints.contains(&endpoint)),
-            "FC must retain GS reachability while RF keepalives continue at {ms} ms"
+            "N1 must retain N0 reachability while N5 keepalives continue at {ms} ms"
         );
         let before = sensor_count.load(Ordering::Relaxed);
-        fc.log(sensor_type, &[1u8]).unwrap();
+        n1.log(sensor_type, &[1u8]).unwrap();
         assert_eq!(
             sensor_count.load(Ordering::Relaxed),
             before + 1,
-            "FC must actually transmit each sensor packet, not just return success at {ms} ms"
+            "N1 must actually transmit each sensor packet, not just return success at {ms} ms"
         );
     }
     assert!(
-        rf.state
+        n5.state
             .lock()
             .reliable_tx
             .get(&(side, DataType::DiscoverySchema.as_u32()))
@@ -231,17 +231,17 @@ fn unacknowledged_schema_does_not_silence_discovery_liveness() {
     );
     let expired = 60_000 + DISCOVERY_ROUTE_TTL_MS + 1;
     now.store(expired, Ordering::Relaxed);
-    fc.rx_from_side(
-        &discovery::build_discovery_announce("PB", expired, &[]).unwrap(),
+    n1.rx_from_side(
+        &discovery::build_discovery_announce("N4", expired, &[]).unwrap(),
         ingress,
     )
     .unwrap();
     assert!(
-        !fc.export_topology()
+        !n1.export_topology()
             .routes
             .iter()
             .any(|route| route.reachable_endpoints.contains(&endpoint)),
-        "a genuinely silent RF must still expire even with PB present"
+        "a genuinely silent N5 must still expire even with N4 present"
     );
 }
 
@@ -317,7 +317,7 @@ fn discovery_growth_drops_telemetry_before_live_routes() {
         reachable: vec![endpoint],
         ..Default::default()
     };
-    for name in ["AB", "VB"] {
+    for name in ["N3", "N2"] {
         route.announcers.insert(
             name.into(),
             Box::new(DiscoverySenderState {
@@ -372,7 +372,7 @@ fn discovery_growth_drops_telemetry_before_live_routes() {
     assert_eq!(
         st.discovery_routes.get(&side),
         Some(&expected),
-        "a telemetry backlog erased AB and VB routes"
+        "a telemetry backlog erased N3 and N2 routes"
     );
     assert!(st.shared_queue_bytes_used() <= st.memory.max_queue_budget);
     assert_eq!(st.transmit_queue.len(), 1);
@@ -389,7 +389,7 @@ fn known_discovery_survives_snapshot_memory_pressure() {
     let now = Arc::new(core::sync::atomic::AtomicU64::new(1));
     let clock = now.clone();
     let node = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GB"),
+        RouterConfig::new([]).with_sender("N8"),
         Box::new(move || clock.load(core::sync::atomic::Ordering::Relaxed)),
     );
     let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -400,7 +400,7 @@ fn known_discovery_survives_snapshot_memory_pressure() {
     });
     let endpoint = crate::DataEndpoint::named("RADIO");
     let ad = discovery::AddressAdvertisement {
-        hostname: "AB".into(),
+        hostname: "N3".into(),
         address: 42,
         requested_address: 42,
         mode: discovery::ADDRESS_MODE_REQUESTED,
@@ -412,7 +412,7 @@ fn known_discovery_survives_snapshot_memory_pressure() {
         reachable_timesync_sources: vec![],
         link_capabilities: RouterSideOptions::default().link_capabilities(),
     };
-    let baseline = discovery::build_discovery_address("AB", 1, &ad).unwrap();
+    let baseline = discovery::build_discovery_address("N3", 1, &ad).unwrap();
     node.learn_discovery_packet(&baseline, Some(side), true)
         .unwrap();
     {
@@ -422,7 +422,7 @@ fn known_discovery_survives_snapshot_memory_pressure() {
             .get_mut(&side)
             .unwrap()
             .announcers
-            .get_mut("AB")
+            .get_mut("N3")
             .unwrap();
         peer.has_full_topology = true;
         peer.has_schema = true;
@@ -453,16 +453,16 @@ fn known_discovery_survives_snapshot_memory_pressure() {
                 .or_default()
                 .set_has_sent_full(false);
         }
-        let repeated = discovery::build_discovery_address("AB", ms, &ad).unwrap();
+        let repeated = discovery::build_discovery_address("N3", ms, &ad).unwrap();
         node.learn_discovery_packet(&repeated, Some(side), true)
             .unwrap();
-        let ping = discovery::build_discovery_announce("AB", ms, &[]).unwrap();
+        let ping = discovery::build_discovery_announce("N3", ms, &[]).unwrap();
         node.learn_discovery_packet(&ping, Some(side), true)
             .unwrap();
         node.queue_discovery_announce(false, true).unwrap();
         node.process_tx_queue().unwrap();
         let st = node.state.lock();
-        let peer = &st.discovery_routes[&side].announcers["AB"];
+        let peer = &st.discovery_routes[&side].announcers["N3"];
         assert_eq!(peer.last_seen_ms, ms);
         assert_eq!(peer.advertised_reachable, vec![endpoint]);
     }
@@ -501,7 +501,7 @@ fn known_discovery_survives_snapshot_memory_pressure() {
     changed
         .reachable_endpoints
         .push(crate::DataEndpoint::named("SD_CARD"));
-    let update = discovery::build_discovery_address("AB", 300_001, &changed).unwrap();
+    let update = discovery::build_discovery_address("N3", 300_001, &changed).unwrap();
     assert!(
         node.learn_discovery_packet(&update, Some(side), true)
             .is_err()
@@ -535,7 +535,7 @@ fn compact_address_and_topology_bootstrap_fit_bounded_headroom() {
             crate::memory_admission::set_probe(None);
         }
     }
-    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("GB"), Box::new(|| 1));
+    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("N8"), Box::new(|| 1));
     let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
     let output = sent.clone();
     let side = node.add_side_packet("CAN", |_| Ok(()));
@@ -545,7 +545,7 @@ fn compact_address_and_topology_bootstrap_fit_bounded_headroom() {
     });
     let _reset = Reset;
     crate::memory_admission::set_probe(Some(summaries_only));
-    for (i, name) in ["AB", "VB", "DAQ"].into_iter().enumerate() {
+    for (i, name) in ["N3", "N2", "N6"].into_iter().enumerate() {
         let ad = discovery::AddressAdvertisement {
             hostname: name.into(),
             address: 42 + i as u32,
@@ -575,7 +575,7 @@ fn compact_address_and_topology_bootstrap_fit_bounded_headroom() {
     let summary = packets
         .iter()
         .find(|packet| packet.data_type() == crate::DataType::DiscoveryAddress)
-        .expect("compact reachability must reach GroundStation without a full snapshot");
+        .expect("compact reachability must reach BaseStation without a full snapshot");
     assert!(
         discovery::decode_discovery_address(summary)
             .unwrap()
@@ -587,7 +587,7 @@ fn compact_address_and_topology_bootstrap_fit_bounded_headroom() {
         .find(|packet| packet.data_type() == crate::DataType::DiscoveryTopology)
         .expect("a schema-free topology must fit the bounded recovery headroom");
     let boards = discovery::decode_discovery_topology(topology).unwrap();
-    for name in ["AB", "VB", "DAQ", "GB"] {
+    for name in ["N3", "N2", "N6", "N8"] {
         assert!(
             boards.iter().any(|board| board.sender_id == name),
             "missing {name}"
@@ -610,7 +610,7 @@ fn chunked_schema_resumes_after_transport_backpressure() {
         let callback_allowance = allowance.clone();
         let accepted = Arc::new(std::sync::Mutex::new(Vec::new()));
         let callback_accepted = accepted.clone();
-        let node = Router::new_with_clock(RouterConfig::new([]).with_sender("GB"), Box::new(|| 1));
+        let node = Router::new_with_clock(RouterConfig::new([]).with_sender("N8"), Box::new(|| 1));
         let side = node.add_side_packed_with_options(
             "bounded CAN",
             move |bytes| {
@@ -637,7 +637,7 @@ fn chunked_schema_resumes_after_transport_backpressure() {
         let packet = crate::packet::Packet::new(
             crate::DataType::DiscoverySchema,
             &[crate::DataEndpoint::Discovery],
-            "GB",
+            "N8",
             100,
             Arc::from((0..3600).map(|i| (i % 251) as u8).collect::<Vec<_>>()),
         )
@@ -646,7 +646,7 @@ fn chunked_schema_resumes_after_transport_backpressure() {
         let expected = crate::side_transport::SideTransportFrames::split(
             crate::shared_bytes::convert(raw.clone()),
             128,
-            b"GB",
+            b"N8",
         )
         .unwrap()
         .collect::<Vec<_>>();

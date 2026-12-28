@@ -68,7 +68,8 @@ fn cursor_latest_provenance_survives_retry_but_not_new_owner_or_expiry() {
 #[cfg(feature = "compact-packet-store")]
 fn saturated_cursor_selection_and_scoped_ids_never_retain_arena_pins() {
     let original =
-        wire_format::unpack_packet(include_bytes!("../../../tests/captured-local-gs.bin")).unwrap();
+        wire_format::unpack_packet(include_bytes!("../../../tests/bootstrap-catalog-a.bin"))
+            .unwrap();
     let store = crate::packet_store::PacketStore::new(65536, 16, usize::MAX).unwrap();
     let stored = store.store(original.payload()).unwrap();
     let (router, side) = setup();
@@ -155,7 +156,7 @@ fn fragmented_forwarding_control_and_latest_share_capacity(control_first: bool) 
     let memory = crate::config::RuntimeMemoryConfig::new(1024 * 1024, 128, 4096, 1.5).unwrap();
     let router = Router::new_with_clock(
         RouterConfig::new([])
-            .with_sender("RF")
+            .with_sender("N5")
             .with_memory_config(memory)
             .unwrap(),
         Box::new(move || clock.load(Ordering::SeqCst)),
@@ -253,7 +254,7 @@ fn fragmented_forwarding_control_and_latest_share_capacity(control_first: bool) 
     let fresh = Packet::new_with_nonce(
         fresh_ty,
         &[fresh_ep],
-        "FC",
+        "N1",
         now.load(Ordering::SeqCst),
         7,
         Arc::from(vec![0x55; 1024]),

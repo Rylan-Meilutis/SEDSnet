@@ -21,7 +21,7 @@ fn refused_reliable_replay_keeps_priority_ahead_of_partial_schema() {
         let now = Arc::new(AtomicU64::new(0));
         let clock = now.clone();
         let router = Router::new_with_clock(
-            RouterConfig::new([]).with_sender("GS"),
+            RouterConfig::new([]).with_sender("N0"),
             Box::new(move || clock.load(Ordering::Relaxed)),
         );
         let credit = Arc::new(AtomicUsize::new(1));
@@ -41,7 +41,7 @@ fn refused_reliable_replay_keeps_priority_ahead_of_partial_schema() {
                 .with_small_packet_transport(192)
                 .with_point_to_point(),
         );
-        let catalog = discovery::build_discovery_schema("GS", 0).unwrap();
+        let catalog = discovery::build_discovery_schema("N0", 0).unwrap();
         assert!(matches!(
             router.send_reliable_to_side(side, RouterItem::Packet(catalog.clone()), false),
             Err(TelemetryError::Io(_))
@@ -63,7 +63,7 @@ fn refused_reliable_replay_keeps_priority_ahead_of_partial_schema() {
         let packet = Packet::new(
             ty,
             &[endpoint],
-            "GS",
+            "N0",
             1,
             Arc::<[u8]>::from(1u32.to_le_bytes()),
         )
@@ -79,7 +79,7 @@ fn refused_reliable_replay_keeps_priority_ahead_of_partial_schema() {
                 ordered_type: matches!(mode, crate::ReliableMode::Ordered).then_some(ty.as_u32()),
                 waiting_for_predecessor: false,
                 data: RouterItem::Packet(packet),
-                pending_destinations: OrdMap::from([(Router::sender_hash("RF"), side)]),
+                pending_destinations: OrdMap::from([(Router::sender_hash("N5"), side)]),
                 tracked_destinations: true,
                 last_send_ms: 0,
                 retries: 1,
@@ -154,7 +154,7 @@ fn refused_ordinary_turn_survives_until_admission_during_partial_schema() {
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF"),
+        RouterConfig::new([]).with_sender("N5"),
         Box::new(move || clock.load(Ordering::Relaxed)),
     );
     let credit = Arc::new(AtomicUsize::new(1));
@@ -174,7 +174,7 @@ fn refused_ordinary_turn_survives_until_admission_during_partial_schema() {
             .with_small_packet_transport(192)
             .with_point_to_point(),
     );
-    let catalog = discovery::build_discovery_schema("RF", 0).unwrap();
+    let catalog = discovery::build_discovery_schema("N5", 0).unwrap();
     assert!(matches!(
         router.send_reliable_to_side(side, RouterItem::Packet(catalog.clone()), false),
         Err(TelemetryError::Io(_))
@@ -192,7 +192,7 @@ fn refused_ordinary_turn_survives_until_admission_during_partial_schema() {
     let packet = Packet::new(
         ty,
         &[endpoint],
-        "RF",
+        "N5",
         1,
         Arc::<[u8]>::from(1u32.to_le_bytes()),
     )
@@ -300,7 +300,7 @@ fn refused_turn_cannot_overwrite_reentrant_side_admission() {
         observed.fetch_add(1, Ordering::Relaxed);
         Ok(())
     });
-    let catalog = discovery::build_discovery_schema("RF", 0).unwrap();
+    let catalog = discovery::build_discovery_schema("N5", 0).unwrap();
     node.tx_queue_item_with_flags(
         RouterTxItem::ToSide {
             src: None,
@@ -313,7 +313,7 @@ fn refused_turn_cannot_overwrite_reentrant_side_admission() {
     let packet = Packet::new(
         ty,
         &[endpoint],
-        "RF",
+        "N5",
         1,
         Arc::<[u8]>::from(1u32.to_le_bytes()),
     )
@@ -371,7 +371,7 @@ fn unrelated_nested_admission_does_not_credit_selected_dispatch() {
     let nested = Packet::new(
         ty,
         &[endpoint],
-        "RF",
+        "N5",
         1,
         Arc::<[u8]>::from(1u32.to_le_bytes()),
     )
@@ -384,7 +384,7 @@ fn unrelated_nested_admission_does_not_credit_selected_dispatch() {
             .unwrap();
         Err(TelemetryError::Io("side tx busy"))
     });
-    let catalog = discovery::build_discovery_schema("RF", 0).unwrap();
+    let catalog = discovery::build_discovery_schema("N5", 0).unwrap();
     let mut admitted = false;
     assert!(matches!(
         node.send_reliable_to_side_with_progress(
@@ -424,7 +424,7 @@ fn refused_turn_cannot_roll_back_reentrant_clear() {
     let packet = Packet::new(
         ty,
         &[endpoint],
-        "RF",
+        "N5",
         1,
         Arc::<[u8]>::from(1u32.to_le_bytes()),
     )
@@ -627,7 +627,7 @@ fn owed_radio_progress_survives_continuously_ready_reentrant_metadata() {
     let packet = Packet::new(
         ty,
         &[endpoint],
-        "RF",
+        "N5",
         1,
         Arc::<[u8]>::from(1u32.to_le_bytes()),
     )

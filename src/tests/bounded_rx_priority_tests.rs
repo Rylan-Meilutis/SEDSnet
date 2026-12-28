@@ -31,7 +31,7 @@ fn retained_slow_report_cannot_starve_behind_continuous_fast_data() {
     let mut delivered = false;
     for tick in 1..=32u64 {
         for index in 0..3 {
-            st.push_received(make("DAQ", tick * 3 + index, 16)).unwrap();
+            st.push_received(make("N6", tick * 3 + index, 16)).unwrap();
         }
         let item = st.pop_received_fair().unwrap();
         let sender = match &item.data {
@@ -52,7 +52,7 @@ fn retained_slow_report_cannot_starve_behind_continuous_fast_data() {
     st.rx_priority_burst = MAX_PRIORITY_BURST;
     st.push_received(make("VALVE", 100, 0)).unwrap();
     st.push_received(make("VALVE", 101, 0)).unwrap();
-    st.push_received(make("DAQ", 102, 16)).unwrap();
+    st.push_received(make("N6", 102, 16)).unwrap();
     st.push_received(make("COMMAND", 103, 254)).unwrap();
     assert_eq!(
         st.pop_received_fair().unwrap().priority,
@@ -61,7 +61,7 @@ fn retained_slow_report_cannot_starve_behind_continuous_fast_data() {
     );
     let mut first_slow = None;
     for tick in 0..=MAX_PRIORITY_BURST {
-        st.push_received(make("DAQ", 200 + u64::from(tick), 16))
+        st.push_received(make("N6", 200 + u64::from(tick), 16))
             .unwrap();
         let item = st.pop_received_fair().unwrap();
         if let RouterItem::Packet(packet) = &item.data

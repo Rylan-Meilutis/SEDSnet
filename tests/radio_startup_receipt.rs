@@ -24,7 +24,7 @@ impl Drop for Restore {
 fn captured_radio_startup_receipt_survives_bounded_retry_tuning() {
     let saved = runtime_tuning_config();
     let _restore = Restore(saved);
-    let ep = register_endpoint_with_description("LATE_RADIO_GS", "", false).unwrap();
+    let ep = register_endpoint_with_description("LATE_RADIO_N0", "", false).unwrap();
     let ty = register_data_type_with_description(
         "LATE_RADIO_WARNING",
         "",
@@ -50,7 +50,7 @@ fn captured_radio_startup_receipt_survives_bounded_retry_tuning() {
         let now = Arc::new(AtomicU64::new(592));
         let clock = now.clone();
         let source = Router::new_with_clock(
-            RouterConfig::default().with_sender("FC"),
+            RouterConfig::default().with_sender("N1"),
             Box::new(move || clock.load(Ordering::Relaxed)),
         );
         let frames = Arc::new(Mutex::new(Vec::new()));
@@ -69,7 +69,7 @@ fn captured_radio_startup_receipt_survives_bounded_retry_tuning() {
                 delivered.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             })])
-            .with_sender("GS"),
+            .with_sender("N0"),
             Box::new(move || clock.load(Ordering::Relaxed)),
         );
         let receipts = Arc::new(Mutex::new(Vec::new()));
@@ -83,10 +83,10 @@ fn captured_radio_startup_receipt_survives_bounded_retry_tuning() {
             Ok(())
         });
         let topology = build_discovery_topology(
-            "GS",
+            "N0",
             0,
             &[TopologyBoardNode {
-                sender_id: "GS".into(),
+                sender_id: "N0".into(),
                 reachable_endpoints: vec![ep],
                 reachable_timesync_sources: vec![],
                 connections: vec![],
@@ -99,7 +99,7 @@ fn captured_radio_startup_receipt_survives_bounded_retry_tuning() {
             .tx(Packet::new(
                 ty,
                 &[ep],
-                "FC",
+                "N1",
                 441,
                 Arc::<[u8]>::from(&b"SD unavailable; flight/network continue"[..]),
             )

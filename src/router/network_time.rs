@@ -161,8 +161,8 @@ impl Router {
                 && !Self::timesync_following_remote_locked(&st, now_ms, now_ns)
             {
                 let unix_ns = unix_ns.min(i128::from(i64::MAX)) as i64;
-                // A node that follows a better remote source (an RRLS while the
-                // GS leads) keeps its host time as a candidate only; steering
+                // A node that follows a better remote source (a backup station while the
+                // base station leads) keeps its host time as a candidate only; steering
                 // the clock to it would fight the exchange discipline. A
                 // leading clock steps beyond the step threshold (a new epoch)
                 // and otherwise slews at the reference rate its followers track.

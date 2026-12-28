@@ -230,7 +230,7 @@ mod timesync_system_test {
     }
 
     #[test]
-    fn vehicle_priority_prefers_rf_then_groundstation_then_default_promotion() {
+    fn vehicle_priority_prefers_n5_then_base_then_default_promotion() {
         let mut tracker = TimeSyncTracker::new(TimeSyncConfig {
             role: TimeSyncRole::Consumer,
             priority: 100,
@@ -239,19 +239,17 @@ mod timesync_system_test {
             ..Default::default()
         });
 
-        let groundstation = build_timesync_announce_with_sender("GS", 50, 1_000).unwrap();
-        let rf = build_timesync_announce_with_sender("RF", 1, 1_000).unwrap();
-        tracker.handle_announce(&groundstation, 1_000).unwrap();
-        tracker.handle_announce(&rf, 1_000).unwrap();
-        assert_eq!(tracker.current_source().unwrap().sender, "RF");
+        let base = build_timesync_announce_with_sender("N0", 50, 1_000).unwrap();
+        let n5 = build_timesync_announce_with_sender("N5", 1, 1_000).unwrap();
+        tracker.handle_announce(&base, 1_000).unwrap();
+        tracker.handle_announce(&n5, 1_000).unwrap();
+        assert_eq!(tracker.current_source().unwrap().sender, "N5");
 
-        // RF expires while a refreshed GroundStation source remains live.
-        let groundstation_refresh = build_timesync_announce_with_sender("GS", 50, 1_750).unwrap();
-        tracker
-            .handle_announce(&groundstation_refresh, 1_750)
-            .unwrap();
+        // N5 expires while a refreshed BaseStation source remains live.
+        let base_refresh = build_timesync_announce_with_sender("N0", 50, 1_750).unwrap();
+        tracker.handle_announce(&base_refresh, 1_750).unwrap();
         tracker.refresh(2_100);
-        assert_eq!(tracker.current_source().unwrap().sender, "GS");
+        assert_eq!(tracker.current_source().unwrap().sender, "N0");
 
         // With neither configured source present, the ordinary consumer
         // promotion path remains available as the final fallback.
@@ -681,7 +679,7 @@ mod timesync_system_test {
     fn timesync_converges_without_monopolizing_realistic_link_schedulers() {
         let profiles = [
             ScheduledLinkProfile {
-                name: "rfboard26_tdma",
+                name: "radio_relay_tdma",
                 source_to_consumer_latency_ms: 260,
                 consumer_to_source_latency_ms: 420,
                 jitter_ms: 60,

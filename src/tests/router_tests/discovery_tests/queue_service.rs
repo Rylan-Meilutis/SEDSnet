@@ -301,7 +301,7 @@ fn ingress_without_matching_route_does_not_spill_to_only_other_link() {
 #[test]
 fn non_owner_relay_translates_downstream_ack_to_original_contract() {
     ensure_managed_variable_test_schema();
-    let ep = DataEndpoint::named("ACTUATOR_BOARD");
+    let ep = DataEndpoint::named("ACTUATOR_NODE");
     let ty = register_data_type_with_description(
         "RELAY_ONLY_ORDERED_VARIABLE",
         "owner behind a non-owning relay",
@@ -313,19 +313,19 @@ fn non_owner_relay_translates_downstream_ack_to_original_contract() {
     .unwrap();
     let now_ms = Arc::new(AtomicU64::new(0));
     let source = Router::new_with_clock(
-        RouterConfig::default().with_sender("GS"),
+        RouterConfig::default().with_sender("N0"),
         Box::new(SharedClock {
             now_ms: now_ms.clone(),
         }),
     );
     let relay = Router::new_with_clock(
-        RouterConfig::default().with_sender("RF"),
+        RouterConfig::default().with_sender("N5"),
         Box::new(SharedClock {
             now_ms: now_ms.clone(),
         }),
     );
     let child = Router::new_with_clock(
-        RouterConfig::default().with_sender("FC"),
+        RouterConfig::default().with_sender("N1"),
         Box::new(SharedClock {
             now_ms: now_ms.clone(),
         }),
@@ -378,10 +378,10 @@ fn non_owner_relay_translates_downstream_ack_to_original_contract() {
         .unwrap()
     };
     source
-        .rx_from_side(&advertisement("RF", 1), source_side)
+        .rx_from_side(&advertisement("N5", 1), source_side)
         .unwrap();
     relay
-        .rx_from_side(&advertisement("FC", 2), relay_down)
+        .rx_from_side(&advertisement("N1", 2), relay_down)
         .unwrap();
     forward.lock().unwrap().clear();
     downstream.lock().unwrap().clear();
@@ -389,7 +389,7 @@ fn non_owner_relay_translates_downstream_ack_to_original_contract() {
     upstream.lock().unwrap().clear();
     source
         .set_network_variable(
-            Packet::new(ty, &[ep], "GS", 100, 1.0_f32.to_le_bytes().to_vec().into()).unwrap(),
+            Packet::new(ty, &[ep], "N0", 100, 1.0_f32.to_le_bytes().to_vec().into()).unwrap(),
         )
         .unwrap();
     source.process_all_queues().unwrap();
@@ -470,7 +470,7 @@ fn non_owner_relay_translates_downstream_ack_to_original_contract() {
     downstream.lock().unwrap().clear();
     source
         .set_network_variable(
-            Packet::new(ty, &[ep], "GS", 1600, 2.0_f32.to_le_bytes().to_vec().into()).unwrap(),
+            Packet::new(ty, &[ep], "N0", 1600, 2.0_f32.to_le_bytes().to_vec().into()).unwrap(),
         )
         .unwrap();
     source.process_all_queues().unwrap();
@@ -633,7 +633,7 @@ fn busy_transport_yields_without_spinning_or_blocking_healthy_side() {
         Ok(())
     });
     router
-        .tx_queue(crate::discovery::build_discovery_schema_request("GS", 0).unwrap())
+        .tx_queue(crate::discovery::build_discovery_schema_request("N0", 0).unwrap())
         .unwrap();
     router.dispatch_tx_queue_with_timeout(0).unwrap();
     assert_eq!(healthy.load(Ordering::Relaxed), 1);
@@ -735,7 +735,7 @@ fn forwarding_one_clock_announcement_consumes_one_slow_link_allowance() {
             let packet = Packet::new(
                 DataType::TimeSyncAnnounce,
                 &[DataEndpoint::TimeSync],
-                "GS",
+                "N0",
                 stamp,
                 crate::router::encode_slice_le(&[1u64, 1792640000000 + stamp]),
             )
@@ -791,7 +791,7 @@ fn failed_clock_handoff_does_not_spend_its_slow_link_allowance() {
     let packet = Packet::new(
         DataType::TimeSyncAnnounce,
         &[DataEndpoint::TimeSync],
-        "GS",
+        "N0",
         5000,
         crate::router::encode_slice_le(&[1u64, 1792640005000]),
     )

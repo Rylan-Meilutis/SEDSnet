@@ -1,4 +1,4 @@
-//! Regression for RF bay-1792379104896398535: incomplete RX transfers
+//! Regression for N5 bay-1792379104896398535: incomplete RX transfers
 //! retained more than10KiB of payload independently of the shared TX budget.
 use super::*;
 use crate::config::{DataEndpoint, DataType};
@@ -26,7 +26,7 @@ fn fixture_with_clock() -> (Router, usize, usize, Arc<core::sync::atomic::Atomic
     let clock = Arc::new(core::sync::atomic::AtomicU64::new(0));
     let read = clock.clone();
     let node = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF"),
+        RouterConfig::new([]).with_sender("N5"),
         Box::new(move || read.load(core::sync::atomic::Ordering::Relaxed)),
     );
     let a = node.add_side_packed("can", |_| Ok(()));
@@ -101,7 +101,7 @@ fn shared_chunk_budget_keeps_active_schema_progress_and_bytes() {
         &Packet::new(
             DataType::DiscoverySchema,
             &[DataEndpoint::Discovery],
-            "GS",
+            "N0",
             1,
             Arc::<[u8]>::from((0..3652).map(|i| (i % 251) as u8).collect::<Vec<_>>()),
         )
@@ -292,12 +292,12 @@ fn shared_chunk_budget_sheds_fast_bulk_before_slow_report_and_control() {
         st.memory.max_queue_budget = st.shared_queue_bytes_used() + 4096;
     }
     for t in 0..12 {
-        let packet = Packet::new(bulk, &[ep], "DAQ", t, Arc::<[u8]>::from([t as u8; 128])).unwrap();
+        let packet = Packet::new(bulk, &[ep], "N6", t, Arc::<[u8]>::from([t as u8; 128])).unwrap();
         node.tx_queue(packet).unwrap();
     }
     let packet = Packet::new(bulk, &[ep], "VALVE", 99, Arc::<[u8]>::from([42; 128])).unwrap();
     node.tx_queue(packet).unwrap();
-    let packet = Packet::new(control, &[ep], "GS", 100, Arc::<[u8]>::from([1])).unwrap();
+    let packet = Packet::new(control, &[ep], "N0", 100, Arc::<[u8]>::from([1])).unwrap();
     node.tx_queue(packet).unwrap();
     let before = packet_rows(&node);
     assert_eq!(
@@ -331,8 +331,8 @@ fn shared_chunk_budget_sheds_fast_bulk_before_slow_report_and_control() {
     }
     let after = packet_rows(&node);
     assert!(
-        after.iter().filter(|(sender, _)| sender == "DAQ").count()
-            < before.iter().filter(|(sender, _)| sender == "DAQ").count()
+        after.iter().filter(|(sender, _)| sender == "N6").count()
+            < before.iter().filter(|(sender, _)| sender == "N6").count()
     );
     assert_eq!(
         after.iter().filter(|(sender, _)| sender == "VALVE").count(),
@@ -378,7 +378,7 @@ fn shared_chunk_budget_busy_is_retryable_memory_pressure() {
     .unwrap();
     let (node, a, _) = fixture();
     for t in 0..4 {
-        let packet = Packet::new(ty, &[ep], "GS", t, Arc::<[u8]>::from([4; 256])).unwrap();
+        let packet = Packet::new(ty, &[ep], "N0", t, Arc::<[u8]>::from([4; 256])).unwrap();
         node.tx_queue(packet).unwrap();
     }
     let before = packet_rows(&node);
@@ -425,14 +425,14 @@ fn shared_chunk_budget_busy_preserves_already_received_fragments() {
     .unwrap();
     let (node, a, _) = fixture();
     for t in 0..4 {
-        node.tx_queue(Packet::new(ty, &[ep], "GS", t, Arc::<[u8]>::from([4; 256])).unwrap())
+        node.tx_queue(Packet::new(ty, &[ep], "N0", t, Arc::<[u8]>::from([4; 256])).unwrap())
             .unwrap();
     }
     let raw = wire_format::pack_packet(
         &Packet::new(
             DataType::DiscoverySchema,
             &[DataEndpoint::Discovery],
-            "GS",
+            "N0",
             1,
             Arc::<[u8]>::from((0..300).map(|i| (i % 251) as u8).collect::<Vec<_>>()),
         )

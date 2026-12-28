@@ -1,5 +1,5 @@
-//! Host sim of the AV-bay time sync with real routers: GS (source) over a
-//! lossy turn-taking radio to RF, RF re-serving FC and PB over CAN. Stamps are
+//! Host sim of the AV-bay time sync with real routers: N0 (source) over a
+//! lossy turn-taking radio to N5, N5 re-serving N1 and N4 over CAN. Stamps are
 //! taken where the firmware takes them (transmit complete at the UART, receive
 //! at the frame's last byte); what the stamps cannot see is modelled after
 //! them: modem buffering and waiting for the other station's turn (0..hold ms),
@@ -58,41 +58,41 @@ pub(crate) struct RadioLink {
     /// Shortest wait of a held frame, ms (above 0: a held frame never
     /// crosses directly).
     pub hold_min_ms: f64,
-    /// Only the station's frames wait (it waits for its gap; RF owns the
+    /// Only the station's frames wait (it waits for its gap; N5 owns the
     /// turns): a one-sided, consistent asymmetry.
     pub station_only: bool,
 }
 
-pub(crate) const NODES: [(&str, i64); 4] = [("GS", 0), ("RF", 160), ("FC", -90), ("PB", 45)];
-const GS: usize = 0;
+pub(crate) const NODES: [(&str, i64); 4] = [("N0", 0), ("N5", 160), ("N1", -90), ("N4", 45)];
+const N0: usize = 0;
 /// 115200 baud, 10 bits per byte.
 const BYTE_UART_MS: f64 = 10.0 / 115.2;
 thread_local! {
     pub(crate) static PATH_DESCRIBED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-    /// RF's radio stamps taken this much too early (ms): (t1 transmit, t4 receive).
-    pub(crate) static RF_STAMP_EARLY_MS: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
-    /// FC's CAN stamps taken this much too early (ms): (t1 transmit, t4 receive),
-    /// and the stamping uncertainty FC describes for its CAN side (ms, 0: none).
-    pub(crate) static FC_CAN_STAMP_EARLY_MS: std::cell::Cell<(f64, f64, f64)> = const { std::cell::Cell::new((0.0, 0.0, 0.0)) };
-    /// The GS host clock's error (ns): what the GS sets its network time to
+    /// N5's radio stamps taken this much too early (ms): (t1 transmit, t4 receive).
+    pub(crate) static N5_STAMP_EARLY_MS: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    /// N1's CAN stamps taken this much too early (ms): (t1 transmit, t4 receive),
+    /// and the stamping uncertainty N1 describes for its CAN side (ms, 0: none).
+    pub(crate) static N1_CAN_STAMP_EARLY_MS: std::cell::Cell<(f64, f64, f64)> = const { std::cell::Cell::new((0.0, 0.0, 0.0)) };
+    /// The N0 host clock's error (ns): what the N0 sets its network time to
     /// each second is UTC plus this.
-    pub(crate) static GS_HOST_OFFSET_NS: std::cell::Cell<i128> = const { std::cell::Cell::new(0) };
+    pub(crate) static N0_HOST_OFFSET_NS: std::cell::Cell<i128> = const { std::cell::Cell::new(0) };
 }
-const FC: usize = 2;
+const N1: usize = 2;
 
-/// RF radio stamp at local `ns`, moved early (negative: late) by the bias.
-fn rf_stamp(node: usize, radio: bool, receive: bool, ns: u64) -> u64 {
-    if node == FC && !radio {
-        let (t1, t4, _) = FC_CAN_STAMP_EARLY_MS.with(|e| e.get());
+/// N5 radio stamp at local `ns`, moved early (negative: late) by the bias.
+fn n5_stamp(node: usize, radio: bool, receive: bool, ns: u64) -> u64 {
+    if node == N1 && !radio {
+        let (t1, t4, _) = N1_CAN_STAMP_EARLY_MS.with(|e| e.get());
         return (ns as i64 - ((if receive { t4 } else { t1 }) * 1e6) as i64) as u64;
     }
-    if node != RF || !radio {
+    if node != N5 || !radio {
         return ns;
     }
-    let (t1, t4) = RF_STAMP_EARLY_MS.with(|e| e.get());
+    let (t1, t4) = N5_STAMP_EARLY_MS.with(|e| e.get());
     (ns as i64 - ((if receive { t4 } else { t1 }) * 1e6) as i64) as u64
 }
-const RF: usize = 1;
+const N5: usize = 1;
 
 /// (node, side, radio, outbox)
 type Side = (usize, RouterSideId, bool, Arc<Mutex<Vec<Vec<u8>>>>);
@@ -136,8 +136,8 @@ impl Net {
             .iter()
             .enumerate()
             .map(|(i, (name, skew))| {
-                // The GS defaults (1 s); the boards' firmware intervals (2 s).
-                let ts = if i == GS {
+                // The N0 defaults (1 s); the boards' firmware intervals (2 s).
+                let ts = if i == N0 {
                     cfg(true, 1_000, 1_000)
                 } else {
                     cfg(false, 2_000, 2_000)
@@ -160,25 +160,25 @@ impl Net {
             rng: Rng(seed | 1),
             link,
         };
-        net.add_side(GS, true); // 0: GS radio
-        net.add_side(RF, true); // 1: RF radio
-        net.add_side(RF, false); // 2: RF CAN
-        net.add_side(2, false); // 3: FC CAN
-        net.add_side(3, false); // 4: PB CAN
+        net.add_side(N0, true); // 0: N0 radio
+        net.add_side(N5, true); // 1: N5 radio
+        net.add_side(N5, false); // 2: N5 CAN
+        net.add_side(2, false); // 3: N1 CAN
+        net.add_side(3, false); // 4: N4 CAN
         if PATH_DESCRIBED.with(|d| d.get()) {
-            // RF describes its radio path: air plus receiving UART per byte.
+            // N5 describes its radio path: air plus receiving UART per byte.
             let byte_ns = (1e6 / 8.0 + BYTE_UART_MS * 1e6) as u32;
-            net.nodes[RF].set_side_timesync_path(net.sides[1].1, byte_ns, 0);
+            net.nodes[N5].set_side_timesync_path(net.sides[1].1, byte_ns, 0);
         }
-        // RF knows its radio path's physical minimum one-way delay: the fixed
+        // N5 knows its radio path's physical minimum one-way delay: the fixed
         // path after the stamps plus 20 B of air framing (a true lower bound).
         let min_ns = ((link.base_ms + 20.0 / 8.0) * 1e6) as u32;
-        net.nodes[RF].set_side_timesync_min_delay(net.sides[1].1, min_ns);
-        let fc_can_stamp_ms = FC_CAN_STAMP_EARLY_MS.with(|e| e.get()).2;
-        if fc_can_stamp_ms > 0.0 {
-            net.nodes[FC].set_side_timesync_stamp_uncertainty(
+        net.nodes[N5].set_side_timesync_min_delay(net.sides[1].1, min_ns);
+        let n1_can_stamp_ms = N1_CAN_STAMP_EARLY_MS.with(|e| e.get()).2;
+        if n1_can_stamp_ms > 0.0 {
+            net.nodes[N1].set_side_timesync_stamp_uncertainty(
                 net.sides[3].1,
-                (fc_can_stamp_ms * 1e6) as u32,
+                (n1_can_stamp_ms * 1e6) as u32,
             );
         }
         net
@@ -208,9 +208,9 @@ impl Net {
     fn step(&mut self) {
         let t = self.true_ns();
         if t % 1_000_000_000 < MS {
-            let offset = GS_HOST_OFFSET_NS.with(|o| o.get());
-            let gs = NetworkTime::from_unix_ns(UTC_NS + t as i128 + offset).unwrap();
-            self.nodes[GS].set_local_network_time(gs.into());
+            let offset = N0_HOST_OFFSET_NS.with(|o| o.get());
+            let n0 = NetworkTime::from_unix_ns(UTC_NS + t as i128 + offset).unwrap();
+            self.nodes[N0].set_local_network_time(n0.into());
         }
         for node in &self.nodes {
             let _ = node.periodic(0);
@@ -227,7 +227,7 @@ impl Net {
                 self.nodes[node].note_frame_sent(
                     side,
                     &b,
-                    rf_stamp(node, radio, false, self.local_ns(node, t)),
+                    n5_stamp(node, radio, false, self.local_ns(node, t)),
                 );
                 if radio {
                     let to = if from == 0 { 1 } else { 0 };
@@ -270,7 +270,7 @@ impl Net {
         for (at, to, b) in due {
             let (node, side, radio) = (self.sides[to].0, self.sides[to].1, self.sides[to].2);
             // Receive stamp at the frame's last byte.
-            let rx_ns = rf_stamp(node, radio, true, self.local_ns(node, at));
+            let rx_ns = n5_stamp(node, radio, true, self.local_ns(node, at));
             let _ = self.nodes[node].rx_packed_from_side_at(&b, side, rx_ns);
             let _ = self.nodes[node].drain_queues_with_timeout(0);
         }
@@ -396,7 +396,7 @@ const STATION_WAITS: RadioLink = RadioLink {
     ..EVERY_WAITS
 };
 
-/// 0% loss with turn-taking holds: RF, FC and PB within 3 ms p95, and the
+/// 0% loss with turn-taking holds: N5, N1 and N4 within 3 ms p95, and the
 /// reported bound never below the real error.
 #[test]
 fn radio_sim_clean_link() {
@@ -497,30 +497,30 @@ fn synced_with_short_bound(
     }
     (
         out,
-        net.nodes[RF]
+        net.nodes[N5]
             .export_runtime_stats()
             .timesync_sub_minimum_rejects,
     )
 }
 
-/// Returns RF's sub-minimum rejections over all runs.
-fn assert_honest_with_rf_stamps_early(t1_ms: f64, t4_ms: f64) -> u64 {
-    RF_STAMP_EARLY_MS.with(|e| e.set((t1_ms, t4_ms)));
+/// Returns N5's sub-minimum rejections over all runs.
+fn assert_honest_with_n5_stamps_early(t1_ms: f64, t4_ms: f64) -> u64 {
+    N5_STAMP_EARLY_MS.with(|e| e.set((t1_ms, t4_ms)));
     let mut failures = Vec::new();
     let mut rejects = 0;
     for (label, link) in [("0%", CLEAN), ("30%", LOSSY)] {
         for seed in [0x5eed, 0x9e37_79b9, 7] {
-            let (res, rf_rejects) = synced_with_short_bound(link, 300, seed);
-            rejects += rf_rejects;
+            let (res, n5_rejects) = synced_with_short_bound(link, 300, seed);
+            rejects += n5_rejects;
             println!(
-                "t1 early {t1_ms} ms, t4 early {t4_ms} ms, {label} seed {seed}: (board, synced with bound < error, synced samples) {res:?}, RF sub-minimum rejects {rf_rejects}"
+                "t1 early {t1_ms} ms, t4 early {t4_ms} ms, {label} seed {seed}: (board, synced with bound < error, synced samples) {res:?}, N5 sub-minimum rejects {n5_rejects}"
             );
             if res.iter().any(|r| r.1 != 0) {
                 failures.push((label, seed, res));
             }
         }
     }
-    RF_STAMP_EARLY_MS.with(|e| e.set((0.0, 0.0)));
+    N5_STAMP_EARLY_MS.with(|e| e.set((0.0, 0.0)));
     assert!(
         failures.is_empty(),
         "synced with a bound below the real error: {failures:?}"
@@ -528,25 +528,25 @@ fn assert_honest_with_rf_stamps_early(t1_ms: f64, t4_ms: f64) -> u64 {
     rejects
 }
 
-/// A downstream board inherits an honest bound from a biased upstream: RF's
-/// receive stamp early by 6..12 ms (small enough that RF may still lock on a
-/// widened bound), FC and PB syncing to RF over CAN. Neither may report itself
+/// A downstream board inherits an honest bound from a biased upstream: N5's
+/// receive stamp early by 6..12 ms (small enough that N5 may still lock on a
+/// widened bound), N1 and N4 syncing to N5 over CAN. Neither may report itself
 /// synced with a bound below its real error, and the propagation is
-/// exercised: they do lock on RF's (honest, wider) bound.
+/// exercised: they do lock on N5's (honest, wider) bound.
 #[test]
-fn radio_sim_downstream_inherits_honest_bound_from_biased_rf() {
+fn radio_sim_downstream_inherits_honest_bound_from_biased_n5() {
     let mut downstream_synced = 0;
-    // At 20 ms a few loss patterns lock RF on a bound below its error with
+    // At 20 ms a few loss patterns lock N5 on a bound below its error with
     // either the SEDSnet 6.0.3 or 7 frame sizes (3 of 80 seeded runs each,
     // identical counts): a stamp that far off is not covered.
     for t4_ms in [6.0, 12.0] {
-        RF_STAMP_EARLY_MS.with(|e| e.set((0.0, t4_ms)));
+        N5_STAMP_EARLY_MS.with(|e| e.set((0.0, t4_ms)));
         let mut failures = Vec::new();
         for (label, link) in [("0%", CLEAN), ("30%", LOSSY)] {
             for seed in [0x5eed, 0x9e37_79b9, 7] {
                 let (res, rejects) = synced_with_short_bound(link, 300, seed);
                 println!(
-                    "RF t4 early {t4_ms} ms, {label} seed {seed}: {res:?}, RF sub-minimum rejects {rejects}"
+                    "N5 t4 early {t4_ms} ms, {label} seed {seed}: {res:?}, N5 sub-minimum rejects {rejects}"
                 );
                 downstream_synced += res[1].2 + res[2].2;
                 if res.iter().any(|r| r.1 != 0) {
@@ -554,7 +554,7 @@ fn radio_sim_downstream_inherits_honest_bound_from_biased_rf() {
                 }
             }
         }
-        RF_STAMP_EARLY_MS.with(|e| e.set((0.0, 0.0)));
+        N5_STAMP_EARLY_MS.with(|e| e.set((0.0, 0.0)));
         assert!(
             failures.is_empty(),
             "synced with a bound below the real error: {failures:?}"
@@ -562,31 +562,31 @@ fn radio_sim_downstream_inherits_honest_bound_from_biased_rf() {
     }
     assert!(
         downstream_synced > 0,
-        "FC/PB never locked: the propagation was not exercised"
+        "N1/N4 never locked: the propagation was not exercised"
     );
 }
 
-/// FC's own CAN stamps off: early by 0.5 ms within the stamping uncertainty
-/// FC describes for its CAN side (the bound must carry it), and by 1.5 ms
+/// N1's own CAN stamps off: early by 0.5 ms within the stamping uncertainty
+/// N1 describes for its CAN side (the bound must carry it), and by 1.5 ms
 /// and 5 ms with nothing described (a round trip shorter than the turnaround
 /// or than zero proves the stamp wrong; it must not tighten the bound).
 #[test]
 fn radio_sim_can_leg_stamp_error_stays_honest() {
     for (t4_ms, described_ms) in [(0.5, 0.5), (1.5, 0.0), (5.0, 0.0)] {
-        FC_CAN_STAMP_EARLY_MS.with(|e| e.set((0.0, t4_ms, described_ms)));
+        N1_CAN_STAMP_EARLY_MS.with(|e| e.set((0.0, t4_ms, described_ms)));
         let mut failures = Vec::new();
         for (label, link) in [("0%", CLEAN), ("30%", LOSSY)] {
             for seed in [0x5eed, 0x9e37_79b9, 7] {
                 let (res, _) = synced_with_short_bound(link, 300, seed);
                 println!(
-                    "FC CAN t4 early {t4_ms} ms (described {described_ms} ms), {label} seed {seed}: {res:?}"
+                    "N1 CAN t4 early {t4_ms} ms (described {described_ms} ms), {label} seed {seed}: {res:?}"
                 );
                 if res.iter().any(|r| r.1 != 0) {
                     failures.push((t4_ms, label, seed, res));
                 }
             }
         }
-        FC_CAN_STAMP_EARLY_MS.with(|e| e.set((0.0, 0.0, 0.0)));
+        N1_CAN_STAMP_EARLY_MS.with(|e| e.set((0.0, 0.0, 0.0)));
         assert!(
             failures.is_empty(),
             "synced with a bound below the real error: {failures:?}"
@@ -594,40 +594,40 @@ fn radio_sim_can_leg_stamp_error_stays_honest() {
     }
 }
 
-/// RF's transmit stamp (t1) 38 ms early: the round trip looks 38 ms longer
+/// N5's transmit stamp (t1) 38 ms early: the round trip looks 38 ms longer
 /// and the phase 19 ms ahead. At every sample each board's bound covers its
 /// real error or the board does not report itself synced. 38 ms late (the
 /// round trip looks shorter, like an early t4) must stay honest too.
 #[test]
-fn radio_sim_rf_t1_stamped_38ms_early_stays_honest() {
+fn radio_sim_n5_t1_stamped_38ms_early_stays_honest() {
     assert_eq!(
-        assert_honest_with_rf_stamps_early(38.0, 0.0),
+        assert_honest_with_n5_stamps_early(38.0, 0.0),
         0,
         "a longer round trip proves nothing"
     );
     assert!(
-        assert_honest_with_rf_stamps_early(-38.0, 0.0) > 0,
+        assert_honest_with_n5_stamps_early(-38.0, 0.0) > 0,
         "sub-minimum round trips are counted"
     );
 }
 
-/// RF's receive stamp (t4) 38 ms early: the round trip looks 38 ms shorter,
+/// N5's receive stamp (t4) 38 ms early: the round trip looks 38 ms shorter,
 /// often below the radio's physical minimum, which proves a stamp is wrong;
 /// it must never make a sample look like a direct crossing.
 #[test]
-fn radio_sim_rf_t4_stamped_38ms_early_stays_honest() {
+fn radio_sim_n5_t4_stamped_38ms_early_stays_honest() {
     assert_eq!(
-        assert_honest_with_rf_stamps_early(0.0, 0.0),
+        assert_honest_with_n5_stamps_early(0.0, 0.0),
         0,
         "true stamps never measure below the minimum"
     );
     assert!(
-        assert_honest_with_rf_stamps_early(0.0, 38.0) > 0,
+        assert_honest_with_n5_stamps_early(0.0, 38.0) > 0,
         "sub-minimum round trips are counted"
     );
 }
 
-/// Prints RF's error, bound, rate and sample age over time (diagnosis).
+/// Prints N5's error, bound, rate and sample age over time (diagnosis).
 #[test]
 #[ignore = "host sim trace"]
 fn radio_sim_trace() {
@@ -654,11 +654,11 @@ fn radio_sim_trace() {
     for i in 0..300_000u64 {
         net.step();
         if i % 2_000 == 0 {
-            let st = net.nodes[RF].timesync_status().unwrap();
+            let st = net.nodes[N5].timesync_status().unwrap();
             println!(
-                "t {:5.0}s RF err {:9.3} ms bound {:9.3} ms state {:?} rate {:8} ppb offset {:9.3} ms age {} ms epoch {} steps {} last {:?} GS epoch {}",
+                "t {:5.0}s N5 err {:9.3} ms bound {:9.3} ms state {:?} rate {:8} ppb offset {:9.3} ms age {} ms epoch {} steps {} last {:?} N0 epoch {}",
                 i as f64 / 1e3,
-                net.error_ns(RF).unwrap_or(0) as f64 / 1e6,
+                net.error_ns(N5).unwrap_or(0) as f64 / 1e6,
                 st.error_bound_ns as f64 / 1e6,
                 st.state,
                 st.rate_ppb,
@@ -667,13 +667,13 @@ fn radio_sim_trace() {
                 st.epoch,
                 st.steps,
                 st.last_step,
-                net.nodes[GS].network_time_epoch()
+                net.nodes[N0].network_time_epoch()
             );
         }
     }
 }
 
-/// Seeds and harsher links: every frame held (hold_p 1), and RF's radio path
+/// Seeds and harsher links: every frame held (hold_p 1), and N5's radio path
 /// undescribed (the 18 B request/response size difference becomes a bias).
 #[test]
 #[ignore = "host sim sweep"]
@@ -807,11 +807,11 @@ fn timesync_trajectory_probe() {
     }
 }
 
-/// The field fault on the AV-bay model (lossy turn-taking radio, RF relaying
-/// to FC and PB over CAN, every board on its own crystal): the GS host clock
+/// The field fault on the AV-bay model (lossy turn-taking radio, N5 relaying
+/// to N1 and N4 over CAN, every board on its own crystal): the N0 host clock
 /// is 3 h 49 min behind, the network syncs to it, then the host clock is
 /// corrected (+3 h 49 min) and later wrongly set 4 h back. After each, every
-/// board is within 5 ms of the GS within seconds and reports itself synced
+/// board is within 5 ms of the N0 within seconds and reports itself synced
 /// with an honest bound; nobody is left behind. (Slewed at 5% the first
 /// correction took 76 h.)
 ///
@@ -891,15 +891,15 @@ fn station_steps_scenario() {
     const H: i128 = 3_600_000_000_000;
     let field = -(3 * H + 49 * 60_000_000_000);
     for (label, link, seed) in [("0%", CLEAN, 0x5eed), ("30%", LOSSY, 0x2_78dd_e6e4)] {
-        GS_HOST_OFFSET_NS.with(|o| o.set(field));
+        N0_HOST_OFFSET_NS.with(|o| o.set(field));
         let mut net = Net::new(link, seed);
         for _ in 0..60_000 {
             net.step();
         }
         for (step, offset) in [("+3h49m", 0), ("-4h", -4 * H)] {
-            GS_HOST_OFFSET_NS.with(|o| o.set(offset));
+            N0_HOST_OFFSET_NS.with(|o| o.set(offset));
             let rel = |net: &Net, n: usize| -> Option<i128> {
-                Some(net.nodes[n].network_time_ns()? - net.nodes[GS].network_time_ns()?)
+                Some(net.nodes[n].network_time_ns()? - net.nodes[N0].network_time_ns()?)
             };
             let within = |net: &Net, ns: u128| {
                 (1..NODES.len()).all(|n| rel(net, n).is_some_and(|e| e.unsigned_abs() <= ns))
@@ -919,11 +919,11 @@ fn station_steps_scenario() {
                         else {
                             continue;
                         };
-                        // Every bound a board reports in the GS's epoch covers
-                        // its real error to the GS. (A board still in the old
+                        // Every bound a board reports in the N0's epoch covers
+                        // its real error to the N0. (A board still in the old
                         // epoch, until it hears of the step, bounds its error to
                         // the old time base.)
-                        if st.epoch == net.nodes[GS].network_time_epoch()
+                        if st.epoch == net.nodes[N0].network_time_epoch()
                             && st.error_bound_ns != u64::MAX
                             && u128::from(st.error_bound_ns) < err.unsigned_abs()
                         {
@@ -944,13 +944,13 @@ fn station_steps_scenario() {
                 "{label} {step}: fine {fine:?}"
             );
             assert_eq!(violations, 0, "{label} {step}");
-            let gs_epoch = net.nodes[GS].network_time_epoch();
+            let n0_epoch = net.nodes[N0].network_time_epoch();
             for (node, (name, _)) in net.nodes.iter().zip(NODES.iter()).skip(1) {
                 let st = node.timesync_status().unwrap();
                 assert!(st.state.is_synced(), "{label} {step} {name}: {st:?}");
-                assert_eq!(st.epoch, gs_epoch, "{label} {step} {name}");
+                assert_eq!(st.epoch, n0_epoch, "{label} {step} {name}");
             }
         }
-        GS_HOST_OFFSET_NS.with(|o| o.set(0));
+        N0_HOST_OFFSET_NS.with(|o| o.set(0));
     }
 }

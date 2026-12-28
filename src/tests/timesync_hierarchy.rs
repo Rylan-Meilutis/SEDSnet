@@ -208,8 +208,8 @@ fn converge(net: &Net, nodes: &[usize], tolerance_ms: u64, limit_ms: u64) -> u64
 #[test]
 fn consumer_behind_relay_steps_from_uptime_to_utc() {
     let mut net = Net::new(&[
-        ("GS", cfg(TimeSyncRole::Source, 50)),
-        ("GATEWAY", consumer()),
+        ("N0", cfg(TimeSyncRole::Source, 50)),
+        ("HUB", consumer()),
         ("ACTUATOR", consumer()),
     ]);
     let umbilical = net.link(0, 1);
@@ -233,7 +233,7 @@ fn consumer_behind_relay_steps_from_uptime_to_utc() {
         );
     }
     let frames = net.frames_since(fixed);
-    // Point-to-point: the actuator exchanges with the gateway, never across it.
+    // Point-to-point: the actuator exchanges with the hub, never across it.
     assert!(count(&frames, DataType::TimeSyncRequest, 2, 1) > 0);
     assert!(count(&frames, DataType::TimeSyncResponse, 1, 2) > 0);
     let link = &net.links[umbilical];
@@ -242,7 +242,7 @@ fn consumer_behind_relay_steps_from_uptime_to_utc() {
         assert_eq!(
             f.ty,
             DataType::TimeSyncRequest,
-            "gateway only requests upstream"
+            "hub only requests upstream"
         );
     }
     let downstream = announces(&frames, 1, 2);
@@ -250,7 +250,7 @@ fn consumer_behind_relay_steps_from_uptime_to_utc() {
     assert!(last.anchored);
     assert_eq!(last.stratum, 1);
     assert_eq!(last.priority, 50);
-    assert_eq!(last.upstream, timesync_sender_tag("GS"));
+    assert_eq!(last.upstream, timesync_sender_tag("N0"));
     assert!(
         announces(&frames, 2, 1).is_empty(),
         "leaf boards never announce"
@@ -260,8 +260,8 @@ fn consumer_behind_relay_steps_from_uptime_to_utc() {
 #[test]
 fn utc_propagates_through_two_relays() {
     let mut net = Net::new(&[
-        ("GS", cfg(TimeSyncRole::Source, 50)),
-        ("GATEWAY", consumer()),
+        ("N0", cfg(TimeSyncRole::Source, 50)),
+        ("HUB", consumer()),
         ("BRIDGE", consumer()),
         ("VALVE", consumer()),
     ]);
@@ -278,7 +278,7 @@ fn utc_propagates_through_two_relays() {
     let frames = net.frames_since(fixed + 2_000);
     let (deep, _) = *announces(&frames, 2, 3).last().unwrap();
     assert!(deep.anchored && deep.stratum == 2 && deep.priority == 50);
-    assert_eq!(deep.upstream, timesync_sender_tag("GATEWAY"));
+    assert_eq!(deep.upstream, timesync_sender_tag("HUB"));
     assert!(frames.iter().all(|f| f.from.abs_diff(f.to) == 1));
     assert!(count(&frames, DataType::TimeSyncResponse, 2, 3) > 0);
 }
@@ -286,15 +286,15 @@ fn utc_propagates_through_two_relays() {
 #[test]
 fn utc_source_beats_earlier_uptime_source() {
     let mut net = Net::new(&[
-        ("GS", cfg(TimeSyncRole::Source, 50)),
-        ("RF", cfg(TimeSyncRole::Source, 1)),
-        ("FC", consumer()),
+        ("N0", cfg(TimeSyncRole::Source, 50)),
+        ("N5", cfg(TimeSyncRole::Source, 1)),
+        ("N1", consumer()),
     ]);
     let radio = net.link(0, 1);
     net.link(1, 2);
     net.set_utc(0);
     net.links[radio].up = false;
-    // RF has no GPS fix: it leads the vehicle with uptime first.
+    // N5 has no GPS fix: it leads the vehicle with uptime first.
     net.run(3_000);
     assert!(net.nodes[2].network_time_ms().unwrap() < TIMESYNC_UTC_FLOOR_MS);
     net.links[radio].up = true;
@@ -308,7 +308,7 @@ fn utc_source_beats_earlier_uptime_source() {
     );
     assert!(net.error_ms(2) <= 2);
     let frames = net.frames_since(joined + 3_000);
-    // RF still has the better configured priority but follows the anchored GS.
+    // N5 still has the better configured priority but follows the anchored N0.
     assert!(announces(&frames, 1, 0).is_empty());
     let (vehicle, _) = *announces(&frames, 1, 2).last().unwrap();
     assert!(vehicle.anchored && vehicle.stratum == 1);
@@ -316,12 +316,12 @@ fn utc_source_beats_earlier_uptime_source() {
 
     // The standalone tracker applies the same order regardless of arrival order.
     let mut tracker = TimeSyncTracker::new(cfg(TimeSyncRole::Consumer, 100));
-    let uptime = build_timesync_announce_with_sender("RF", 1, 5_000_000).unwrap();
-    let utc = build_timesync_announce_with_sender("GS", 50, UTC).unwrap();
+    let uptime = build_timesync_announce_with_sender("N5", 1, 5_000_000).unwrap();
+    let utc = build_timesync_announce_with_sender("N0", 50, UTC).unwrap();
     tracker.handle_announce(&uptime, 0).unwrap();
-    assert_eq!(tracker.current_source().unwrap().sender, "RF");
+    assert_eq!(tracker.current_source().unwrap().sender, "N5");
     tracker.handle_announce(&utc, 10).unwrap();
-    assert_eq!(tracker.current_source().unwrap().sender, "GS");
+    assert_eq!(tracker.current_source().unwrap().sender, "N0");
     let mut source = TimeSyncTracker::new(cfg(TimeSyncRole::Source, 1));
     source.handle_announce(&utc, 10).unwrap();
     assert!(
@@ -335,7 +335,7 @@ fn utc_source_beats_earlier_uptime_source() {
 #[test]
 fn relays_time_out_to_unanchored_without_a_loop() {
     let mut net = Net::new(&[
-        ("GS", cfg(TimeSyncRole::Source, 50)),
+        ("N0", cfg(TimeSyncRole::Source, 50)),
         ("R1", consumer()),
         ("R2", consumer()),
     ]);
@@ -417,7 +417,7 @@ fn downstream_announce_naming_this_node_is_never_selected() {
         "followed its own follower"
     );
     now.store(10, Ordering::SeqCst);
-    router.rx_from_side(&announce("PEER", "GS"), side).unwrap();
+    router.rx_from_side(&announce("PEER", "N0"), side).unwrap();
     router.process_all_queues_with_timeout(0).unwrap();
     assert_eq!(requests.load(Ordering::SeqCst), 1);
 }
@@ -456,11 +456,11 @@ fn qualified_priority_word_orders_like_its_quality_and_reads_legacy_conservative
 
 #[test]
 fn legacy_source_is_followed_and_re_served_at_the_next_stratum() {
-    let mut net = Net::new(&[("GATEWAY", consumer()), ("VALVE", consumer())]);
-    let side = net.nodes[0].add_side_packet("legacy-gs", |_| Ok(()));
+    let mut net = Net::new(&[("HUB", consumer()), ("VALVE", consumer())]);
+    let side = net.nodes[0].add_side_packet("legacy-n0", |_| Ok(()));
     net.link(0, 1);
     for _ in 0..60 {
-        let legacy = build_timesync_announce_with_sender("GS", 50, UTC + net.mono()).unwrap();
+        let legacy = build_timesync_announce_with_sender("N0", 50, UTC + net.mono()).unwrap();
         net.nodes[0].rx_from_side(&legacy, side).unwrap();
         net.run(100);
     }
@@ -509,10 +509,10 @@ fn targeted_requests_are_answered_only_by_their_target() {
 #[test]
 fn hop_by_hop_sync_does_not_add_traffic_to_the_upstream_link() {
     let mut net = Net::new(&[
-        ("GS", cfg(TimeSyncRole::Source, 50)),
-        ("RF", consumer()),
-        ("FC", consumer()),
-        ("PB", consumer()),
+        ("N0", cfg(TimeSyncRole::Source, 50)),
+        ("N5", consumer()),
+        ("N1", consumer()),
+        ("N4", consumer()),
     ]);
     let radio = net.link(0, 1);
     net.link(1, 2);
@@ -527,7 +527,7 @@ fn hop_by_hop_sync_does_not_add_traffic_to_the_upstream_link() {
         .iter()
         .filter(|f| (f.from, f.to) == (link.a, link.b) || (f.from, f.to) == (link.b, link.a))
         .collect();
-    // One announce, one request and one response per interval, whatever sits behind RF.
+    // One announce, one request and one response per interval, whatever sits behind N5.
     assert!(
         up.len() <= 3 * 11,
         "radio carried {} time sync frames",

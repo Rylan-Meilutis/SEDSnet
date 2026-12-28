@@ -11,7 +11,7 @@ fn startup_optin_fixed_time_late_fragmented_fresh_report_keeps_all_originals() {
     let memory = crate::config::RuntimeMemoryConfig::new(1024 * 1024, 128, 4096, 1.5).unwrap();
     let router = Router::new_with_clock(
         RouterConfig::new([])
-            .with_sender("RF")
+            .with_sender("N5")
             .with_memory_config(memory)
             .unwrap(),
         Box::new(move || time.load(Ordering::SeqCst)),
@@ -125,7 +125,7 @@ fn startup_optin_fixed_time_late_fragmented_fresh_report_keeps_all_originals() {
     let original = Packet::new_with_nonce(
         ty,
         &[ep],
-        "FC",
+        "N1",
         now.load(Ordering::SeqCst),
         7,
         Arc::from(vec![0x55; 1024]),
@@ -138,7 +138,7 @@ fn startup_optin_fixed_time_late_fragmented_fresh_report_keeps_all_originals() {
     );
     let time = now.clone();
     let receiver = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || time.load(Ordering::SeqCst)),
     );
     let input = receiver.add_side_packed_with_options("finite-radio", |_| Ok(()), options);
@@ -248,7 +248,7 @@ fn partially_admitted_report_with_three_catalogs_keeps_cursor_ownership() {
     let memory = crate::config::RuntimeMemoryConfig::new(1024 * 1024, 128, 4096, 1.5).unwrap();
     let router = Router::new_with_clock(
         RouterConfig::new([])
-            .with_sender("RF")
+            .with_sender("N5")
             .with_memory_config(memory)
             .unwrap(),
         Box::new(move || time.load(Ordering::SeqCst)),
@@ -339,7 +339,7 @@ fn partially_admitted_report_with_three_catalogs_keeps_cursor_ownership() {
     let original = Packet::new_with_nonce(
         ty,
         &[ep],
-        "FC",
+        "N1",
         now.load(Ordering::SeqCst),
         7,
         Arc::from(vec![0x55; 1024]),
@@ -352,7 +352,7 @@ fn partially_admitted_report_with_three_catalogs_keeps_cursor_ownership() {
     );
     let time = now.clone();
     let receiver = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || time.load(Ordering::SeqCst)),
     );
     let input = receiver.add_side_packed_with_options("finite-radio", |_| Ok(()), options);

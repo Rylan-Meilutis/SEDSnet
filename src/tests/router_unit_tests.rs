@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn cow_discovery_rejected_growth_keeps_original_graph_and_routes() {
     crate::tests::ensure_common_test_schema();
-    let node = Router::new_with_clock(RouterConfig::default().with_sender("GB"), Box::new(|| 0));
+    let node = Router::new_with_clock(RouterConfig::default().with_sender("N8"), Box::new(|| 0));
     let side = node.add_side_packed("can", |_| Ok(()));
     let baseline = discovery::build_discovery_topology(
         "PEER",

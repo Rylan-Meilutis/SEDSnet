@@ -51,7 +51,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
     .unwrap();
 
     topology
-        .gs
+        .n0
         .enable_network_variable(var_ty, NetworkVariablePermissions::READ_WRITE)
         .unwrap();
     topology
@@ -63,47 +63,47 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
         .enable_network_variable(var_ty, NetworkVariablePermissions::READ_ONLY)
         .unwrap();
     topology
-        .gs
+        .n0
         .set_source_route_mode(None, RouteSelectionMode::Weighted)
         .unwrap();
     topology
-        .gs
-        .set_route_weight(None, topology.gs_gw_side, 4)
+        .n0
+        .set_route_weight(None, topology.n0_gw_side, 4)
         .unwrap();
     topology
-        .gs
-        .set_route_weight(None, topology.gs_rf_side, 1)
+        .n0
+        .set_route_weight(None, topology.n0_n5_side, 1)
         .unwrap();
     topology
-        .gs
-        .set_typed_route(None, DataType::named("GPS_DATA"), topology.gs_gw_side, true)
+        .n0
+        .set_typed_route(None, DataType::named("GPS_DATA"), topology.n0_gw_side, true)
         .unwrap();
     topology
-        .gs
-        .set_typed_route(None, var_ty, topology.gs_gw_side, true)
+        .n0
+        .set_typed_route(None, var_ty, topology.n0_gw_side, true)
         .unwrap();
     topology
-        .gs
-        .set_typed_route(None, bytes_ty, topology.gs_gw_side, true)
+        .n0
+        .set_typed_route(None, bytes_ty, topology.n0_gw_side, true)
         .unwrap();
     topology
         .gw
         .set_source_route_mode(None, RouteSelectionMode::Failover)
         .unwrap();
     topology
-        .rf
+        .n5
         .set_source_route_mode(None, RouteSelectionMode::Weighted)
         .unwrap();
     topology
         .gw
-        .set_typed_route(None, DataType::named("GPS_DATA"), topology.gw_ab_side, true)
+        .set_typed_route(None, DataType::named("GPS_DATA"), topology.gw_n3_side, true)
         .unwrap();
     topology
         .gw
-        .set_route_priority(None, topology.gw_ab_side, 1)
+        .set_route_priority(None, topology.gw_n3_side, 1)
         .unwrap();
 
-    let temp_router_side = topology.daq.add_side_packed_with_options(
+    let temp_router_side = topology.n6.add_side_packed_with_options(
         "planned_temp_diag",
         |_bytes| Ok(()),
         RouterSideOptions {
@@ -111,7 +111,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
             ..RouterSideOptions::default().with_ipv6_like_compact_header_target()
         },
     );
-    topology.daq.remove_side(temp_router_side).unwrap();
+    topology.n6.remove_side(temp_router_side).unwrap();
     let temp_relay_side = topology.gw.add_side_packet_with_options(
         "planned_temp_ingress",
         |_pkt| Ok(()),
@@ -131,13 +131,13 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
         .unwrap();
     topology.gw.remove_side(temp_relay_side).unwrap();
 
-    topology.gs.set_timesync_config(Some(TimeSyncConfig {
+    topology.n0.set_timesync_config(Some(TimeSyncConfig {
         role: TimeSyncRole::Source,
         priority: 1,
         ..TimeSyncConfig::default()
     }));
     topology
-        .gs
+        .n0
         .set_local_network_time(sedsnet::timesync::PartialNetworkTime {
             year: Some(2026),
             month: Some(6),
@@ -160,7 +160,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
             .bind_p2p_port(80, move |msg| {
                 let payload = core::str::from_utf8(msg.payload).unwrap_or("<binary>");
                 hits.lock().unwrap().push(format!(
-                    "AB:{}:{}:{payload}",
+                    "N3:{}:{}:{payload}",
                     msg.source_hostname, msg.source_port
                 ));
                 Ok(())
@@ -174,7 +174,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
             .bind_p2p_port(8080, move |msg| {
                 let payload = core::str::from_utf8(msg.payload).unwrap_or("<binary>");
                 hits.lock().unwrap().push(format!(
-                    "VB:{}:{}:{payload}",
+                    "N2:{}:{}:{payload}",
                     msg.source_hostname, msg.source_port
                 ));
                 Ok(())
@@ -184,11 +184,11 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
     {
         let hits = p2p_hits.clone();
         topology
-            .daq
+            .n6
             .bind_p2p_port(7000, move |msg| {
                 let payload = core::str::from_utf8(msg.payload).unwrap_or("<binary>");
                 hits.lock().unwrap().push(format!(
-                    "DAQ:{}:{}:{payload}",
+                    "N6:{}:{}:{payload}",
                     msg.source_hostname, msg.source_port
                 ));
                 Ok(())
@@ -221,12 +221,12 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
     let mut active_stream_opened_tick = 0usize;
     let mut active_stream_sent = false;
 
-    topology.gs.announce_discovery().unwrap();
+    topology.n0.announce_discovery().unwrap();
     topology.gw.announce_discovery().unwrap();
-    topology.rf.announce_discovery().unwrap();
+    topology.n5.announce_discovery().unwrap();
     topology.actuator.announce_discovery().unwrap();
     topology.valve.announce_discovery().unwrap();
-    topology.daq.announce_discovery().unwrap();
+    topology.n6.announce_discovery().unwrap();
     topology.power.announce_discovery().unwrap();
     topology.flight.announce_discovery().unwrap();
 
@@ -235,41 +235,41 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
 
         if tick == 120 {
             topology
-                .gs
-                .set_side_egress_enabled(topology.gs_rf_side, false)
+                .n0
+                .set_side_egress_enabled(topology.n0_n5_side, false)
                 .unwrap();
             policy.planned_disconnects += 1;
         }
         if tick == SOAK_REPLY_OUTAGE_TICK {
-            // Ask for the peers' Schema while the Gateway cannot answer.
-            topology.gs.request_schema().unwrap();
+            // Ask for the peers' Schema while the Hub cannot answer.
+            topology.n0.request_schema().unwrap();
         }
         if tick == 155 {
             topology
-                .gs
-                .set_side_egress_enabled(topology.gs_rf_side, true)
+                .n0
+                .set_side_egress_enabled(topology.n0_n5_side, true)
                 .unwrap();
         }
         if tick == 260 {
             topology
                 .gw
-                .set_side_ingress_enabled(topology.gw_daq_side, false)
+                .set_side_ingress_enabled(topology.gw_n6_side, false)
                 .unwrap();
             policy.planned_disconnects += 1;
         }
         if tick == 300 {
             topology
                 .gw
-                .set_side_ingress_enabled(topology.gw_daq_side, true)
+                .set_side_ingress_enabled(topology.gw_n6_side, true)
                 .unwrap();
         }
         if tick == tick_count / 2 {
             topology
                 .gw
-                .clear_typed_route(None, DataType::named("GPS_DATA"), topology.gw_ab_side)
+                .clear_typed_route(None, DataType::named("GPS_DATA"), topology.gw_n3_side)
                 .unwrap();
             topology
-                .gs
+                .n0
                 .set_source_route_mode(None, RouteSelectionMode::Failover)
                 .unwrap();
         }
@@ -283,7 +283,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
             )
             .unwrap()
             .with_nonce((issued_reliable & 0xFFFF) as u16);
-            topology.gs.tx(pkt).unwrap();
+            topology.n0.tx(pkt).unwrap();
             issued_reliable += 1;
         }
 
@@ -295,7 +295,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
                 topology.now.load(Ordering::SeqCst),
             )
             .unwrap();
-            topology.gs.set_network_variable(pkt).unwrap();
+            topology.n0.set_network_variable(pkt).unwrap();
             issued_variables += 1;
         }
 
@@ -304,20 +304,20 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
             let pkt = Packet::new(
                 bytes_ty,
                 &[DataEndpoint::named("SD_CARD")],
-                "SOAK_GS",
+                "SOAK_N0",
                 topology.now.load(Ordering::SeqCst),
                 Arc::<[u8]>::from(payload),
             )
             .unwrap();
-            topology.gs.tx(pkt).unwrap();
+            topology.n0.tx(pkt).unwrap();
             issued_large_payloads += 1;
         }
 
         if tick % 72 == 0 {
             let payload = format!("GET /status/{issued_p2p_hostname} HTTP/1.1\r\n\r\n");
             if topology
-                .gs
-                .send_p2p_to_hostname("AB", 80, 49_152, payload.as_bytes())
+                .n0
+                .send_p2p_to_hostname("N3", 80, 49_152, payload.as_bytes())
                 .is_ok()
             {
                 issued_p2p_hostname += 1;
@@ -327,8 +327,8 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
         if tick % 108 == 0 {
             let payload = format!("POST /valve/{issued_p2p_hostname} HTTP/1.1\r\n\r\n");
             if topology
-                .gs
-                .send_p2p_to_hostname("VB", 8080, 49_153, payload.as_bytes())
+                .n0
+                .send_p2p_to_hostname("N2", 8080, 49_153, payload.as_bytes())
                 .is_ok()
             {
                 issued_p2p_hostname += 1;
@@ -336,11 +336,11 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
         }
 
         if tick % 120 == 0
-            && let Some(entry) = topology.gs.resolve_hostname("DAQ")
+            && let Some(entry) = topology.n0.resolve_hostname("N6")
         {
             let payload = format!("GET /samples/{issued_p2p_address} HTTP/1.1\r\n\r\n");
             if topology
-                .gs
+                .n0
                 .send_p2p_to_address(entry.address, 7000, 49_154, payload.as_bytes())
                 .is_ok()
             {
@@ -351,7 +351,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
         if tick >= 80
             && tick % 20 == 0
             && active_stream.is_none()
-            && let Ok(stream) = topology.gs.open_p2p_stream_to_hostname("AB", 8081, 49_155)
+            && let Ok(stream) = topology.n0.open_p2p_stream_to_hostname("N3", 8081, 49_155)
         {
             active_stream = Some(stream);
             active_stream_opened_tick = tick;
@@ -363,7 +363,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
             && tick.saturating_sub(active_stream_opened_tick) > 80
             && let Some(stream) = active_stream.take()
         {
-            let _ = topology.gs.reset_p2p_stream(stream);
+            let _ = topology.n0.reset_p2p_stream(stream);
             active_stream_sent = false;
         }
 
@@ -373,7 +373,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
         {
             let payload = format!("GET /stream/{issued_p2p_streams} HTTP/1.1\r\n\r\n");
             if topology
-                .gs
+                .n0
                 .send_p2p_stream(stream, payload.as_bytes())
                 .is_ok()
             {
@@ -387,21 +387,21 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
             && tick % 160 == 120
             && let Some(stream) = active_stream.take()
         {
-            let _ = topology.gs.close_p2p_stream(stream);
+            let _ = topology.n0.close_p2p_stream(stream);
             active_stream_sent = false;
         }
 
         if tick % 50 == 0 {
-            topology.gs.announce_discovery().unwrap();
+            topology.n0.announce_discovery().unwrap();
             topology.gw.announce_discovery().unwrap();
-            topology.rf.announce_discovery().unwrap();
+            topology.n5.announce_discovery().unwrap();
             topology.actuator.announce_discovery().unwrap();
             topology.valve.announce_discovery().unwrap();
-            topology.daq.announce_discovery().unwrap();
+            topology.n6.announce_discovery().unwrap();
             topology.power.announce_discovery().unwrap();
             topology.flight.announce_discovery().unwrap();
-            topology.gs.request_topology().unwrap();
-            topology.gs.request_schema().unwrap();
+            topology.n0.request_topology().unwrap();
+            topology.n0.request_schema().unwrap();
         }
 
         if tick % 64 == 0 {
@@ -409,28 +409,28 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
             let _ = topology.actuator.get_network_variable(var_ty, Some(10));
         }
 
-        tolerate_soak_backpressure(topology.gs.periodic(0));
+        tolerate_soak_backpressure(topology.n0.periodic(0));
         tolerate_soak_backpressure(topology.actuator.periodic(0));
         tolerate_soak_backpressure(topology.valve.periodic(0));
-        tolerate_soak_backpressure(topology.daq.periodic(0));
+        tolerate_soak_backpressure(topology.n6.periodic(0));
         tolerate_soak_backpressure(topology.power.periodic(0));
         tolerate_soak_backpressure(topology.flight.periodic(0));
         tolerate_soak_backpressure(topology.gw.periodic(0));
-        tolerate_soak_backpressure(topology.rf.periodic(0));
+        tolerate_soak_backpressure(topology.n5.periodic(0));
         pump_soak_topology(&topology, tick, &mut policy);
         topology.advance(tick_ms);
     }
 
     policy.down_until_tick.fill(0);
     for settle_tick in 0..800 {
-        tolerate_soak_backpressure(topology.gs.periodic(0));
+        tolerate_soak_backpressure(topology.n0.periodic(0));
         tolerate_soak_backpressure(topology.actuator.periodic(0));
         tolerate_soak_backpressure(topology.valve.periodic(0));
-        tolerate_soak_backpressure(topology.daq.periodic(0));
+        tolerate_soak_backpressure(topology.n6.periodic(0));
         tolerate_soak_backpressure(topology.power.periodic(0));
         tolerate_soak_backpressure(topology.flight.periodic(0));
         tolerate_soak_backpressure(topology.gw.periodic(0));
-        tolerate_soak_backpressure(topology.rf.periodic(0));
+        tolerate_soak_backpressure(topology.n5.periodic(0));
         pump_soak_topology(&topology, tick_count + settle_tick, &mut policy);
         topology.advance(RELIABLE_RETRANSMIT_MS);
     }
@@ -441,7 +441,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
     policy.down_until_tick.fill(0);
     let recovery_marker = 65_000u32;
     topology
-        .gs
+        .n0
         .tx(Packet::from_f32_slice(
             DataType::named("GPS_DATA"),
             &[recovery_marker as f32, 0.25, 0.5],
@@ -469,11 +469,11 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
             .lock()
             .unwrap()
             .contains(&recovery_marker),
-        "fresh command must arrive after restoring links; GS topology={:?}; Gateway topology={:?}; Actuator topology={:?}; GS runtime={:?}; Gateway runtime={:?}",
-        topology.gs.export_topology(),
+        "fresh command must arrive after restoring links; N0 topology={:?}; Hub topology={:?}; Actuator topology={:?}; N0 runtime={:?}; Hub runtime={:?}",
+        topology.n0.export_topology(),
         topology.gw.export_topology(),
         topology.actuator.export_topology(),
-        topology.gs.export_runtime_stats(),
+        topology.n0.export_runtime_stats(),
         topology.gw.export_runtime_stats()
     );
     eprintln!(
@@ -487,12 +487,12 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
     // every queue drains (a stream still stuck would hold its frames).
     let hop_exhausted = |topology: &RocketTopology| -> u64 {
         [
-            topology.gs.export_runtime_stats(),
+            topology.n0.export_runtime_stats(),
             topology.gw.export_runtime_stats(),
-            topology.rf.export_runtime_stats(),
+            topology.n5.export_runtime_stats(),
             topology.actuator.export_runtime_stats(),
             topology.valve.export_runtime_stats(),
-            topology.daq.export_runtime_stats(),
+            topology.n6.export_runtime_stats(),
             topology.power.export_runtime_stats(),
             topology.flight.export_runtime_stats(),
         ]
@@ -506,7 +506,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
         "an outage longer than the hop retry window must have exercised hop resynchronisation"
     );
     for round in 0..3 {
-        topology.gs.request_schema().unwrap();
+        topology.n0.request_schema().unwrap();
         for resume_tick in 0..40 {
             pump_soak_topology(
                 &topology,
@@ -522,14 +522,14 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
         "a hop stream gave up again on clean links: it did not resume"
     );
     for (name, stats) in [
-        ("GS", topology.gs.export_runtime_stats()),
+        ("N0", topology.n0.export_runtime_stats()),
         ("GW", topology.gw.export_runtime_stats()),
-        ("RF", topology.rf.export_runtime_stats()),
-        ("AB", topology.actuator.export_runtime_stats()),
-        ("VB", topology.valve.export_runtime_stats()),
-        ("DAQ", topology.daq.export_runtime_stats()),
-        ("PB", topology.power.export_runtime_stats()),
-        ("FC", topology.flight.export_runtime_stats()),
+        ("N5", topology.n5.export_runtime_stats()),
+        ("N3", topology.actuator.export_runtime_stats()),
+        ("N2", topology.valve.export_runtime_stats()),
+        ("N6", topology.n6.export_runtime_stats()),
+        ("N4", topology.power.export_runtime_stats()),
+        ("N1", topology.flight.export_runtime_stats()),
     ] {
         assert_eq!(
             (stats.queues.tx_len, stats.queues.replay_len),
@@ -558,14 +558,14 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
         policy.random_disconnects > 0 && policy.planned_disconnects >= 2,
         "disconnect/reconnect paths were not exercised: {policy:?}"
     );
-    assert!(topology.gs.export_topology().routers.len() >= 2);
+    assert!(topology.n0.export_topology().routers.len() >= 2);
     assert!(topology.gw.export_topology().routers.len() >= 2);
-    let gs_stats = topology.gs.export_runtime_stats();
-    let gs_tx_packets: u64 = gs_stats.sides.iter().map(|side| side.tx_packets).sum();
-    let gs_rx_packets: u64 = gs_stats.sides.iter().map(|side| side.rx_packets).sum();
-    assert!(gs_tx_packets > 0);
-    assert!(gs_rx_packets > 0);
-    assert!(gs_stats.discovery.route_count > 0 || gs_stats.discovery.announcer_count > 0);
+    let n0_stats = topology.n0.export_runtime_stats();
+    let n0_tx_packets: u64 = n0_stats.sides.iter().map(|side| side.tx_packets).sum();
+    let n0_rx_packets: u64 = n0_stats.sides.iter().map(|side| side.rx_packets).sum();
+    assert!(n0_tx_packets > 0);
+    assert!(n0_rx_packets > 0);
+    assert!(n0_stats.discovery.route_count > 0 || n0_stats.discovery.announcer_count > 0);
     let gw_stats = topology.gw.export_runtime_stats();
     let accepted = topology
         .callback_admission
@@ -602,7 +602,7 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
     assert!(gw_rx_packets > 0);
     assert!(
         topology
-            .gs
+            .n0
             .export_memory_layout_json()
             .contains("network_variable_cache_bytes")
     );
@@ -613,27 +613,27 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
             .unwrap()
             .is_some()
     );
-    assert!(topology.gs.network_time_ms().is_some());
+    assert!(topology.n0.network_time_ms().is_some());
     assert!(issued_large_payloads > 0);
-    assert_eq!(topology.gs.current_address(), 0x1001);
+    assert_eq!(topology.n0.current_address(), 0x1001);
     assert_eq!(topology.actuator.current_address(), 0x2001);
     assert_eq!(topology.power.current_address(), 0x3001);
     assert_ne!(
         topology.valve.current_address(),
         0x2001,
-        "requested valve address should shift when it conflicts with AB's static address"
+        "requested valve address should shift when it conflicts with N3's static address"
     );
-    assert_ne!(topology.daq.current_address(), 0);
-    let gs_ab = topology.gs.resolve_hostname("AB").unwrap();
-    let gs_vb = topology.gs.resolve_hostname("VB").unwrap();
-    let gs_daq = topology.gs.resolve_hostname("DAQ").unwrap();
-    assert_eq!(gs_ab.address, 0x2001);
+    assert_ne!(topology.n6.current_address(), 0);
+    let n0_n3 = topology.n0.resolve_hostname("N3").unwrap();
+    let n0_n2 = topology.n0.resolve_hostname("N2").unwrap();
+    let n0_n6 = topology.n0.resolve_hostname("N6").unwrap();
+    assert_eq!(n0_n3.address, 0x2001);
     assert_eq!(
-        gs_ab.mode,
+        n0_n3.mode,
         sedsnet::router::AddressAssignmentMode::Static(0x2001)
     );
-    assert_ne!(gs_vb.address, 0x2001);
-    assert_eq!(gs_daq.address, topology.daq.current_address());
+    assert_ne!(n0_n2.address, 0x2001);
+    assert_eq!(n0_n6.address, topology.n6.current_address());
     assert!(issued_p2p_hostname > 0);
     assert!(issued_p2p_address > 0);
     let p2p_stream_hits = p2p_stream_hits.lock().unwrap().clone();
@@ -642,8 +642,8 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
         "P2P stream data was never issued; stream hits: {p2p_stream_hits:?}"
     );
     let p2p_hits = p2p_hits.lock().unwrap().clone();
-    let gs_topology_senders: Vec<String> = topology
-        .gs
+    let n0_topology_senders: Vec<String> = topology
+        .n0
         .export_topology()
         .routers
         .iter()
@@ -652,25 +652,25 @@ fn comprehensive_multinode_churn_soak_exercises_stack_features() {
     assert!(
         p2p_hits
             .iter()
-            .any(|hit| hit.starts_with("AB:GS:49152:GET /status/")),
-        "static-address P2P hostname service was not exercised: hits={p2p_hits:?}, topology={gs_topology_senders:?}"
+            .any(|hit| hit.starts_with("N3:N0:49152:GET /status/")),
+        "static-address P2P hostname service was not exercised: hits={p2p_hits:?}, topology={n0_topology_senders:?}"
     );
     assert!(
         p2p_hits
             .iter()
-            .any(|hit| hit.starts_with("VB:GS:49153:POST /valve/")),
+            .any(|hit| hit.starts_with("N2:N0:49153:POST /valve/")),
         "requested-address P2P hostname service was not exercised: {p2p_hits:?}"
     );
     assert!(
         p2p_hits
             .iter()
-            .any(|hit| hit.starts_with("DAQ:GS:49154:GET /samples/")),
+            .any(|hit| hit.starts_with("N6:N0:49154:GET /samples/")),
         "dynamic-address P2P address service was not exercised: {p2p_hits:?}"
     );
     assert!(
         p2p_stream_hits
             .iter()
-            .any(|hit| hit.starts_with("Accepted:GS:49155:0:")),
+            .any(|hit| hit.starts_with("Accepted:N0:49155:0:")),
         "P2P stream accept was not exercised: {p2p_stream_hits:?}"
     );
     assert!(

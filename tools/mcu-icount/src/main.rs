@@ -74,7 +74,7 @@ const N: u32 = 64;
 
 #[entry]
 fn main() -> ! {
-    // A clock as RF runs it: slewing out an offset, with a learned rate.
+    // A clock as a radio relay runs it: slewing out an offset, with a learned rate.
     let mut clock = SlewedNetworkClock::new(50_000);
     clock.steer_unix_ns(1_000_000_000, 1_767_225_600_000_000_000);
     clock.steer_unix_ns(2_000_000_000, 1_767_225_601_003_000_000);
@@ -101,10 +101,10 @@ fn main() -> ! {
         )));
     }
     marker(4);
-    // The router read every packet timestamp takes (RF leading on GPS time).
+    // The router read every packet timestamp takes (a radio relay leading on GPS time).
     let router = Router::new_with_clock(
         RouterConfig::new([])
-            .with_sender("RF")
+            .with_sender("N5")
             .with_timesync(TimeSyncConfig {
                 role: TimeSyncRole::Source,
                 priority: 70,

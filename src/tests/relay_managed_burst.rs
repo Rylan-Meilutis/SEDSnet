@@ -107,7 +107,7 @@ impl Sim {
             mute: Vec::new(),
         };
         // Neither hop runs hop-by-hop receipts: delivery is end to end, as on
-        // a gateway between a polled serial link and a CAN FD bus.
+        // a hub between a polled serial link and a CAN FD bus.
         for (node, name, opts) in [
             (WRITER, "link", side_options(1024, 16)),
             (RELAY, "link", side_options(1024, 16)),

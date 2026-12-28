@@ -70,7 +70,7 @@ fn relay_routes_targeted_status_to_a_direct_discovery_address_announcer() {
     );
 
     let address = AddressAdvertisement {
-        hostname: "GS".into(),
+        hostname: "N0".into(),
         address: 42,
         requested_address: 0,
         mode: ADDRESS_MODE_DYNAMIC,
@@ -90,16 +90,16 @@ fn relay_routes_targeted_status_to_a_direct_discovery_address_announcer() {
         },
     };
     relay
-        .rx_from_side(uplink, build_discovery_address("GS", 0, &address).unwrap())
+        .rx_from_side(uplink, build_discovery_address("N0", 0, &address).unwrap())
         .unwrap();
     relay.process_all_queues_with_timeout(0).unwrap();
     uplink_frames.lock().unwrap().clear();
 
-    let packet = Packet::new(status, &[ground_station], "VB", 1, Arc::<[u8]>::from([1u8])).unwrap();
+    let packet = Packet::new(status, &[ground_station], "N2", 1, Arc::<[u8]>::from([1u8])).unwrap();
     // Compact links may preserve only the assigned source address. The
     // frozen destination identity must still resolve through the direct
     // DiscoveryAddress advertisement instead of requiring a hostname.
-    let gs_hash = 42u64;
+    let n0_hash = 42u64;
     let packed = wire_format::pack_packet_with_wire_contract(
         &packet,
         Some(wire_format::ReliableHeader {
@@ -112,7 +112,7 @@ fn relay_routes_targeted_status_to_a_direct_discovery_address_announcer() {
             MessageDataType::UInt8,
             MessageClass::Data,
         )),
-        &[gs_hash],
+        &[n0_hash],
     )
     .unwrap();
     relay.rx_packed_from_side(can, packed.as_ref()).unwrap();
@@ -125,7 +125,7 @@ fn relay_routes_targeted_status_to_a_direct_discovery_address_announcer() {
     );
 
     uplink_frames.lock().unwrap().clear();
-    let packet = Packet::new(status, &[ground_station], "VB", 2, Arc::<[u8]>::from([2u8])).unwrap();
+    let packet = Packet::new(status, &[ground_station], "N2", 2, Arc::<[u8]>::from([2u8])).unwrap();
     let packed = wire_format::pack_packet_with_wire_contract(
         &packet,
         Some(wire_format::ReliableHeader {
@@ -155,12 +155,12 @@ fn relay_routes_targeted_status_to_a_direct_discovery_address_announcer() {
     relay
         .rx_from_side(
             uplink,
-            build_discovery_address("GS", 0, &bridge_only_address).unwrap(),
+            build_discovery_address("N0", 0, &bridge_only_address).unwrap(),
         )
         .unwrap();
     relay.process_all_queues_with_timeout(0).unwrap();
     uplink_frames.lock().unwrap().clear();
-    let packet = Packet::new(status, &[ground_station], "VB", 3, Arc::<[u8]>::from([3u8])).unwrap();
+    let packet = Packet::new(status, &[ground_station], "N2", 3, Arc::<[u8]>::from([3u8])).unwrap();
     let packed = wire_format::pack_packet_with_wire_contract(
         &packet,
         Some(wire_format::ReliableHeader {
@@ -185,7 +185,7 @@ fn relay_routes_targeted_status_to_a_direct_discovery_address_announcer() {
     );
 
     uplink_frames.lock().unwrap().clear();
-    let packet = Packet::new(status, &[ground_station], "VB", 4, Arc::<[u8]>::from([4u8])).unwrap();
+    let packet = Packet::new(status, &[ground_station], "N2", 4, Arc::<[u8]>::from([4u8])).unwrap();
     let packed = wire_format::pack_packet_with_wire_contract(
         &packet,
         Some(wire_format::ReliableHeader {
@@ -211,7 +211,7 @@ fn relay_routes_targeted_status_to_a_direct_discovery_address_announcer() {
 
     uplink_frames.lock().unwrap().clear();
     relay
-        .rx_from_side(uplink, build_discovery_address("GS", 0, &address).unwrap())
+        .rx_from_side(uplink, build_discovery_address("N0", 0, &address).unwrap())
         .unwrap();
     relay.process_all_queues_with_timeout(0).unwrap();
     uplink_frames.lock().unwrap().clear();
@@ -241,7 +241,7 @@ fn relay_routes_targeted_status_to_a_direct_discovery_address_announcer() {
     uplink_frames.lock().unwrap().clear();
     alternate_frames.lock().unwrap().clear();
 
-    let packet = Packet::new(status, &[ground_station], "VB", 5, Arc::<[u8]>::from([5u8])).unwrap();
+    let packet = Packet::new(status, &[ground_station], "N2", 5, Arc::<[u8]>::from([5u8])).unwrap();
     let packed = wire_format::pack_packet_with_wire_contract(
         &packet,
         Some(wire_format::ReliableHeader {
@@ -881,7 +881,7 @@ fn standalone_relay_clock_allowance_is_committed_only_after_handoff() {
             Packet::new(
                 DataType::TimeSyncAnnounce,
                 &[DataEndpoint::TimeSync],
-                "GS",
+                "N0",
                 stamp,
                 crate::router::encode_slice_le(&[1u64, 1792640000000 + stamp]),
             )

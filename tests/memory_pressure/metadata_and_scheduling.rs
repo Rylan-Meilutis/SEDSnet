@@ -140,8 +140,8 @@ fn full_topology_response_has_bounded_snapshot_allocation_peak() {
     let _reset = Reset;
     let router = Router::new_with_clock(
         RouterConfig::default()
-            .with_sender("GB")
-            .with_preferred_discovery_master("GS"),
+            .with_sender("N8")
+            .with_preferred_discovery_master("N0"),
         Box::new(|| 0),
     );
     let ingress = router.add_side_packed("can", |_| Ok(()));
@@ -161,7 +161,7 @@ fn full_topology_response_has_bounded_snapshot_allocation_peak() {
         )
         .unwrap();
     router.drain_queues_with_timeout(0).unwrap();
-    let request = sedsnet::discovery::build_discovery_topology_request("GS", 0).unwrap();
+    let request = sedsnet::discovery::build_discovery_topology_request("N0", 0).unwrap();
     let before = packets.load(Ordering::Relaxed);
     LIVE_ALLOCATION_DELTA.with(|n| n.set(Some(0)));
     PEAK_ALLOCATION_DELTA.with(|n| n.set(0));

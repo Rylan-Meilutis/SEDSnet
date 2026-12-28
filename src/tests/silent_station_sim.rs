@@ -1,7 +1,7 @@
-//! Host sim of a station going silent (RRLS hand-back with its discovery
-//! leave lost): GS and RRLS share the radio with RF; FC sits behind RF on CAN.
-//! Both stations host the station endpoint. After the RRLS stops hearing and
-//! sending, RF's and FC's reliable station frames must keep reaching the GS.
+//! Host sim of a station going silent (N7 hand-back with its discovery
+//! leave lost): N0 and N7 share the radio with N5; N1 sits behind N5 on CAN.
+//! Both stations host the station endpoint. After the N7 stops hearing and
+//! sending, N5's and N1's reliable station frames must keep reaching the N0.
 use super::*;
 use crate::router::Clock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -14,10 +14,10 @@ impl Clock for SimClock {
     }
 }
 
-const GS: usize = 0;
+const N0: usize = 0;
 const RR: usize = 1;
-const RF: usize = 2;
-const FC: usize = 3;
+const N5: usize = 2;
+const N1: usize = 3;
 
 /// (node, side, radio, outbox)
 type Side = (usize, RouterSideId, bool, Arc<Mutex<Vec<Vec<u8>>>>);
@@ -29,13 +29,13 @@ pub(crate) struct Sim {
     sides: Vec<Side>,
     flight: Vec<(u64, usize, Vec<u8>)>,
     pub rr_silent: bool,
-    /// Frames of the station type delivered to the GS / RRLS handler, by sender.
-    pub gs_got: Arc<Mutex<Vec<(u64, String, u64)>>>,
+    /// Frames of the station type delivered to the N0 / N7 handler, by sender.
+    pub n0_got: Arc<Mutex<Vec<(u64, String, u64)>>>,
     pub rr_got: Arc<AtomicUsize>,
     pub ty: DataType,
     pub ep: DataEndpoint,
-    /// RF's radio writes of the station type: (ms, sender, packet id, targets).
-    pub rf_air: Vec<(u64, String, u64, Vec<u64>)>,
+    /// N5's radio writes of the station type: (ms, sender, packet id, targets).
+    pub n5_air: Vec<(u64, String, u64, Vec<u64>)>,
 }
 
 pub(crate) fn station_schema(mode: crate::ReliableMode) -> (DataType, DataEndpoint) {
@@ -61,13 +61,13 @@ impl Sim {
     pub(crate) fn new(mode: crate::ReliableMode) -> Self {
         let (ty, ep) = station_schema(mode);
         let now = Arc::new(AtomicU64::new(1_000));
-        let gs_got: Arc<Mutex<Vec<(u64, String, u64)>>> = Arc::default();
+        let n0_got: Arc<Mutex<Vec<(u64, String, u64)>>> = Arc::default();
         let rr_got = Arc::new(AtomicUsize::new(0));
         let mut nodes = Vec::new();
-        for (i, name) in ["GS", "RRLS", "RF", "FC"].iter().enumerate() {
+        for (i, name) in ["N0", "N7", "N5", "N1"].iter().enumerate() {
             let cfg = match i {
-                GS => {
-                    let got = gs_got.clone();
+                N0 => {
+                    let got = n0_got.clone();
                     let clock = now.clone();
                     RouterConfig::new([EndpointHandler::new_packet_handler(ep, move |p| {
                         got.lock().unwrap().push((
@@ -98,17 +98,17 @@ impl Sim {
             sides: Vec::new(),
             flight: Vec::new(),
             rr_silent: false,
-            gs_got,
+            n0_got,
             rr_got,
             ty,
             ep,
-            rf_air: Vec::new(),
+            n5_air: Vec::new(),
         };
-        sim.add_side(GS, true); // 0
+        sim.add_side(N0, true); // 0
         sim.add_side(RR, true); // 1
-        sim.add_side(RF, true); // 2
-        sim.add_side(RF, false); // 3: RF CAN
-        sim.add_side(FC, false); // 4: FC CAN
+        sim.add_side(N5, true); // 2
+        sim.add_side(N5, false); // 3: N5 CAN
+        sim.add_side(N1, false); // 4: N1 CAN
         sim
     }
 
@@ -126,7 +126,7 @@ impl Sim {
     }
 
     pub(crate) fn publish(&self, node: usize, seq: u64) {
-        let sender = ["GS", "RRLS", "RF", "FC"][node];
+        let sender = ["N0", "N7", "N5", "N1"][node];
         let pkt = Packet::new(
             self.ty,
             &[self.ep],
@@ -157,11 +157,11 @@ impl Sim {
                     continue;
                 }
                 if radio {
-                    if node == RF
+                    if node == N5
                         && let Ok(p) = wire_format::unpack_packet(&b)
                         && p.data_type() == self.ty
                     {
-                        self.rf_air.push((
+                        self.n5_air.push((
                             t,
                             p.sender().to_string(),
                             p.packet_id(),
@@ -203,9 +203,9 @@ impl Sim {
     }
 }
 
-/// Runs: both stations up for `up_s`, then the RRLS silent for `silent_s`; RF
-/// and FC publish one station frame per second each. Returns, for frames
-/// published after the cut, the GS delivery delay of each (None: never).
+/// Runs: both stations up for `up_s`, then the N7 silent for `silent_s`; N5
+/// and N1 publish one station frame per second each. Returns, for frames
+/// published after the cut, the N0 delivery delay of each (None: never).
 pub(crate) fn run(
     mode: crate::ReliableMode,
     up_s: u64,
@@ -223,17 +223,17 @@ pub(crate) fn run(
         }
         if t.is_multiple_of(1_000) {
             seq += 1;
-            sim.publish(RF, seq);
-            published.push(("RF".into(), seq, t));
+            sim.publish(N5, seq);
+            published.push(("N5".into(), seq, t));
         }
         if t % 1_000 == 500 {
             seq += 1;
-            sim.publish(FC, seq);
-            published.push(("FC".into(), seq, t));
+            sim.publish(N1, seq);
+            published.push(("N1".into(), seq, t));
         }
         sim.step();
     }
-    let got = sim.gs_got.lock().unwrap().clone();
+    let got = sim.n0_got.lock().unwrap().clone();
     let out = published
         .into_iter()
         .filter(|(_, _, at)| *at >= cut)
@@ -251,27 +251,27 @@ pub(crate) fn run(
 fn summary(label: &str, sim: &Sim, frames: &[(String, u64, Option<u64>)]) -> (usize, u64) {
     let lost = frames.iter().filter(|f| f.2.is_none()).count();
     let worst = frames.iter().filter_map(|f| f.2).max().unwrap_or(0);
-    let gs = Router::sender_hash("GS");
-    let rr = Router::sender_hash("RRLS");
+    let n0 = Router::sender_hash("N0");
+    let rr = Router::sender_hash("N7");
     let mut only_rr = 0;
     let mut both = 0;
-    let mut only_gs = 0;
-    for (_, _, _, targets) in &sim.rf_air {
-        match (targets.contains(&gs), targets.contains(&rr)) {
+    let mut only_n0 = 0;
+    for (_, _, _, targets) in &sim.n5_air {
+        match (targets.contains(&n0), targets.contains(&rr)) {
             (true, true) => both += 1,
             (false, true) => only_rr += 1,
-            (true, false) => only_gs += 1,
+            (true, false) => only_n0 += 1,
             _ => {}
         }
     }
     println!(
-        "{label}: {} frames after the cut, {lost} never reached the GS, worst delay {worst} ms; RF air targets both {both}, RRLS only {only_rr}, GS only {only_gs}",
+        "{label}: {} frames after the cut, {lost} never reached the N0, worst delay {worst} ms; N5 air targets both {both}, N7 only {only_rr}, N0 only {only_n0}",
         frames.len()
     );
     (lost, worst)
 }
 
-/// The station frames published after the RRLS went silent reach the GS
+/// The station frames published after the N7 went silent reach the N0
 /// promptly: none lost, each within 2 s.
 #[test]
 fn a_silent_station_does_not_stall_frames_to_the_other() {
@@ -283,10 +283,10 @@ fn a_silent_station_does_not_stall_frames_to_the_other() {
         let (sim, frames) = run(mode, 40, 50);
         let (lost, worst) = summary(&format!("{mode:?}"), &sim, &frames);
         println!(
-            "GS got {} total, RRLS got {}, RF air {}",
-            sim.gs_got.lock().unwrap().len(),
+            "N0 got {} total, N7 got {}, N5 air {}",
+            sim.n0_got.lock().unwrap().len(),
             sim.rr_got.load(Ordering::SeqCst),
-            sim.rf_air.len()
+            sim.n5_air.len()
         );
         let late: Vec<_> = frames
             .iter()

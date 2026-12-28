@@ -97,7 +97,7 @@ Common options:
 - call the `_id` variants when you need stable numeric IDs on the wire
 - load a JSON seed with `register_schema_json_file(...)`, `register_schema_json_path(...)`, or
   `register_schema_json_bytes(...)`
-- use `DataEndpoint::named("GROUNDSTATION")` and `DataType::named("GPS_DATA")` after registration
+- use `DataEndpoint::named("BASE_STATION")` and `DataType::named("GPS_DATA")` after registration
 - use `try_named(...)` or `endpoint_definition_by_name(...)` / `data_type_definition_by_name(...)`
   when missing schema should be handled as a normal error path
 
@@ -169,7 +169,7 @@ fn build_node() -> TelemetryResult<()> {
 
     let handler = EndpointHandler::new_packet_handler(DataEndpoint::named("RADIO"), |_pkt| Ok(()));
     let router_cfg = RouterConfig::new([handler])
-        .with_hostname("FC26_MAIN")
+        .with_hostname("NODE_MAIN")
         .with_static_address(0x1020_3040)
         .with_timesync(TimeSyncConfig {
             role: TimeSyncRole::Auto,
@@ -187,7 +187,7 @@ fn build_node() -> TelemetryResult<()> {
     router.set_address_assignment(AddressAssignmentMode::Requested(0x1020_3041))?;
 
     let relay_cfg = RelayConfig::default()
-        .with_sender("RF_RELAY")
+        .with_sender("RADIO_RELAY")
         .with_memory_config(memory)?;
     let relay = Relay::new_with_config(relay_cfg, Box::new(|| 0));
     let _ = (router, relay);

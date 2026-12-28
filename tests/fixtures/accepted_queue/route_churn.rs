@@ -1,6 +1,6 @@
 //! True end-to-end reliable causal fixture: packed transports only.
-//! Known unrelated GB, accepted close, no-owner drains, then real GS discovery.
-//! Hold actual GS E2E receipt bytes to prove pending ownership before retirement.
+//! Known unrelated N8, accepted close, no-owner drains, then real N0 discovery.
+//! Hold actual N0 E2E receipt bytes to prove pending ownership before retirement.
 use sedsnet::config;
 use sedsnet::router::{EndpointHandler, Router, RouterConfig, RouterSideId};
 use sedsnet::{MessageClass, MessageDataType, MessageElement, ReliableMode};
@@ -35,7 +35,7 @@ fn require(failures: &mut Vec<String>, condition: bool, message: impl Into<Strin
 pub fn run() {
     let local = config::register_endpoint("PACKED_CHURN_LOCAL", false).unwrap();
     let remote = config::register_endpoint("PACKED_CHURN_REMOTE", false).unwrap();
-    let unrelated = config::register_endpoint("PACKED_CHURN_GB_ONLY", false).unwrap();
+    let unrelated = config::register_endpoint("PACKED_CHURN_N8_ONLY", false).unwrap();
     let ty = config::register_data_type_with_description(
         "PACKED_CHURN_CLOSE_OPEN",
         "",
@@ -57,7 +57,7 @@ pub fn run() {
                 .push(packet.payload().to_vec());
             Ok(())
         })])
-        .with_sender("VB"),
+        .with_sender("N2"),
         Box::new(move || now.load(Ordering::SeqCst)),
     );
     let outgoing: Wire = Arc::new(Mutex::new(VecDeque::new()));
@@ -72,34 +72,34 @@ pub fn run() {
         Ok(())
     });
     let now = clock.clone();
-    let gb = Router::new_with_clock(
+    let n8 = Router::new_with_clock(
         RouterConfig::new([EndpointHandler::new_packet_handler(unrelated, |_| Ok(()))])
-            .with_sender("GB"),
+            .with_sender("N8"),
         Box::new(move || now.load(Ordering::SeqCst)),
     );
-    let gb_out: Wire = Arc::new(Mutex::new(VecDeque::new()));
-    let tx = gb_out.clone();
-    let gb_side = gb.add_side_packed("shared-can", move |bytes| {
+    let n8_out: Wire = Arc::new(Mutex::new(VecDeque::new()));
+    let tx = n8_out.clone();
+    let n8_side = n8.add_side_packed("shared-can", move |bytes| {
         tx.lock().unwrap().push_back(bytes.to_vec());
         Ok(())
     });
     source.clear_queues();
-    gb.clear_queues();
-    gb.announce_discovery().unwrap();
+    n8.clear_queues();
+    n8.announce_discovery().unwrap();
     for _ in 0..15 {
-        let _ = gb.process_all_queues_with_timeout(0);
-        for bytes in take(&gb_out) {
+        let _ = n8.process_all_queues_with_timeout(0);
+        for bytes in take(&n8_out) {
             endpoint(&source, source_side, &bytes)
         }
         let _ = source.process_all_queues_with_timeout(0);
         for bytes in take(&outgoing) {
-            endpoint(&gb, gb_side, &bytes)
+            endpoint(&n8, n8_side, &bytes)
         }
     }
     source.clear_queues();
-    gb.clear_queues();
+    n8.clear_queues();
     take(&outgoing);
-    take(&gb_out);
+    take(&n8_out);
     data_transmits.store(0, Ordering::SeqCst);
     let mut failures = Vec::new();
     source
@@ -111,10 +111,10 @@ pub fn run() {
         let _ = source.process_all_queues_with_timeout(0);
         no_route_queue_lens.push(source.export_runtime_stats().queues.tx_len);
         for bytes in take(&outgoing) {
-            endpoint(&gb, gb_side, &bytes)
+            endpoint(&n8, n8_side, &bytes)
         }
-        let _ = gb.process_all_queues_with_timeout(0);
-        for bytes in take(&gb_out) {
+        let _ = n8.process_all_queues_with_timeout(0);
+        for bytes in take(&n8_out) {
             endpoint(&source, source_side, &bytes)
         }
     }
@@ -146,7 +146,7 @@ pub fn run() {
             effects.lock().unwrap().push(packet.payload().to_vec());
             Ok(())
         })])
-        .with_sender("GS"),
+        .with_sender("N0"),
         Box::new(move || now.load(Ordering::SeqCst)),
     );
     let sink_out: Wire = Arc::new(Mutex::new(VecDeque::new()));
@@ -166,16 +166,16 @@ pub fn run() {
                 held_receipts.push((id, bytes))
             } else {
                 endpoint(&source, source_side, &bytes);
-                endpoint(&gb, gb_side, &bytes)
+                endpoint(&n8, n8_side, &bytes)
             }
         }
         let _ = source.process_all_queues_with_timeout(0);
         for bytes in take(&outgoing) {
-            endpoint(&gb, gb_side, &bytes);
+            endpoint(&n8, n8_side, &bytes);
             endpoint(&sink, sink_side, &bytes)
         }
-        let _ = gb.process_all_queues_with_timeout(0);
-        for bytes in take(&gb_out) {
+        let _ = n8.process_all_queues_with_timeout(0);
+        for bytes in take(&n8_out) {
             endpoint(&source, source_side, &bytes);
             endpoint(&sink, sink_side, &bytes)
         }
@@ -187,7 +187,7 @@ pub fn run() {
         clock.fetch_add(10, Ordering::SeqCst);
         let _ = source.process_all_queues_with_timeout(0);
         for bytes in take(&outgoing) {
-            endpoint(&gb, gb_side, &bytes);
+            endpoint(&n8, n8_side, &bytes);
             endpoint(&sink, sink_side, &bytes)
         }
         let _ = sink.process_all_queues_with_timeout(0);
@@ -196,7 +196,7 @@ pub fn run() {
                 held_receipts.push((id, bytes))
             } else {
                 endpoint(&source, source_side, &bytes);
-                endpoint(&gb, gb_side, &bytes)
+                endpoint(&n8, n8_side, &bytes)
             }
         }
     }
@@ -218,7 +218,7 @@ pub fn run() {
     require(
         &mut failures,
         !matched_ack_ids.is_empty(),
-        "no actual GS owner ACK bytes matched a pending status packet",
+        "no actual N0 owner ACK bytes matched a pending status packet",
     );
     let before_ack_remote = remote_effects.lock().unwrap().clone();
     require(
@@ -239,18 +239,18 @@ pub fn run() {
         matched_ack_ids
             .iter()
             .all(|id| !after_first_ack.iter().any(|row| row.packet_id == *id)),
-        "delivering actual GS owner ACK bytes did not retire matching pending packet",
+        "delivering actual N0 owner ACK bytes did not retire matching pending packet",
     );
     let mut delivered_receipts = matched_ack_ids.len();
     for _ in 0..60 {
         clock.fetch_add(20, Ordering::SeqCst);
         let _ = source.process_all_queues_with_timeout(0);
         for bytes in take(&outgoing) {
-            endpoint(&gb, gb_side, &bytes);
+            endpoint(&n8, n8_side, &bytes);
             endpoint(&sink, sink_side, &bytes)
         }
-        let _ = gb.process_all_queues_with_timeout(0);
-        for bytes in take(&gb_out) {
+        let _ = n8.process_all_queues_with_timeout(0);
+        for bytes in take(&n8_out) {
             endpoint(&source, source_side, &bytes);
             endpoint(&sink, sink_side, &bytes)
         }
@@ -260,7 +260,7 @@ pub fn run() {
                 delivered_receipts += 1
             }
             endpoint(&source, source_side, &bytes);
-            endpoint(&gb, gb_side, &bytes)
+            endpoint(&n8, n8_side, &bytes)
         }
         if remote_effects.lock().unwrap().as_slice() == [vec![0], vec![1]]
             && source
@@ -291,7 +291,7 @@ pub fn run() {
         format!("status E2E pending remains after real receipts: {pending:?}"),
     );
     println!(
-        "TRACE no_route_tx={no_route_queue_lens:?} local_before_owner={locals_without_owner:?} status_wire_before_owner={sent_without_owner} pending_status_ids_before_ack={pending_ids_before:?} matching_actual_gs_ack_ids={matched_ack_ids:?} ack_deliveries={delivered_receipts} before_ack_remote={before_ack_remote:?} remote={received:?} local={local:?} pending_after={}",
+        "TRACE no_route_tx={no_route_queue_lens:?} local_before_owner={locals_without_owner:?} status_wire_before_owner={sent_without_owner} pending_status_ids_before_ack={pending_ids_before:?} matching_actual_n0_ack_ids={matched_ack_ids:?} ack_deliveries={delivered_receipts} before_ack_remote={before_ack_remote:?} remote={received:?} local={local:?} pending_after={}",
         pending.iter().filter(|row| row.data_type == ty).count()
     );
     if !failures.is_empty() {
@@ -301,6 +301,6 @@ pub fn run() {
         std::process::exit(1)
     }
     println!(
-        "PASS packed transport: accepted close survives three no-owner drains; real GS discovery restores ordered close/open exactly once; pending exists before actual peer receipt bytes retire it"
+        "PASS packed transport: accepted close survives three no-owner drains; real N0 discovery restores ordered close/open exactly once; pending exists before actual peer receipt bytes retire it"
     );
 }

@@ -76,10 +76,10 @@ fn packed_best_effort_forwarding_has_bounded_allocation_work() {
         Ok(())
     });
     let topology = build_discovery_topology(
-        "GS",
+        "N0",
         0,
         &[TopologyBoardNode {
-            sender_id: "GS".into(),
+            sender_id: "N0".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
             connections: vec![],
@@ -165,10 +165,10 @@ fn large_transit_payload_is_not_decoded_by_ack_route_checks() {
         Ok(())
     });
     let topology = build_discovery_topology(
-        "GS",
+        "N0",
         0,
         &[TopologyBoardNode {
-            sender_id: "GS".into(),
+            sender_id: "N0".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
             connections: vec![],
@@ -187,7 +187,7 @@ fn large_transit_payload_is_not_decoded_by_ack_route_checks() {
         })
         .collect::<Vec<_>>()
         .into();
-    let packet = Packet::new(ty, &[ep], "DAQ", 1, payload.clone()).unwrap();
+    let packet = Packet::new(ty, &[ep], "N6", 1, payload.clone()).unwrap();
     let packed = sedsnet::wire_format::pack_packet(&packet);
     // A frame that kept its payload raw is longer than the payload itself.
     assert!(
@@ -310,10 +310,10 @@ fn multi_endpoint_forwarding(endpoint_count: usize) {
         Ok(())
     });
     let topology = build_discovery_topology(
-        "GS",
+        "N0",
         0,
         &[TopologyBoardNode {
-            sender_id: "GS".into(),
+            sender_id: "N0".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
             connections: vec![],

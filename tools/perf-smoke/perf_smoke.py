@@ -36,7 +36,7 @@ Usage:
       # build the mcu image only and compare its flash/RAM with the baseline
   python3 tools/perf-smoke/perf_smoke.py --mcu-features fec-xor
   python3 tools/perf-smoke/perf_smoke.py --mcu-features fec
-      # mcu profiles with packet FEC (RF board / GS-class builds): their own
+      # mcu profiles with packet FEC (radio-relay board / host-class builds): their own
       # baseline sections ("mcu[fec-xor]", "mcu[fec]") gate the image and the
       # fec.* scenarios; --update with --mcu-features rewrites only that section
   python3 tools/perf-smoke/perf_smoke.py --mcu-features fec-decode-xor

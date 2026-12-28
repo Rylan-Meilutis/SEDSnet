@@ -104,7 +104,7 @@ fn exercise(use_relay: bool) {
             RouterConfig::default(),
             Box::new(move || tick.load(Ordering::Relaxed)),
         );
-        r.set_sender("GATEWAY");
+        r.set_sender("HUB");
         let mut opts = RouterSideOptions::default().with_small_packet_transport(64);
         opts.max_side_transport_templates = 1;
         let input = r.add_side_packed_with_options("can", |_| Ok(()), opts.clone());
@@ -120,10 +120,10 @@ fn exercise(use_relay: bool) {
     };
     bridge.learn_output(
         build_discovery_topology(
-            "GS",
+            "N0",
             0,
             &[TopologyBoardNode {
-                sender_id: "GS".into(),
+                sender_id: "N0".into(),
                 reachable_endpoints: vec![ep],
                 reachable_timesync_sources: vec![],
                 connections: vec![],
@@ -134,15 +134,15 @@ fn exercise(use_relay: bool) {
     bridge.drain().unwrap();
     bridge
         .receive(&sedsnet::wire_format::pack_packet(&packet(
-            types[0], ep, "DAQ", 0,
+            types[0], ep, "N6", 0,
         )))
         .unwrap();
     bridge.drain().unwrap();
-    bridge.learn_input(build_discovery_announce("DAQ", 0, &[]).unwrap());
+    bridge.learn_input(build_discovery_announce("N6", 0, &[]).unwrap());
     bridge.drain().unwrap();
     bridge
         .receive(&sedsnet::wire_format::pack_packet(&packet(
-            types[1], ep, "DAQ", 0,
+            types[1], ep, "N6", 0,
         )))
         .unwrap();
     bridge.drain().unwrap();
@@ -151,7 +151,7 @@ fn exercise(use_relay: bool) {
     for timestamp in 1..=32 {
         bridge
             .receive(&sedsnet::wire_format::pack_packet(&packet(
-                types[0], ep, "DAQ", timestamp,
+                types[0], ep, "N6", timestamp,
             )))
             .unwrap();
         #[cfg(feature = "compact-packet-store")]
@@ -166,7 +166,7 @@ fn exercise(use_relay: bool) {
         32,
         "{suffix}: evicted optional dictionary must not stop warm data"
     );
-    let cold = sedsnet::wire_format::pack_packet(&packet(types[2], ep, "DAQ", 99));
+    let cold = sedsnet::wire_format::pack_packet(&packet(types[2], ep, "N6", 99));
     assert!(matches!(
         bridge.receive(&cold),
         Err(TelemetryError::Io("memory pressure"))
@@ -176,13 +176,13 @@ fn exercise(use_relay: bool) {
         bridge.receive(&unknown),
         Err(TelemetryError::Io("memory pressure"))
     ));
-    let mut invalid = sedsnet::wire_format::pack_packet(&packet(types[0], ep, "DAQ", 99)).to_vec();
+    let mut invalid = sedsnet::wire_format::pack_packet(&packet(types[0], ep, "N6", 99)).to_vec();
     let last = invalid.len() - 1;
     invalid[last] ^= 1;
     assert!(bridge.receive(&invalid).is_err());
     bridge
         .receive(&sedsnet::wire_format::pack_packet(&packet(
-            types[0], ep, "DAQ", 100,
+            types[0], ep, "N6", 100,
         )))
         .unwrap();
     clock.store(200000, Ordering::Relaxed);

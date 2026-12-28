@@ -66,7 +66,7 @@ fn pressure(wire: &[u8]) -> Reset {
     Reset
 }
 #[test]
-fn gateway_and_standalone_relay_reclaim_dominant_sender_before_refusing_valve_report() {
+fn hub_and_standalone_relay_reclaim_dominant_sender_before_refusing_valve_report() {
     let ep = sedsnet::config::register_endpoint("FAIR_BULK_DEST", false).unwrap();
     let ty = sedsnet::config::register_data_type_with_description(
         "FAIR_FLOAT_REPORT",
@@ -90,7 +90,7 @@ fn gateway_and_standalone_relay_reclaim_dominant_sender_before_refusing_valve_re
         )
     };
     compact_report_pressure(ep, ty);
-    let wires: Vec<_> = (0..10).map(|i| make("DAQ", i + 1, 1.0)).collect();
+    let wires: Vec<_> = (0..10).map(|i| make("N6", i + 1, 1.0)).collect();
     let rare = make("VALVE", 11, 2.0);
     let incoming = make("VALVE", 12, 3.0);
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -108,7 +108,7 @@ fn gateway_and_standalone_relay_reclaim_dominant_sender_before_refusing_valve_re
     }
     router.rx_packed_queue_from_side(&rare, side).unwrap();
     let before = router.export_runtime_stats().queues.rx_len;
-    let heavy_incoming = make("DAQ", 13, 1.0);
+    let heavy_incoming = make("N6", 13, 1.0);
     let reset = pressure(&heavy_incoming);
     let refused = router.rx_packed_queue_from_side(&heavy_incoming, side);
     drop(reset);
@@ -120,7 +120,7 @@ fn gateway_and_standalone_relay_reclaim_dominant_sender_before_refusing_valve_re
     let reset = pressure(&incoming);
     router
         .rx_packed_queue_from_side(&incoming, side)
-        .expect("low-rate valve report must reclaim queued DAQ bulk");
+        .expect("low-rate valve report must reclaim queued N6 bulk");
     drop(reset);
     assert_eq!(
         router.export_runtime_stats().queues.rx_len,
@@ -204,7 +204,7 @@ fn compact_report_pressure(ep: sedsnet::config::DataEndpoint, ty: sedsnet::confi
     assert_eq!(compact[0] & 0xFC, 0x70, "COMPACT frame");
     let incoming = sedsnet::wire_format::pack_packet(&packet("VALVE_COMPACT", 12, 3.0));
     let wires: Vec<_> = (0..10)
-        .map(|i| sedsnet::wire_format::pack_packet(&packet("DAQ_COMPACT", i + 1, 1.0)))
+        .map(|i| sedsnet::wire_format::pack_packet(&packet("N6_COMPACT", i + 1, 1.0)))
         .collect();
     let rare = sedsnet::wire_format::pack_packet(&packet("VALVE_COMPACT", 11, 2.0));
     let seen = Arc::new(Mutex::new(Vec::new()));

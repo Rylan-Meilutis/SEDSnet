@@ -51,7 +51,7 @@ fn fixture(suffix: &str) -> (DataEndpoint, DataType, DataType, Vec<u8>) {
         201,
     )
     .unwrap();
-    // Actual GS -> RF frame from bay-1792362672924079710. RF is a proxy,
+    // Actual captured frame from bay-1792362672924079710, sent to a proxy,
     // not the buzzer owner. Schema priority is only16, but the frozen owner
     // contract and fixed one-byte shape qualify as bounded protected work.
     // (Re-encoded in the SEDSnet 7 layout by tools/wire_v6_to_v7.py, then
@@ -74,14 +74,14 @@ fn fixture(suffix: &str) -> (DataEndpoint, DataType, DataType, Vec<u8>) {
     (ep, bulk, control, wire)
 }
 fn packet(ty: DataType, ep: DataEndpoint, t: u64, n: usize) -> Packet {
-    Packet::new(ty, &[ep], "DAQ", t, Arc::<[u8]>::from(vec![1; n])).unwrap()
+    Packet::new(ty, &[ep], "N6", t, Arc::<[u8]>::from(vec![1; n])).unwrap()
 }
 fn router_proxy_reclaim(arena: bool) {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _reset = Reset;
     configure_store(arena);
     let (ep, bulk, control, wire) = fixture("ROUTER");
-    let router = Router::new(RouterConfig::new([]).with_sender("RF"));
+    let router = Router::new(RouterConfig::new([]).with_sender("N5"));
     let side = router.add_side_packed("radio", |_| Ok(()));
     router.clear_queues();
     for t in 1..=2 {
@@ -119,7 +119,7 @@ fn relay_proxy_reclaim(arena: bool) {
     let _reset = Reset;
     configure_store(arena);
     let (ep, bulk, control, wire) = fixture("RELAY");
-    let relay = Relay::new_with_config(RelayConfig::default().with_sender("RF"), Box::new(|| 0));
+    let relay = Relay::new_with_config(RelayConfig::default().with_sender("N5"), Box::new(|| 0));
     let side = relay.add_side_packed("radio", |_| Ok(()));
     relay.clear_queues();
     for t in 1..=2 {
@@ -181,6 +181,11 @@ fn relay_arena_proxy_reclaims_payloads_for_captured_control() {
     relay_proxy_reclaim(true);
 }
 
+/// Destination named by the captured frame (as a frozen sender hash), so it
+/// keeps the name used when the capture was made.
+const CAPTURED_TARGET: &str = "FC";
+/// The proxy that received the captured frame.
+const CAPTURED_PROXY: &str = "RF";
 static DISPATCH_ADMISSIONS: AtomicUsize = AtomicUsize::new(0);
 extern "C" fn refuse_third_control_admission_once(additional: usize, _: usize, _: u32) -> bool {
     // The protected estimate of the captured 42-byte frame.
@@ -195,7 +200,7 @@ fn proxy_pressure_retry_within_replay_window_is_forwarded() {
     let clock = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let now = clock.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF"),
+        RouterConfig::new([]).with_sender(CAPTURED_PROXY),
         Box::new(move || now.load(Ordering::SeqCst)),
     );
     let radio = router.add_side_packed("radio", |_| Ok(()));
@@ -210,13 +215,13 @@ fn proxy_pressure_retry_within_replay_window_is_forwarded() {
     router
         .rx_from_side(
             &build_discovery_topology(
-                "FC",
+                CAPTURED_TARGET,
                 0,
                 &[TopologyBoardNode {
-                    sender_id: "FC".into(),
+                    sender_id: CAPTURED_TARGET.into(),
                     reachable_endpoints: vec![ep],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["RF".into()],
+                    connections: vec![CAPTURED_PROXY.into()],
                 }],
             )
             .unwrap(),

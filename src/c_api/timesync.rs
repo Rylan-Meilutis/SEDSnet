@@ -422,7 +422,7 @@ pub extern "C" fn seds_router_set_side_timesync_stamp_uncertainty(
     status_from_result_code(SedsResult::SedsOk)
 }
 
-/// Reports this node's absolute-time reference to its time source (e.g. RF
+/// Reports this node's absolute-time reference to its time source (e.g. a radio
 /// GPS UTC minus network time, measured at the fix), carried in the next
 /// requests while fresh (5 s). `valid == false` stops reporting.
 #[cfg(feature = "timesync")]

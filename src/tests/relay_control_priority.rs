@@ -22,7 +22,7 @@ fn frozen_owner_controls_remain_canonical_across_relay_transport() {
     let packet = Packet::new_with_wire_contract(
         ty,
         &[crate::DataEndpoint::named("RADIO")],
-        "GS",
+        "N0",
         1,
         1,
         Arc::<[u8]>::from([1]),
@@ -60,7 +60,7 @@ fn relay_backpressure_retains_the_original_queue_priority() {
         let packet = Packet::new(
             ty,
             &[crate::DataEndpoint::named("RADIO")],
-            "GS",
+            "N0",
             1,
             Arc::<[u8]>::from([1]),
         )
@@ -112,7 +112,7 @@ fn relay_retains_original_return_side_for_echoes_but_allows_disabled_side_failov
     }));
     let radio = relay.add_side_packed("radio", |_| Ok(()));
     let can = relay.add_side_packed("can", |_| Ok(()));
-    let packet = Packet::new(ty, &[ep], "GS", 123, Arc::<[u8]>::from([1])).unwrap();
+    let packet = Packet::new(ty, &[ep], "N0", 123, Arc::<[u8]>::from([1])).unwrap();
     relay.rx_from_side(radio, packet.clone()).unwrap();
     relay.rx_from_side(can, packet.clone()).unwrap();
     relay.process_rx_queue().unwrap();
@@ -153,12 +153,12 @@ fn relay_queued_receipt_keeps_its_destination_after_return_cache_churn() {
     let packet = Packet::new_with_wire_contract(
         ty,
         &[crate::DataEndpoint::named("RADIO")],
-        "GS",
+        "N0",
         1,
         1,
         Arc::<[u8]>::from([1]),
         None,
-        Arc::from([Router::sender_hash("VB")]),
+        Arc::from([Router::sender_hash("N2")]),
     )
     .unwrap();
     let id = packet.packet_id();
@@ -167,12 +167,12 @@ fn relay_queued_receipt_keeps_its_destination_after_return_cache_churn() {
     let ack = Packet::new_with_wire_contract(
         crate::DataType::ReliableAck,
         &[crate::DataEndpoint::named("RADIO")],
-        "E2EACK:VB",
+        "E2EACK:N2",
         2,
         2,
         Arc::<[u8]>::from(id.to_le_bytes()),
         None,
-        Arc::from([Router::sender_hash("VB"), Router::sender_hash("GS")]),
+        Arc::from([Router::sender_hash("N2"), Router::sender_hash("N0")]),
     )
     .unwrap();
     relay.rx_from_side(can, ack).unwrap();

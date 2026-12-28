@@ -14,7 +14,7 @@ fn schema_delta_owns_only_changed_definitions_and_validates_the_whole_payload() 
     let id = updated.types[0].id;
     updated.types[0].priority = 255;
     updated.types[0].endpoints.push(DataEndpoint(u32::MAX - 11));
-    let packet = super::build_discovery_schema_from_owned_snapshot("rf", 1, updated).unwrap();
+    let packet = super::build_discovery_schema_from_owned_snapshot("n5", 1, updated).unwrap();
     let delta = super::decode_schema_changes(packet.payload()).unwrap();
     assert!(delta.endpoints.is_empty());
     assert_eq!(delta.types.len(), 1);
@@ -28,7 +28,7 @@ fn schema_delta_owns_only_changed_definitions_and_validates_the_whole_payload() 
     let mut malformed = packet.payload().to_vec();
     malformed.push(0);
     assert!(super::decode_schema_changes(&malformed).is_err());
-    let unchanged = super::build_discovery_schema_from_owned_snapshot("rf", 1, original).unwrap();
+    let unchanged = super::build_discovery_schema_from_owned_snapshot("n5", 1, original).unwrap();
     let delta = super::decode_schema_changes(unchanged.payload()).unwrap();
     assert!(delta.types.is_empty() && delta.endpoints.is_empty());
 }
@@ -45,7 +45,7 @@ fn schema_delta_retains_unknown_endpoints_and_runtime_types() {
     ty.name = "runtime_delta_type".into();
     ty.endpoints = vec![endpoint.id];
     updated.types.push(ty.clone());
-    let packet = super::build_discovery_schema_from_owned_snapshot("rf", 1, updated).unwrap();
+    let packet = super::build_discovery_schema_from_owned_snapshot("n5", 1, updated).unwrap();
     let delta = super::decode_schema_changes(packet.payload()).unwrap();
     assert_eq!(delta.types.len(), 1);
     assert_eq!(delta.endpoints.len(), 1);
@@ -181,12 +181,12 @@ fn unknown_managed_variable_ids_survive_discovery_before_schema_merge() {
             max_side_transport_templates: 4,
         },
     };
-    let packet = build_discovery_address("FC", 1, &advertisement).unwrap();
+    let packet = build_discovery_address("N1", 1, &advertisement).unwrap();
     let decoded = decode_discovery_address(&packet).unwrap();
     assert_eq!(decoded.reachable_endpoints, vec![unknown_endpoint]);
     assert_eq!(decoded.reachable_network_variables, vec![unknown]);
 
-    let request = build_managed_variable_request("GS", 2, unknown).unwrap();
+    let request = build_managed_variable_request("N0", 2, unknown).unwrap();
     assert_eq!(decode_managed_variable_request(&request).unwrap(), unknown);
 }
 
@@ -221,20 +221,20 @@ fn borrowed_topology_comparison_requires_exact_unchanged_semantics() {
     use crate::packet::Packet;
     let nodes = vec![
         TopologyBoardNode {
-            sender_id: "AB".into(),
+            sender_id: "N1".into(),
             reachable_endpoints: vec![DataEndpoint(400)],
             reachable_timesync_sources: vec!["UTC".into()],
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         },
         TopologyBoardNode {
-            sender_id: "VB".into(),
+            sender_id: "N2".into(),
             reachable_endpoints: vec![DataEndpoint(401)],
             reachable_timesync_sources: vec![],
-            connections: vec!["AB".into(), "GS".into()],
+            connections: vec!["N0".into(), "N1".into()],
         },
     ];
-    let full = build_discovery_topology("GS", 0, &nodes).unwrap();
-    let delta = build_discovery_topology_delta("GS", 0, &nodes[1..], &["ABSENT".into()]).unwrap();
+    let full = build_discovery_topology("N0", 0, &nodes).unwrap();
+    let delta = build_discovery_topology_delta("N0", 0, &nodes[1..], &["ABSENT".into()]).unwrap();
     assert_eq!(
         topology_payload_matches_retained(full.payload(), &nodes),
         Some(true)
@@ -243,7 +243,7 @@ fn borrowed_topology_comparison_requires_exact_unchanged_semantics() {
         topology_payload_matches_retained(delta.payload(), &nodes),
         Some(false)
     );
-    let removal = build_discovery_topology_delta("GS", 0, &[], &["VB".into()]).unwrap();
+    let removal = build_discovery_topology_delta("N0", 0, &[], &["N2".into()]).unwrap();
     assert_eq!(
         topology_payload_matches_retained(removal.payload(), &nodes),
         None
@@ -273,7 +273,7 @@ fn borrowed_topology_comparison_requires_exact_unchanged_semantics() {
                     let mutated = Packet::new(
                         DataType::DiscoveryTopology,
                         &[DataEndpoint::Discovery],
-                        "GS",
+                        "N0",
                         0,
                         payload.into(),
                     )

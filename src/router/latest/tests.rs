@@ -31,7 +31,7 @@ fn queued(side: usize, data: RouterItem) -> TxQueued {
     }
 }
 fn setup() -> (Router, usize) {
-    let router = Router::new_with_clock(RouterConfig::new([]).with_sender("GS"), Box::new(|| 0));
+    let router = Router::new_with_clock(RouterConfig::new([]).with_sender("N0"), Box::new(|| 0));
     let side = router.add_side_packed("radio", |_| Ok(()));
     router.clear_tx_queue();
     (router, side)

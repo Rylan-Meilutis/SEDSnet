@@ -100,7 +100,7 @@ the C runtime tuning struct and the Rust `RuntimeTuningConfig` grew.
 ### Fixed
 
 - Relays forward a reliable end-to-end retry whose return route was evicted
-  since the previous copy. Other targeted or reliable traffic (a gateway
+  since the previous copy. Other targeted or reliable traffic (a hub
   hears tens to hundreds such frames a second; 32 routes by default) could
   evict the route between retries; the copy relearned it with its replay
   time set to now and the duplicate path then rate-limited the retry against
@@ -187,7 +187,7 @@ The whole stack updates together.
     unaffected by a faster source, only copies lagging more than 192 of
     that source's frames would be dropped as stale.
   - The default 512 (104 B per source) covers about 75 frames/s.
-  - The gateway, which receives and relays the DAQ's 100 frames/s, builds
+  - The hub, which receives and relays the N6's 100 frames/s, builds
     with `RX_REPLAY_WINDOW=1024` (168 B per source, about 160 frames/s).
 - Application-level ingress duplicate filters (for example a radio-ingress
   CRC filter or a handler's packet-ID ring) are no longer needed for frames
@@ -340,7 +340,7 @@ interoperate with 9.0 nodes on a side that uses FEC.
   router `set_fec_enabled(false)` (C `seds_router_set_fec_enabled`, Python
   `set_fec_enabled(False)`); per build, leave the feature out.
 - Embedded boards choose a build (see `docs/wiki/Build-and-Configure.md`,
-  Packet FEC profiles): the RF board `fec-xor` (CMake
+  Packet FEC profiles): the radio-relay board `fec-xor` (CMake
   `SEDSNET_FEC_XOR=ON`) and `FecParams::RADIO` on the radio side as before
   (an AUTO compact-bundle side is `RADIO` too); boards that cannot afford
   it keep the `embedded` default without FEC, or `fec-decode-xor` (CMake
@@ -756,7 +756,7 @@ Patch release: no wire, API or C ABI change; 7.0.x nodes interoperate.
   that side was refused, one "tx handler failed" error per frame. This hit
   SEDSnet's own Schema and managed-variable streams (and application Ordered
   types on hop-only links); on a radio, a station's Schema stream to a
-  gateway could stay dead after a few seconds of outage. The exhaustion is
+  hub could stay dead after a few seconds of outage. The exhaustion is
   still reported once and counted, but the stream now asks the receiver where
   it stands (a probe it discards, answered by its cumulative ACK) and resumes
   right after the receiver's last delivered frame once the link is back.
@@ -884,7 +884,7 @@ Per frame: a COMPACT template frame costs 8-9 bytes besides its payload
 (about 24 in 6.0.3: `SDT` magic, kind, flags, a five-byte template id, size,
 absolute timestamp, nonce and CRC); a FULL frame adds 3 bytes to the canonical
 frame (9 plus a five-byte id); a chunk adds 8 bytes (16 in 6.0.3, 11 in the
-unreleased 6.x stream work). On the RF 691-byte / 200 ms radio turn budget,
+unreleased 6.x stream work). On the N5 691-byte / 200 ms radio turn budget,
 telemetry `f32 x3` fits 30 packets per turn as templated frames (18 in
 6.0.3) and 44 in one compact bundle per turn (35 in 6.0.3; 35 with per-record
 CRCs), 220 packets/s. Bulk P2P stream messages over a 192-byte-frame radio
@@ -1038,14 +1038,14 @@ GCC `-Os`, the board's own SEDSnet features) against 6.0.3 and 7.0.0:
 
 | Image | Flash 6.0.3 | Flash 7.0.0 | Change | Static RAM 6.0.3 | 7.0.0 |
 |---|---|---|---|---|---|
-| FC flight | 450,284 | 445,908 | -4,376 | 261,352 | 261,352 |
-| FC ground test | 446,896 | 442,516 | -4,380 | 264,460 | 264,460 |
-| VB | 440,504 | 436,152 | -4,352 | 114,216 | 114,216 |
-| AB | 434,316 | 430,124 | -4,192 | 107,036 | 107,036 |
-| DAQ | 919,112 | 911,096 | -8,016 | 779,648 | 779,648 |
-| GB | 435,136 | 430,848 | -4,288 | 114,296 | 114,296 |
-| RF | 446,936 | 442,656 | -4,280 | 113,908 | 113,908 |
-| PB | 399,500 | 395,336 | -4,164 | 110,496 | 110,496 |
+| N1 flight | 450,284 | 445,908 | -4,376 | 261,352 | 261,352 |
+| N1 ground test | 446,896 | 442,516 | -4,380 | 264,460 | 264,460 |
+| N2 | 440,504 | 436,152 | -4,352 | 114,216 | 114,216 |
+| N3 | 434,316 | 430,124 | -4,192 | 107,036 | 107,036 |
+| N6 | 919,112 | 911,096 | -8,016 | 779,648 | 779,648 |
+| N8 | 435,136 | 430,848 | -4,288 | 114,296 | 114,296 |
+| N5 | 446,936 | 442,656 | -4,280 | 113,908 | 113,908 |
+| N4 | 399,500 | 395,336 | -4,164 | 110,496 | 110,496 |
 
 Static RAM is unchanged on every image (16 bytes move from `.data` to
 `.bss`): the nonce state is two 32-bit words and the routing-envelope memo's
@@ -1295,7 +1295,7 @@ write as "older".
 ## 5.0.0
 
 **Breaking wire changes (time sync and compact bundles).** SEDSnet 4.x and
-5.x nodes do not interoperate: the GS, RRLS and every board update together.
+5.x nodes do not interoperate: the N0, N7 and every board update together.
 Time sync uses the same words differently (frames do not grow), and sides
 opened with `SideOptions::compact_bundle` carry compact bundles with no
 negotiation or fallback. Message schemas, and the framing of sides without
@@ -1307,21 +1307,21 @@ that option, keep their 4.3.14 representations.
   discovery packet; while it stays undescribed, ask again after 1 s and 2 s
   (`DISCOVERY_TOPOLOGY_RETRY_MS`, at most three requests), then stop until it
   is described. Announcers still missing their baseline keep the 5 s retry
-  (combined round R3-C: the station's ABORT to FC had no route for 5.6 s and
-  PB's latch push was rejected).
+  (combined round R3-C: the station's ABORT to N1 had no route for 5.6 s and
+  N4's latch push was rejected).
 - Ask a peer heard again for its topology when no other topology describes it
-  with endpoints. A bridge (an RRLS) that lists a peer it lost with no
+  with endpoints. A bridge (an N7) that lists a peer it lost with no
   endpoints no longer counts as describing it, so the returning peer is asked
   within the baseline grace and owns the next end-to-end frame for its
-  endpoints once its topology arrives (combined round R2-C: RF addressed its
-  Abort push and its readback reply to the RRLS alone for 5.4 s after a
+  endpoints once its topology arrives (combined round R2-C: N5 addressed its
+  Abort push and its readback reply to the N7 alone for 5.4 s after a
   takeover ended).
 - A segment proxy acknowledges upstream as soon as it accepts a write and owns
   the downstream delivery as its own contract (own retries, exhaustion and
   silent-owner retirement). A silent or lost downstream owner is the proxy's
   failure, no longer the publisher's. A duplicate that arrives on a side other
   than the first copy's is receipted back on the side it came from, so a
-  local owner in a cycle (GS - umbilical - FC - CAN - RF - radio - GS)
+  local owner in a cycle (N0 - umbilical - N1 - CAN - N5 - radio - N0)
   answers the relay that forwarded it.
 - `sender_matches_station` / `seds_router_sender_matches_station`: matches a
   fixed station name a board checks by its deterministic compact identity
@@ -1393,7 +1393,7 @@ that option, keep their 4.3.14 representations.
 - `step_local_network_time_ns`: a leading station coarse-sets its UTC once.
 - A node following a better source keeps its own host time as a candidate
   only; a node disciplined from an anchored source may lead as anchored during
-  holdover while its bound is within the lock threshold (RRLS/RF bridging).
+  holdover while its bound is within the lock threshold (N7/N5 bridging).
 - Scheduling classes: `set_type_scheduling_class` / `seds_dtype_set_scheduling_class`
   place application types (ABORT, operator commands) above SEDSnet network
   control; time sync, schema and managed variables are 254; acks and route
@@ -1436,9 +1436,9 @@ that option, keep their 4.3.14 representations.
   acquiring, at the configured interval while its bound is above 5 ms, four
   times less often only while tighter; never faster than the round trip, and
   a lost exchange no longer forces an immediate request. Host sim
-  (`tests/timesync_radio_sim.rs`: GS - radio - RF - CAN - FC/PB, crystals
+  (`tests/timesync_radio_sim.rs`: N0 - radio - N5 - CAN - N1/N4, crystals
   +160/-90/+45 ppm, turn waits 0-200 ms on half the frames, 0-50% loss): p95
-  under 0.6 ms, reported bound 1-6 ms (RF) and 4-6 ms (FC/PB), and in every
+  under 0.6 ms, reported bound 1-6 ms (N5) and 4-6 ms (N1/N4), and in every
   case, including every frame waiting, never below the real error.
 - A silent end-to-end owner (a station whose discovery leave was lost) no
   longer holds Unordered deliveries: when an Unordered frame others
@@ -1773,7 +1773,7 @@ Version 4.2.7 is published on crates.io and PyPI. Published artifacts are immuta
 subsequent source changes are being qualified for 4.3.0.
 
 - Route best-effort packets to every distinct destination endpoint role across
-  independent sides. GPS addressed to Flight Computer, SD logging and GroundStation
+  independent sides. GPS addressed to a controller, SD logging and the base station
   must reach both CAN and radio. Preserve a single selected path among redundant
   routes for the same role, with reliable, managed-variable and explicit routing
   policies unchanged.
@@ -1856,7 +1856,7 @@ Source qualification passed on 2026-10-23; publication is pending. See [qualific
 
 - Share the ready-TX selector between transmit-only and combined queue service,
   preserving deferred retries and protected-control selection while reducing
-  duplicated code on flash-constrained FC builds. Keep RX fairness's cold scan
+  duplicated code on flash-constrained N1 builds. Keep RX fairness's cold scan
   free of a second generic iterator instantiation.
 
 - Bound receive-side best-effort priority bursts on routers and relays. A
@@ -1881,7 +1881,7 @@ Source qualification passed on 2026-10-23; publication is pending. See [qualific
 - Share atomic schema-delta merging between packed and decoded embedded ingress,
   and reuse the fixed link-capability decoder. This removes redundant code and
   transient catalog copies while preserving runtime schema learning and flash
-  limits on constrained FC builds.
+  limits on constrained N1 builds.
 
 - Refresh unchanged, CRC-validated address summaries using borrowed fields,
   without payload/route clones. Routers consume unchanged summaries without
@@ -1975,7 +1975,7 @@ Source qualification passed on 2026-10-23; publication is pending. See [qualific
 - Recheck allocator headroom immediately before each lazy side-transport fragment; refused transfers resume at the first unsent chunk on routers and relays.
 - Add allocation-free fixed router memory counters for constrained-device profiling. Hosted memory queries no longer instantiate the schema registry as a side effect.
 
-- Shorten embedded Rust source-path strings when explicit environment compiler flags are supplied, preserving flags and paths with spaces. Disable with `SEDSNET_EMBEDDED_PATH_REMAP_AUTO=0`. FlightComputer factory builds recover flash without removing runtime features.
+- Shorten embedded Rust source-path strings when explicit environment compiler flags are supplied, preserving flags and paths with spaces. Disable with `SEDSNET_EMBEDDED_PATH_REMAP_AUTO=0`. Controller factory builds recover flash without removing runtime features.
 
 - Rebuild the CMake static library after schema JSON or proc-macro source changes,
   including an external schema override. A real Ninja regression covers clean,
@@ -1996,7 +1996,7 @@ Source qualification passed on 2026-10-23; publication is pending. See [qualific
   reserve the encoded payload once. Encode deltas directly instead of creating
   an intermediate full packet. Preserve legacy normalization for other callers
   and the existing wire layout. This removes the extra graph clone captured in
-  a gateway allocation-panic stack; allocation regressions hold full/delta
+  a hub allocation-panic stack; allocation regressions hold full/delta
   encoding to four allocations for normalized graphs with 4–128 nodes.
 
 - Release a link's obsolete incremental-topology copy when its peer requests a
@@ -2027,7 +2027,7 @@ Source qualification passed on 2026-10-23; publication is pending. See [qualific
   matching canonical ingress in Router and standalone Relay. Keep full scratch
   estimates and reserve checks; CRC-invalid, frozen and reliable traffic cannot
   become reclamation victims. A real-allocation pressure regression reproduces
-  low-rate telemetry refusal behind DAQ backlog and verifies both paths.
+  low-rate telemetry refusal behind N6 backlog and verifies both paths.
 
 - Preserve bounded frozen-control priority at Router physical callbacks,
   including foreign proxies and raw/hop retransmission paths. The routed-loss
@@ -2096,7 +2096,7 @@ Source qualification passed on 2026-10-23; publication is pending. See [qualific
   templates, and avoids retaining unused dictionary entries for these controls.
 - Add an on-demand Rust snapshot of pending reliable transmissions, including
   destination hashes, retries and queue state, without decoding or copying payloads.
-- Cover captured embedded gateway receipts with numeric sender identities and
+- Cover captured embedded hub receipts with numeric sender identities and
   best-effort-schema controls with frozen owners in regression tests.
 
 ## 4.2.2
@@ -2126,11 +2126,11 @@ Source qualification passed on 2026-10-23; publication is pending. See [qualific
 - Honor the selected external bundled-schema file in combined hosted/embedded builds, matching no_std generation. Process-isolated tests cover hosted, fileless embedded, and hosted-plus-embedded producers/receivers in both directions.
 
 - Keep C type and endpoint identities explicitly 32-bit, preventing large-ID truncation and toolchain-dependent FFI layouts. Coordinate board-owned headers with canonical identities and add short-enum compiler regressions.
-- Make initial bounded-queue storage admission-aware and fallible. When a full compact ring cannot fit a contiguous free block, retain a smaller fixed ring instead of aborting. If no storage fits, FIFO and priority insertion report pressure without implicit allocation. Cover fragmented startup and completely refused storage; the linked DAQ capture reproduced a failed 12 KiB receive-ring allocation with 35 KiB free overall.
+- Make initial bounded-queue storage admission-aware and fallible. When a full compact ring cannot fit a contiguous free block, retain a smaller fixed ring instead of aborting. If no storage fits, FIFO and priority insertion report pressure without implicit allocation. Cover fragmented startup and completely refused storage; the linked N6 capture reproduced a failed 12 KiB receive-ring allocation with 35 KiB free overall.
 - Derive queue growth ratios with equivalent integer arithmetic, preserving clamp, truncation and NaN behavior while avoiding software floating-point multiplication on Cortex-M.
 
-- Derive automatic schema identities from canonical wire names in both build-time catalogs and runtime registration. Complementary definitions merge their destinations and strongest compatible priority; references can precede endpoint declarations. Embedded runtime registration works with an empty compiled catalog. Application frames retain explicit destination lists and a reliability-header presence bit so schema convergence cannot reinterpret in-flight packets or receipt identities. This wire/API migration requires a coordinated rebuild of v4 consumers; subsequent compatible schema additions do not require gateway firmware changes.
-- Defer discovery maintenance from queued producer calls to the network worker, keeping sensor-publication stack use bounded during GroundStation reconnects. Prioritize queued control transmission after control-RX deadlines, while bulk transmission waits for discovery admission. Add the producer/worker scheduling regression.
+- Derive automatic schema identities from canonical wire names in both build-time catalogs and runtime registration. Complementary definitions merge their destinations and strongest compatible priority; references can precede endpoint declarations. Embedded runtime registration works with an empty compiled catalog. Application frames retain explicit destination lists and a reliability-header presence bit so schema convergence cannot reinterpret in-flight packets or receipt identities. This wire/API migration requires a coordinated rebuild of v4 consumers; subsequent compatible schema additions do not require hub firmware changes.
+- Defer discovery maintenance from queued producer calls to the network worker, keeping sensor-publication stack use bounded during base-station reconnects. Prioritize queued control transmission after control-RX deadlines, while bulk transmission waits for discovery admission. Add the producer/worker scheduling regression.
 - Use bounded 32-bit arithmetic within Gregorian eras to reduce Cortex-M calendar conversion cost and flash size. Reject out-of-range timestamps instead of wrapping calendar years; cover leap years, era boundaries and the maximum supported year.
 
 - Apply bulk-only reclamation to compact high-priority ingress before reconstructing its canonical frame, in Router and Relay. Classify from a retained validated template only after wrapper CRC validation; leave controls, routes and schemas intact. Extended raw/compact pressure regressions reproduce rejection before repair and verify corrupt frames cannot reclaim unrelated traffic. Linked validation is tracked in the coordinated firmware qualification report.
@@ -2151,9 +2151,9 @@ Source qualification passed on 2026-10-23; publication is pending. See [qualific
 - Exclude the requesting side from topology-only scratch estimates when a preferred master is already present (Router) or no election is needed (Relay). Retain all-side election headroom when required. Add the pressure/restart case with a larger excluded graph; both implementations fail before the estimate repair and pass after it.
 - Bound topology-only recovery scratch to the retained graph size instead of requiring full-schema decoder space for an empty request. Apply request handling and per-side snapshot construction to Router and Relay; retain one cadence update per multi-side relay announcement. Allocation-pressure tests recover all named peers and fail with the old request guard.
 - Merge borrowed peer topology views directly into advertisements and check preferred-master presence without first cloning the graph. Avoid a duplicate retained topology copy on Router and Relay.
-- Permit warmed two-endpoint best-effort transit in the optional bounded admission path, covering tank-pressure frames addressed to GroundStation and SD recording. Add allocation and admission regressions for both one- and two-endpoint scalar forwarding.
+- Permit warmed two-endpoint best-effort transit in the optional bounded admission path, covering tank-pressure frames addressed to the base station and SD recording. Add allocation and admission regressions for both one- and two-endpoint scalar forwarding.
 
-- Merge topology nodes in place instead of cloning the complete destination into a temporary tree and copying every sender key. A simulator allocation-failure stack traced gateway startup exhaustion to that clone. Repeated unchanged merges now allocate zero times, versus 29 allocations per merge before the repair; preserve last-wins destination IDs, union source reachability, and normalization.
+- Merge topology nodes in place instead of cloning the complete destination into a temporary tree and copying every sender key. A simulator allocation-failure stack traced hub startup exhaustion to that clone. Repeated unchanged merges now allocate zero times, versus 29 allocations per merge before the repair; preserve last-wins destination IDs, union source reachability, and normalization.
 - Plan best-effort packed forwarding once, preserving weighted destination selection and avoiding a second routing scratch allocation. Add immediate/queued equal-weight regressions that reproduce the old all-to-one destination behavior.
 - Extract transmit header-template metadata as a borrowed view and retain owned buffers only for new dictionary entries. Borrow absent/owned packet targets and route-scoring endpoints instead of copying them. Resolve named IDs directly without constructing owned schema definitions, on hosted and embedded builds. Warm scalar transit measures three allocations totaling 120 bytes with a largest 64-byte block, versus nine before the target/lookup/scoring repair; add zero-allocation named-lookup regressions for both backends.
 - Add an optional extended application admission callback for warmed, bounded transit. Recheck route/template/handler state before queued dispatch and fall back to ordinary admission when it changes. Applications opt in by registering the extended callback; it does not replace an allocator or guarantee headroom.
@@ -2211,7 +2211,7 @@ Source qualification passed on 2026-10-23; publication is pending. See [qualific
 - Keep small discovery announcements within bounded control headroom, including pressure keepalive construction. Oversized announcements and metadata growth retain normal admission checks.
 - Apply both fixes to Router and standalone Relay. Add allocation-counted route-expiry regressions, genuine-silence/invalid-ingress checks and rate-limited keepalive tests. These liveness repairs leave application allocator and scheduler defaults unchanged.
 
-Linked firmware validation and its hardware limits are recorded in the [coordinated qualification report](https://github.com/University-at-Buffalo-SEDS/FirmwareSimulator/blob/main/docs/qualification-status.md).
+Linked firmware validation and its hardware limits were recorded in a separate qualification report.
 
 ## 4.1.3
 
@@ -2310,7 +2310,7 @@ Linked firmware validation and its hardware limits are recorded in the [coordina
   has a constant residue and allowed missing fragments to corrupt later packets
   from the same sender. Use a sender-seeded content hash for routers and relays;
   bound incomplete transfers by count, bytes, and inactivity. Regression
-  reproduces the transfer ID observed in an FC CAN receive failure.
+  reproduces the transfer ID observed in an N1 CAN receive failure.
 - Keep router and relay discovery liveness independent of outstanding topology
   ACKs. Send bounded lightweight keepalives while retaining the pending baseline;
   do not lengthen route expiry or flood application traffic. Regression covers
@@ -2321,9 +2321,9 @@ Linked firmware validation and its hardware limits are recorded in the [coordina
 - Add a regression reproducing the missing downstream OTA targets with no
   direct address-book entry and checking stream initiation and route expiry.
 - Validation: full built-in test script passed before release preparation,
-  including 376 Rust tests and embedded-memory/API checks. RF and FC Release
+  including 376 Rust tests and embedded-memory/API checks. N5 and N1 Release
   factory images built successfully. A two-minute post-flash hardware window
-  showed FC telemetry near 5 Hz with no inter-sample gap above 495 ms; this is
+  showed N1 telemetry near 5 Hz with no inter-sample gap above 495 ms; this is
   not a long-duration hardware qualification.
 
 ## 4.0.33
@@ -2335,7 +2335,7 @@ Linked firmware validation and its hardware limits are recorded in the [coordina
   zero allocations while preserving routes, and expired peers are still removed.
   The old router performed 73,000 allocations for that workload.
 - Validation: all seven firmware builds and two 600-second full-system soaks
-  passed, including repeated GroundStation-only and mixed avionics restarts,
+  passed, including repeated base-station-only and mixed avionics restarts,
   all scheduled command/state responses, discovery, and memory thresholds.
   Hardware validation remains separate; finite simulation is not a guarantee
   of indefinite operation.
@@ -2429,13 +2429,13 @@ Linked firmware validation and its hardware limits are recorded in the [coordina
   `SedsRouterMode` argument and wrapper configuration field. Routing behavior is controlled by
   sides, discovered endpoints, and runtime route rules in every language.
 - Resolve compact sender addresses from named connection peers retained in constrained bridge
-  topology. GroundStation can now attribute command acknowledgements and telemetry to boards behind
-  Gateway or RF even when their complete node records were elided from a compact snapshot.
+  topology. The base station can now attribute command acknowledgements and telemetry to boards behind
+  Hub or N5 even when their complete node records were elided from a compact snapshot.
 - Add an optional preferred discovery master, configurable from Rust, C, and Python. A restarted
   preferred master receives one bounded adjacent snapshot, while an unavailable preference falls
   back to the existing topology election without discarding learned topology or runtime schemas.
 - Keep discovery leadership independent of time synchronization and add regressions for the vehicle
-  policy of RF time source first, GroundStation fallback second, and normal consumer promotion last.
+  policy of N5 time source first, the base station fallback second, and normal consumer promotion last.
 
 ## 4.0.26
 
@@ -2470,7 +2470,7 @@ Linked firmware validation and its hardware limits are recorded in the [coordina
 
 - Resolve compact sender hashes using retained multi-hop topology identities, including boards
   behind router and relay nodes whose link-local address advertisements do not cross the link.
-  GroundStation and other edge consumers can now attribute returned telemetry from every discovered
+  The base station and other edge consumers can now attribute returned telemetry from every discovered
   board without broadcast fanout or manual route overrides.
 - Apply collision-safe canonical sender resolution consistently to routers and relays and add a
   topology-only remote-board regression.
@@ -2478,7 +2478,7 @@ Linked firmware validation and its hardware limits are recorded in the [coordina
 ## 4.0.22
 
 - Resolve deterministic compact wire sender addresses through the public address-book API, matching
-  the router's internal canonical-sender lookup. Hosted consumers such as GroundStation can now
+  the router's internal canonical-sender lookup. Hosted consumers such as the base station can now
   attribute routed telemetry to discovered board names without adding broadcast or fanout rules.
 - Add a regression covering identity learned from an address packet followed by compact application
   traffic.

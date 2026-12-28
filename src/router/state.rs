@@ -61,7 +61,7 @@ pub(super) struct RouterInner {
     pub(super) recent_rx: BoundedDeque<u64>,
     /// Reliable end-to-end packets delivered within the senders' retry
     /// window: (id, receive ms). The recent-RX ring alone rolls over within
-    /// a second on a busy board (16 ids on the FC), so a sender's late
+    /// a second on a busy board (16 ids on one measured board), so a sender's late
     /// re-send would reach the application again.
     pub(super) e2e_rx_seen: VecDeque<(u64, u64)>,
 

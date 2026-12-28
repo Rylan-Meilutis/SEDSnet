@@ -9,7 +9,7 @@ fn full_general_transport_does_not_hide_a_free_receipt_slot() {
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let node = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RESERVE_RF"),
+        RouterConfig::new([]).with_sender("RESERVE_N5"),
         Box::new(move || clock.load(Ordering::Relaxed)),
     );
     let general_credit = Arc::new(AtomicUsize::new(1));
@@ -46,7 +46,7 @@ fn full_general_transport_does_not_hide_a_free_receipt_slot() {
     // Use a fixed, valid catalog so other tests' process-wide registrations
     // cannot change the fragment count or this transport-pressure fixture.
     let catalog = discovery::build_discovery_schema_from_snapshot(
-        "RESERVE_RF",
+        "RESERVE_N5",
         0,
         crate::config::RuntimeSchemaSnapshot {
             endpoints: vec![crate::config::EndpointDefinition {
@@ -72,12 +72,12 @@ fn full_general_transport_does_not_hide_a_free_receipt_slot() {
     let receipt = Packet::new_with_wire_contract(
         DataType::ReliableAck,
         message_meta(DataType::ReliableAck).endpoints_ref(),
-        "E2EACK:FC",
+        "E2EACK:N1",
         1,
         1,
         Arc::<[u8]>::from(42u64.to_le_bytes()),
         None,
-        Arc::from([Router::sender_hash("FC"), Router::sender_hash("GS")]),
+        Arc::from([Router::sender_hash("N1"), Router::sender_hash("N0")]),
     )
     .unwrap();
     for packet in [catalog.clone(), receipt.clone()] {
@@ -134,7 +134,7 @@ fn schema_request_capture_burst_has_one_active_and_one_pending_response() {
     let now = Arc::new(AtomicU64::new(1966));
     let clock = now.clone();
     let router = Arc::new(Router::new_with_clock(
-        RouterConfig::default().with_sender("DAQ_CAPTURE"),
+        RouterConfig::default().with_sender("N6_CAPTURE"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     ));
     let sent = Arc::new(RouterMutex::new(Vec::new()));
@@ -154,7 +154,7 @@ fn schema_request_capture_burst_has_one_active_and_one_pending_response() {
                 // Second captured request arrives while the first catalog
                 // is active. Its callback then completes at 2054 ms.
                 callback_clock.store(1967, Ordering::SeqCst);
-                let request = discovery::build_discovery_schema_request("RF", 1967).unwrap();
+                let request = discovery::build_discovery_schema_request("N5", 1967).unwrap();
                 weak.upgrade()
                     .unwrap()
                     .learn_discovery_packet(
@@ -169,14 +169,14 @@ fn schema_request_capture_burst_has_one_active_and_one_pending_response() {
         Ok(())
     });
     link.store(side, Ordering::SeqCst);
-    let request = discovery::build_discovery_schema_request("FC", 1966).unwrap();
+    let request = discovery::build_discovery_schema_request("N1", 1966).unwrap();
     router
         .learn_discovery_packet(&request, Some(side), true)
         .unwrap();
     router.drain_queues_with_timeout(0).unwrap();
     // Third captured request lands just after that 88 ms transmission.
     now.store(2059, Ordering::SeqCst);
-    let request = discovery::build_discovery_schema_request("RF", 2059).unwrap();
+    let request = discovery::build_discovery_schema_request("N5", 2059).unwrap();
     router
         .learn_discovery_packet(&request, Some(side), true)
         .unwrap();
@@ -449,7 +449,7 @@ fn coalesced_restarts_receive_full_headers_after_pending_dispatch() {
     let application = Packet::new(
         ty,
         &[DataEndpoint::Discovery],
-        "DAQ",
+        "N6",
         1970,
         crate::shared_bytes::convert(Arc::<[u8]>::from([42u8])),
     )
@@ -457,7 +457,7 @@ fn coalesced_restarts_receive_full_headers_after_pending_dispatch() {
     let now = Arc::new(AtomicU64::new(1966));
     let clock = now.clone();
     let tx = Arc::new(Router::new_with_clock(
-        RouterConfig::default().with_sender("DAQ"),
+        RouterConfig::default().with_sender("N6"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     ));
     let opts = RouterSideOptions::default()

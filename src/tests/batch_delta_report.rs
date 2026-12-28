@@ -262,7 +262,7 @@ fn per_frame_zstd_len(f: &[u8]) -> usize {
     }
 }
 
-/// Today's vehicle downlink (RF radio side, `ipv6_like` header templates):
+/// Today's vehicle downlink (N5 radio side, `ipv6_like` header templates):
 /// per stream a FULL frame first and every ninth frame, COMPACT frames in
 /// between; reliable frames stay canonical. Modelled from the documented
 /// layouts (see Technical-Wire-Format, "Header templates"), whole stream.
@@ -392,7 +392,7 @@ fn per_item_window(m: Method, fr: &[Vec<u8>], window_ms: u64) -> (f64, f64) {
 }
 
 /// Greedy radio packing: as many items per batch as fit `budget` bytes on
-/// the wire (the station and RF use 160 B; a collision loses the whole
+/// the wire (the station and N5 use 160 B; a collision loses the whole
 /// frame). Returns (bytes per item, items per frame).
 fn per_item_budget(m: Method, fr: &[Vec<u8>], budget: usize) -> (f64, f64) {
     if matches!(
@@ -608,42 +608,42 @@ fn batch_delta_report() {
     crate::tests::ensure_common_test_schema();
     println!("## Delta batch report (synthetic board-shaped telemetry)");
     scenario(
-        "FC flight mix (IMU 100 Hz f32x6, baro 50 Hz f32x3, GPS 10 Hz f32x3 reliable)",
-        vec![imu_stream("FC"), baro_stream("FC"), gps_stream("FC")],
+        "N1 flight mix (IMU 100 Hz f32x6, baro 50 Hz f32x3, GPS 10 Hz f32x3 reliable)",
+        vec![imu_stream("N1"), baro_stream("N1"), gps_stream("N1")],
         1,
     );
     scenario(
-        "Pad mix, five sources (FC IMU+baro, VB 2 PTs + valves, DAQ load cell, PB battery)",
+        "Pad mix, five sources (N1 IMU+baro, N2 2 PTs + valves, N6 load cell, N4 battery)",
         vec![
-            imu_stream("FC"),
-            baro_stream("FC"),
-            pt_stream("VB", "BD_R_PT_TANK", 48_000),
-            pt_stream("VB", "BD_R_PT_LINE", 31_000),
-            valve_stream("VB"),
-            loadcell_stream("DAQ"),
-            battery_stream("PB"),
+            imu_stream("N1"),
+            baro_stream("N1"),
+            pt_stream("N2", "BD_R_PT_TANK", 48_000),
+            pt_stream("N2", "BD_R_PT_LINE", 31_000),
+            valve_stream("N2"),
+            loadcell_stream("N6"),
+            battery_stream("N4"),
         ],
         2,
     );
     // The radio links set a shared node table: sources become 1-byte indices.
-    crate::wire_bundle::set_node_table(&["FC", "VB", "DAQ", "PB", "GS"]);
+    crate::wire_bundle::set_node_table(&["N1", "N2", "N6", "N4", "N0"]);
     scenario(
         "Pad mix with the node table set (as on the radio link)",
         vec![
-            imu_stream("FC"),
-            baro_stream("FC"),
-            pt_stream("VB", "BD_R_PT_TANK", 48_000),
-            pt_stream("VB", "BD_R_PT_LINE", 31_000),
-            valve_stream("VB"),
-            loadcell_stream("DAQ"),
-            battery_stream("PB"),
+            imu_stream("N1"),
+            baro_stream("N1"),
+            pt_stream("N2", "BD_R_PT_TANK", 48_000),
+            pt_stream("N2", "BD_R_PT_LINE", 31_000),
+            valve_stream("N2"),
+            loadcell_stream("N6"),
+            battery_stream("N4"),
         ],
         4,
     );
     crate::wire_bundle::set_node_table(&[]);
     scenario(
-        "Slow single stream (PB battery 10 Hz f32x2)",
-        vec![battery_stream("PB")],
+        "Slow single stream (N4 battery 10 Hz f32x2)",
+        vec![battery_stream("N4")],
         3,
     );
 }

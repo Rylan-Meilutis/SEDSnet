@@ -22,7 +22,7 @@ fn compact_ack_uses_frozen_owner_and_returns_after_cache_churn() {
                     .rx_from_side(
                         uart,
                         discovery::build_discovery_announce(
-                            "GS",
+                            "N0",
                             0,
                             &[DataEndpoint::named("RADIO")],
                         )
@@ -51,9 +51,9 @@ fn compact_ack_uses_frozen_owner_and_returns_after_cache_churn() {
                     Arc::<[u8]>::from(packet_id.to_le_bytes()),
                 )
                 .unwrap();
-                let mut targets = vec![Router::sender_hash("VB")];
+                let mut targets = vec![Router::sender_hash("N2")];
                 if original {
-                    targets.push(Router::sender_hash("GS"));
+                    targets.push(Router::sender_hash("N0"));
                 }
                 let raw = wire_format::pack_packet_with_wire_contract(&ack, None, None, &targets)
                     .unwrap();
@@ -108,7 +108,7 @@ fn reliable_data_retry_survives_return_route_cache_churn() {
         router
             .rx_from_side(
                 uart,
-                discovery::build_discovery_announce("GS", 0, &[ep]).unwrap(),
+                discovery::build_discovery_announce("N0", 0, &[ep]).unwrap(),
             )
             .unwrap();
         router.process_all_queues().unwrap();
@@ -125,12 +125,12 @@ fn reliable_data_retry_survives_return_route_cache_churn() {
             200,
         )
         .unwrap();
-        let packet = Packet::new(ty, &[ep], "VB", 1, Arc::<[u8]>::from([1])).unwrap();
+        let packet = Packet::new(ty, &[ep], "N2", 1, Arc::<[u8]>::from([1])).unwrap();
         let raw = wire_format::pack_packet_with_wire_contract(
             &packet,
             None,
             None,
-            &[Router::sender_hash("GS")],
+            &[Router::sender_hash("N0")],
         )
         .unwrap();
         let deliver = || {
@@ -188,7 +188,7 @@ fn origin_stamped_retry_survives_return_route_cache_churn() {
         router
             .rx_from_side(
                 uart,
-                discovery::build_discovery_announce("GS", 0, &[ep]).unwrap(),
+                discovery::build_discovery_announce("N0", 0, &[ep]).unwrap(),
             )
             .unwrap();
         router.process_all_queues().unwrap();
@@ -205,7 +205,7 @@ fn origin_stamped_retry_survives_return_route_cache_churn() {
             200,
         )
         .unwrap();
-        let packet = Packet::new(ty, &[ep], "VB", 1, Arc::<[u8]>::from([1])).unwrap();
+        let packet = Packet::new(ty, &[ep], "N2", 1, Arc::<[u8]>::from([1])).unwrap();
         // SEDSnet 10: the sender stamps its origin, so the relay judges the
         // retry by the source's anti-replay window and recent_rx never holds
         // its packet ID.
@@ -214,7 +214,7 @@ fn origin_stamped_retry_survives_return_route_cache_churn() {
                 &packet,
                 None,
                 None,
-                &[Router::sender_hash("GS")],
+                &[Router::sender_hash("N0")],
             )
             .unwrap(),
             wire_format::ReliableOrigin { epoch: 7, seq: 1 },
@@ -238,7 +238,7 @@ fn origin_stamped_retry_survives_return_route_cache_churn() {
                 .unwrap()
                 .iter()
                 .filter_map(|b| wire_format::unpack_packet(b).ok())
-                .filter(|p| p.data_type() == ty && p.sender() == "VB")
+                .filter(|p| p.data_type() == ty && p.sender() == "N2")
                 .count()
         };
         deliver();
@@ -249,19 +249,19 @@ fn origin_stamped_retry_survives_return_route_cache_churn() {
         );
         // Real traffic churns the relay: other sources' targeted reliable
         // frames, each with its own origin, take every return route and roll
-        // the recent-ID cache (the gateway hears ~80 such frames a second).
+        // the recent-ID cache (the hub hears ~80 such frames a second).
         let churn = runtime_reliable_max_return_routes().max(1)
             + crate::config::RuntimeMemoryConfig::default().max_recent_rx_ids
             + 8;
         for index in 0..churn {
             let other =
-                Packet::new(ty, &[ep], "DAQ", 100 + index as u64, Arc::<[u8]>::from([2])).unwrap();
+                Packet::new(ty, &[ep], "N6", 100 + index as u64, Arc::<[u8]>::from([2])).unwrap();
             let frame = wire_format::with_reliable_origin(
                 &wire_format::pack_packet_with_wire_contract(
                     &other,
                     None,
                     None,
-                    &[Router::sender_hash("GS")],
+                    &[Router::sender_hash("N0")],
                 )
                 .unwrap(),
                 wire_format::ReliableOrigin {

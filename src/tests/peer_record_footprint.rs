@@ -29,7 +29,7 @@ fn fail_record(n: usize) {
 fn failed_discovery_working_copy_keeps_every_original_announcer() {
     let _reset = Reset;
     let mut route = DiscoverySideState::default();
-    for name in ["PB", "FC", "RF"] {
+    for name in ["N4", "N1", "N5"] {
         let mut state = DiscoverySenderState {
             last_seen_ms: 17,
             ..Default::default()
@@ -126,7 +126,7 @@ fn timesync_announce_stages_all_three_peer_records_before_commit() {
         crate::memory_admission::set_probe(None);
         let router = Router::new_with_clock(
             RouterConfig::default()
-                .with_sender("FC")
+                .with_sender("N1")
                 .with_timesync(TimeSyncConfig::default()),
             Box::new(|| 1_000),
         );
@@ -134,7 +134,7 @@ fn timesync_announce_stages_all_three_peer_records_before_commit() {
             .try_set_local_network_time(PartialNetworkTime::from_unix_ms(100_000))
             .unwrap();
         let packet =
-            crate::timesync::build_timesync_announce_with_sender("GS", 0, 200_000).unwrap();
+            crate::timesync::build_timesync_announce_with_sender("N0", 0, 200_000).unwrap();
         let before = router
             .timesync
             .as_ref()
@@ -167,7 +167,7 @@ fn local_time_fragment_refusal_preserves_the_previous_full_reading() {
         crate::memory_admission::set_probe(None);
         let router = Router::new_with_clock(
             RouterConfig::default()
-                .with_sender("FC")
+                .with_sender("N1")
                 .with_timesync(TimeSyncConfig::default()),
             Box::new(|| 0),
         );

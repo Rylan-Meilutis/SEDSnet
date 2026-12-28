@@ -52,7 +52,7 @@ fn schema_reclaims_queued_data_before_refusing_update() {
 #[test]
 fn keepalive_fits_reserved_control_headroom() {
     crate::tests::ensure_common_test_schema();
-    let node = Relay::new_with_config(RelayConfig::default().with_sender("RF"), Box::new(|| 5000));
+    let node = Relay::new_with_config(RelayConfig::default().with_sender("N5"), Box::new(|| 5000));
     let sent = Arc::new(core::sync::atomic::AtomicUsize::new(0));
     let output = sent.clone();
     let side = node.add_side_packet("UART", move |pkt| {
@@ -128,7 +128,7 @@ fn relay_busy_transport_retains_work_and_services_healthy_side() {
         opts,
     );
     relay.clear_tx_queue();
-    let packet = Arc::new(crate::discovery::build_discovery_schema_request("GS", 0).unwrap());
+    let packet = Arc::new(crate::discovery::build_discovery_schema_request("N0", 0).unwrap());
     for dst in [busy, healthy] {
         relay
             .state

@@ -119,11 +119,11 @@ grandmaster/source node, `Consumer` for a follower, and `Auto` for a node that s
 source only when no better source is active and it already has usable time.
 
 Discovery-master preference is independent from these roles. For example, a vehicle can prefer
-GroundStation (`GS`) as discovery master while configuring RF as time source priority `1`,
-GroundStation as source priority `50`, and other boards as promotable consumers. RF then wins while
-present with time of the same quality, GroundStation takes over after RF's source timeout, and ordinary
-consumer promotion remains the final fallback when neither configured source is available. An RF
-board without a GPS fix announces unanchored uptime, so it follows a GroundStation that has UTC and
+A base station (`N0`) as discovery master while configuring N5 as time source priority `1`,
+The base station as source priority `50`, and other boards as promotable consumers. N5 then wins while
+present with time of the same quality, the base station takes over after N5's source timeout, and ordinary
+consumer promotion remains the final fallback when neither configured source is available. An N5
+board without a GPS fix announces unanchored uptime, so it follows a base station that has UTC and
 re-serves that time to the vehicle.
 
 Runtime configuration entry points:

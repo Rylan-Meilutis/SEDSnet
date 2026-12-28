@@ -233,7 +233,7 @@ mod matches_core_fmt {
             DataEndpoint::Discovery,
             DataEndpoint(0xdead_beef),
         ];
-        for device in ["RF", "", "dev \"x\"\n"] {
+        for device in ["N5", "", "dev \"x\"\n"] {
             for error in errors() {
                 let mut out = String::new();
                 push_debug_error(&mut out, &error);

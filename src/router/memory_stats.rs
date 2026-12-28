@@ -506,7 +506,7 @@ impl Router {
     /// margin), over which a reliable end-to-end duplicate is recognised.
     fn e2e_rx_window_ms() -> u64 {
         // The sender's retry tuning is not known here: cover this node's own
-        // and at least E2E_RX_WINDOW_MIN_MS (the GS retries 12 x 400 ms).
+        // and at least E2E_RX_WINDOW_MIN_MS (a base station retries 12 x 400 ms).
         runtime_reliable_retransmit_ms()
             .saturating_mul(u64::from(runtime_reliable_max_retries()).saturating_add(1))
             .saturating_add(1_000)

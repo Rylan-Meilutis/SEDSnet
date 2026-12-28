@@ -131,7 +131,7 @@ fn queued_relay_frames_are_crc_checked_once_across_polls() {
     let before = verifications();
     for i in 0..FRAMES {
         n.node
-            .rx_packed_queue_from_side(&frame("BATTERY_STATUS", "VB", 2000 + i as u64), n.ingress)
+            .rx_packed_queue_from_side(&frame("BATTERY_STATUS", "N2", 2000 + i as u64), n.ingress)
             .unwrap();
     }
     let at_ingress = verifications() - before;
@@ -199,7 +199,7 @@ fn retained_reliable_frames_are_not_rehashed_while_awaiting_receipts() {
 fn delivered_and_forwarded_frame_is_crc_checked_exactly_once() {
     for queued in [false, true] {
         let n = bridge(false, true);
-        let bytes = frame("BATTERY_STATUS", "VB", 3000 + u64::from(queued));
+        let bytes = frame("BATTERY_STATUS", "N2", 3000 + u64::from(queued));
         let hits = n.local_hits.load(Ordering::Relaxed);
         let sent = battery_frames(&n);
         let before = verifications();
@@ -245,7 +245,7 @@ fn assert_nothing_admitted(n: &Node, path: &str) {
 #[test]
 fn corrupted_frames_are_rejected_at_every_ingress() {
     crate::tests::ensure_common_test_schema();
-    let good = frame("BATTERY_STATUS", "VB", 4000);
+    let good = frame("BATTERY_STATUS", "N2", 4000);
     let bad = corrupt(&good);
     assert!(wire_format::peek_frame_info(&bad).is_err());
     // A FULL frame whose canonical part is damaged in transit (its CRC32

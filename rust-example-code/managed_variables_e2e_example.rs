@@ -28,7 +28,7 @@ fn main() -> TelemetryResult<()> {
 
     let router = Router::new(
         RouterConfig::default()
-            .with_sender("FLIGHT_COMPUTER")
+            .with_sender("CONTROLLER")
             .with_e2e_encryption(RouterE2eEncryptionMode::RequiredOnly)
             .with_e2e_key_id(7),
     );

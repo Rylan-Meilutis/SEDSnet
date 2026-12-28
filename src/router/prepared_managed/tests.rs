@@ -844,8 +844,8 @@ fn managed_batch_age_fresh_observation_does_not_renew_caller_deadline_or_bypass_
         Expired,
         Sdk(TryManagedBatchError),
     }
-    // RAM-only CALLER policy fixture, not an SDK deadline API or GS integration.
-    // The real GS still uses only the public registry version4 dependency.
+    // RAM-only CALLER policy fixture, not an SDK deadline API or N0 integration.
+    // The real N0 still uses only the public registry version4 dependency.
     fn caller_admit(
         r: &Router,
         p: &mut PreparedManagedBatch<'_>,

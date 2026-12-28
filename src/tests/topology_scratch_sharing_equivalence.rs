@@ -182,7 +182,7 @@ fn lazy_views_clone_partial_and_nonfused_outer_end_keep_exact_ledger() {
             sender_id: "P".into(),
             reachable_endpoints: ep.to_vec(),
             reachable_timesync_sources: sources.clone(),
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         },
         TopologyBoardNode {
             sender_id: "OTHER".into(),
@@ -256,7 +256,7 @@ fn generated(seed: u64) -> Vec<OwnedPeer> {
             let boards = (0..rng() % 4)
                 .map(|_| TopologyBoardNode {
                     sender_id: if rng() % 4 == 0 {
-                        "GS".into()
+                        "N0".into()
                     } else {
                         format!("P{}", rng() % 3)
                     },
@@ -269,7 +269,7 @@ fn generated(seed: u64) -> Vec<OwnedPeer> {
                     connections: (0..rng() % 4)
                         .map(|_| {
                             if rng() % 3 == 0 {
-                                "GS".into()
+                                "N0".into()
                             } else {
                                 format!("P{}", rng() % 3)
                             }
@@ -308,9 +308,9 @@ fn actual_estimator_matches_former_results_and_every_lookup_across_bounded_rando
                 borrow_peer(&peers, i)
             };
             let old = former_topology_snapshot_scratch_impl(
-                "GS", local, variables, copies, wire, &old_at,
+                "N0", local, variables, copies, wire, &old_at,
             );
-            let new = topology_snapshot_scratch_impl("GS", local, variables, copies, wire, &new_at);
+            let new = topology_snapshot_scratch_impl("N0", local, variables, copies, wire, &new_at);
             assert_eq!(
                 old, new,
                 "seed={seed},local={local},copies={copies},wire={wire}"
@@ -329,7 +329,7 @@ fn typed_prior_queries_keep_same_short_circuit_and_provider_ledger() {
     let name = "P1";
     let endpoint = DataEndpoint(2);
     let source = String::from("S1");
-    let connection = String::from("GS");
+    let connection = String::from("N0");
     for limit in [0, 1, 2, 4, 8, usize::MAX] {
         for query in 0..5 {
             let a_log = RefCell::new(Vec::new());
@@ -348,16 +348,16 @@ fn typed_prior_queries_keep_same_short_circuit_and_provider_ledger() {
                 1 => prior.any(|v| v.endpoints.contains(&endpoint)),
                 2 => prior.any(|v| v.sources.contains(&source)),
                 3 => prior.any(|v| {
-                    v.connections.contains(&connection) || (v.backlink && connection == "GS")
+                    v.connections.contains(&connection) || (v.backlink && connection == "N0")
                 }),
-                _ => prior.any(|v| v.backlink || v.connections.iter().any(|v| v == "GS")),
+                _ => prior.any(|v| v.backlink || v.connections.iter().any(|v| v == "N0")),
             };
             let q = match query {
                 0 => ScratchPriorQuery::Any,
                 1 => ScratchPriorQuery::Endpoint(&endpoint),
                 2 => ScratchPriorQuery::Source(&source),
-                3 => ScratchPriorQuery::Connection(&connection, "GS"),
-                _ => ScratchPriorQuery::Backlink("GS"),
+                3 => ScratchPriorQuery::Connection(&connection, "N0"),
+                _ => ScratchPriorQuery::Backlink("N0"),
             };
             let b = prior_scratch_view_matches(TopologyScratchViews::new(&b_at), limit, name, q);
             assert_eq!(a, b);

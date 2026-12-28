@@ -12,7 +12,7 @@ fn receiver() -> (
     let clock = Arc::new(AtomicU64::new(0));
     let now = clock.clone();
     let router = Router::new_with_clock(
-        RouterConfig::default().with_sender("GS"),
+        RouterConfig::default().with_sender("N0"),
         Box::new(move || now.load(Ordering::Relaxed)),
     );
     let sent = Arc::new(RouterMutex::new(Vec::new()));
@@ -50,6 +50,9 @@ fn requests(router: &Router, sent: &Arc<RouterMutex<Vec<Packet>>>) -> usize {
         .filter(|p| p.data_type() == DataType::DiscoverySchemaRequest)
         .count()
 }
+/// Host name of the captured peer: the captured frames carry only its hash,
+/// so the name must stay the one used when the capture was made.
+const CAPTURED_PEER: &str = "RF";
 fn fixture() -> serde_json::Value {
     serde_json::from_str(include_str!("fixtures/schema-progress-20261027.json")).unwrap()
 }
@@ -84,9 +87,9 @@ fn captured_same_peer_progress_defers_redundant_schema_request_until_complete() 
     }
     let (router, side, clock, sent) = receiver();
     let f = fixture();
-    // Actual retained RF topology advertises an assigned numeric address;
+    // The captured peer's retained topology advertises an assigned numeric address;
     // its captured canonical schema uses the legacy hash accepted at completion.
-    missing(&router, side, "RF", 3757742741, 4620, 4620);
+    missing(&router, side, CAPTURED_PEER, 3757742741, 4620, 4620);
     for v in f["frames"].as_array().unwrap() {
         let now = v["at_us"].as_u64().unwrap() / 1000;
         if now > 4620 {
@@ -105,10 +108,10 @@ fn captured_same_peer_progress_defers_redundant_schema_request_until_complete() 
     assert_eq!(
         requests(&router, &sent),
         0,
-        "captured peer RF is actively sending this catalog; requesting another creates a fresh pending response"
+        "the captured peer is actively sending this catalog; requesting another creates a fresh pending response"
     );
     assert!(
-        !router.state.lock().discovery_routes[&side].announcers["RF"].has_schema,
+        !router.state.lock().discovery_routes[&side].announcers[CAPTURED_PEER].has_schema,
         "incomplete progress is not schema completion"
     );
     for v in f["frames"].as_array().unwrap() {
@@ -123,7 +126,7 @@ fn captured_same_peer_progress_defers_redundant_schema_request_until_complete() 
             router.learn_discovery_packet(&p, Some(side), true).unwrap();
         }
     }
-    assert!(router.state.lock().discovery_routes[&side].announcers["RF"].has_schema);
+    assert!(router.state.lock().discovery_routes[&side].announcers[CAPTURED_PEER].has_schema);
     clock.store(6000, Ordering::Relaxed);
     router.poll_discovery_announce().unwrap();
     assert_eq!(requests(&router, &sent), 0);
@@ -134,7 +137,7 @@ fn duplicates_stall_and_expiry_resume_the_original_due_recovery() {
     let (router, side, clock, sent) = receiver();
     let f = fixture();
     let first = frame(&f["frames"][0]);
-    missing(&router, side, "RF", 3997908571, 3001, 1500);
+    missing(&router, side, "N5", 3997908571, 3001, 1500);
     clock.store(1000, Ordering::Relaxed);
     router.decode_side_transport_frame(side, &first).unwrap();
     clock.store(1500, Ordering::Relaxed);
@@ -177,7 +180,7 @@ fn unrelated_peer_or_transfer_cannot_defer_schema_recovery() {
         missing(
             &router,
             side,
-            if other_peer { "PB" } else { "RF" },
+            if other_peer { "N4" } else { "N5" },
             if other_peer { 213986670 } else { 3997908571 },
             1500,
             1500,
@@ -191,14 +194,14 @@ fn unrelated_peer_or_transfer_cannot_defer_schema_recovery() {
             let packet = Packet::new(
                 DataType::DiscoveryTopology,
                 &[DataEndpoint::Discovery],
-                "RF",
+                "N5",
                 1000,
                 vec![0; 1000].into(),
             )
             .unwrap();
             let canonical = wire_format::pack_packet(&packet);
             let first =
-                SideTransportFrames::split(crate::shared_bytes::convert(canonical), 192, b"RF")
+                SideTransportFrames::split(crate::shared_bytes::convert(canonical), 192, b"N5")
                     .unwrap()
                     .next()
                     .unwrap();
@@ -219,7 +222,7 @@ fn restart_without_first_chunk_and_corrupt_fragment_keep_recovery() {
     for corrupt in [false, true] {
         let (router, side, clock, sent) = receiver();
         let f = fixture();
-        missing(&router, side, "RF", 3997908571, 1500, 1500);
+        missing(&router, side, "N5", 3997908571, 1500, 1500);
         clock.store(1000, Ordering::Relaxed);
         if corrupt {
             let mut first = frame(&f["frames"][0]);
@@ -267,7 +270,7 @@ fn audit_captured_can_schema_peers() {
     let clock = Arc::new(AtomicU64::new(0));
     let now = clock.clone();
     let router = Router::new_with_clock(
-        RouterConfig::default().with_sender("FC"),
+        RouterConfig::default().with_sender("N1"),
         Box::new(move || now.load(Ordering::Relaxed)),
     );
     let mut opts = RouterSideOptions::default().with_small_packet_transport(110);
@@ -319,7 +322,7 @@ fn progressive_catalog_closed_loop_avoids_a_second_full_response() {
     let clock = Arc::new(AtomicU64::new(0));
     let now = clock.clone();
     let producer = Arc::new(Router::new_with_clock(
-        RouterConfig::default().with_sender("RF"),
+        RouterConfig::default().with_sender(CAPTURED_PEER),
         Box::new(move || now.load(Ordering::Relaxed)),
     ));
     let quota = Arc::new(AtomicUsize::new(0));
@@ -360,7 +363,7 @@ fn progressive_catalog_closed_loop_avoids_a_second_full_response() {
         .unwrap();
     let now = clock.clone();
     let receiver = Router::new_with_clock(
-        RouterConfig::default().with_sender("GS"),
+        RouterConfig::default().with_sender("N0"),
         Box::new(move || now.load(Ordering::Relaxed)),
     );
     let requests = Arc::new(AtomicUsize::new(0));
@@ -373,7 +376,7 @@ fn progressive_catalog_closed_loop_avoids_a_second_full_response() {
         }
         Ok(())
     });
-    missing(&receiver, side, "RF", 3757742741, 6500, 1000);
+    missing(&receiver, side, CAPTURED_PEER, 3757742741, 6500, 1000);
     let mut catalogs = 0;
     let mut schema_wire_bytes = 0;
     for ms in (0..=6500).step_by(100) {

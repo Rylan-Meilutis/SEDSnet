@@ -50,18 +50,18 @@ fn fixture(suffix: &str) -> (DataEndpoint, DataType, Packet) {
             rng as u8
         })
         .collect::<Vec<_>>();
-    let packet = Packet::new(ty, &[ep], "GB", 1, Arc::<[u8]>::from(bytes)).unwrap();
+    let packet = Packet::new(ty, &[ep], "N8", 1, Arc::<[u8]>::from(bytes)).unwrap();
     (ep, ty, packet)
 }
 fn baseline(ep: DataEndpoint) -> Packet {
     build_discovery_topology(
-        "GS",
+        "N0",
         0,
         &[TopologyBoardNode {
-            sender_id: "GS".into(),
+            sender_id: "N0".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
-            connections: vec!["GB".into()],
+            connections: vec!["N8".into()],
         }],
     )
     .unwrap()
@@ -100,7 +100,7 @@ fn router_retains_a_transfer_when_next_fragment_cannot_be_admitted() {
     let clock = Arc::new(AtomicU64::new(0));
     let now = clock.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GB"),
+        RouterConfig::new([]).with_sender("N8"),
         Box::new(move || now.load(Ordering::SeqCst)),
     );
     let frames = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
@@ -148,7 +148,7 @@ fn relay_retains_a_transfer_when_next_fragment_cannot_be_admitted() {
     let clock = Arc::new(AtomicU64::new(0));
     let now = clock.clone();
     let relay = Relay::new_with_config(
-        RelayConfig::default().with_sender("GB"),
+        RelayConfig::default().with_sender("N8"),
         Box::new(move || now.load(Ordering::SeqCst)),
     );
     let ingress = relay.add_side_packed("can", |_| Ok(()));

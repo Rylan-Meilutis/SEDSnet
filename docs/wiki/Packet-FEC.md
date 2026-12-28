@@ -36,7 +36,7 @@ when a block has one repair.
 |---|---|---|
 | (none) | no FEC code; repairs received are dropped as unknown frame kinds | flight computer, CAN-only boards (`embedded` default) |
 | `fec-decode-xor` | receive only: rebuilds one lost frame per block (row 0 of any sender's repairs), never sends, advertises `LINK_CAPABILITY_FEC_DECODE` | boards that want repairs from a peer but cannot afford the sender |
-| `fec-xor` | one XOR repair per block, no GF(2^8) tables; decodes row 0 of any sender's repairs | RF board |
+| `fec-xor` | one XOR repair per block, no GF(2^8) tables; decodes row 0 of any sender's repairs | radio-relay board |
 | `fec` | Reed-Solomon, up to 4 repairs per block | ground station, hosts (in `default` and `python`) |
 
 `fec-xor` implies `fec`; `fec` or `fec-xor` supersede `fec-decode-xor`.
@@ -162,7 +162,7 @@ again once the link is clean.
 
 **Turns.** Repairs of a full block go out right after the block's last frame,
 inside the same send. `periodic()` closes a partial block after `flush_ms`.
-Keep `flush_ms` below the hop RTO minus the ACK delay (RF 550 ms, GS 400 ms),
+Keep `flush_ms` below the hop RTO minus the ACK delay (N5 550 ms, N0 400 ms),
 or ARQ retransmits first. On a compact-bundle radio side the application's
 writer sends in turns, so it calls `fec_flush_side` at the end of its turn and
 repairs stay inside it (below).
@@ -248,7 +248,7 @@ SedsFecStats stats;
 seds_router_fec_side_stats(router, side, &stats);         /* loss_permille: SEDS_FEC_LOSS_UNKNOWN until measured */
 seds_router_set_side_fec_loss_hint(router, side, 80);     /* negative clears */
 
-/* Compact-bundle writer (RF board radio.c): */
+/* Compact-bundle writer (radio-relay board radio.c): */
 uart_write(bundle, len);
 seds_router_fec_protect_frame(router, side, bundle, len, uart_write_cb, NULL);
 /* end of the turn: */

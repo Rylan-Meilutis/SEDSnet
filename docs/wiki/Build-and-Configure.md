@@ -20,7 +20,7 @@ Examples:
 ./build.py build --release
 ./build.py check
 ./build.py check --release
-./build.py build --release --target thumbv7em-none-eabihf --device-id=FC --features embedded
+./build.py build --release --target thumbv7em-none-eabihf --device-id=NODE_A --features embedded
 ./build.py build --features python
 ./build.py test --release
 ./build.py maturin-install --max-recent-rx-ids=256 --env MAX_STACK_PAYLOAD=128
@@ -82,7 +82,7 @@ Cargo.toml ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/Cargo.t
   3 %. Without it a node sends no repairs, drops received ones and `SideOptions` has no `fec`
   field: leaving the feature out is the build-level off switch.
 - `fec-xor` (implies `fec`): FEC limited to one XOR repair per block, without the GF(2^8)
-  tables; for boards with a lossy side and little flash (the RF board).
+  tables; for boards with a lossy side and little flash (the radio-relay board).
 - `fec-decode-xor`: receive-only FEC. Rebuilds one lost frame per block from any peer's
   repairs, never sends; about 3.9 KB of flash on the Cortex-M4 image.
 
@@ -198,13 +198,13 @@ Recommended (Rust):
 ```
 # .cargo/config.toml
 [env]
-DEVICE_IDENTIFIER = "GROUND_STATION_26"
+DEVICE_IDENTIFIER = "BASE_STATION_1"
 ```
 
 CMake:
 
 ```
-set(SEDSNET_DEVICE_IDENTIFIER "FC26_MAIN" CACHE STRING "" FORCE)
+set(SEDSNET_DEVICE_IDENTIFIER "NODE_MAIN" CACHE STRING "" FORCE)
 ```
 
 build.py ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/build.py)):
@@ -419,9 +419,9 @@ every existing board image still fits. Boards choose:
 
 | Board | Build | Why |
 |---|---|---|
-| Flight computer | `embedded` (no FEC) | about 5.9 KB of flash free on the ground-test image: `fec-xor` (+11 KB) and `fec` (+13 KB) do not fit. `fec-decode-xor` (+3.9 KB) would fit but buys little: the RF board's AUTO side toward a decode-only board cannot measure the loss toward it (the board sends no repairs to measure), so it would need explicit parameters there, and the CAN link rarely loses frames |
+| Controller board | `embedded` (no FEC) | about 5.9 KB of flash free on the ground-test image: `fec-xor` (+11 KB) and `fec` (+13 KB) do not fit. `fec-decode-xor` (+3.9 KB) would fit but buys little: the radio-relay board's AUTO side toward a decode-only board cannot measure the loss toward it (the board sends no repairs to measure), so it would need explicit parameters there, and the CAN link rarely loses frames |
 | Other CAN-only boards | `embedded` (no FEC); `fec-decode-xor` only with flash to spare | as above |
-| RF board | `embedded,fec-xor` (CMake `SEDSNET_FEC_XOR=ON`) | `FecParams::RADIO` on the radio (one XOR repair per block covers k = 2, r = 1); its other sides are AUTO and send probes only toward a peer that decodes repairs |
+| radio-relay board | `embedded,fec-xor` (CMake `SEDSNET_FEC_XOR=ON`) | `FecParams::RADIO` on the radio (one XOR repair per block covers k = 2, r = 1); its other sides are AUTO and send probes only toward a peer that decodes repairs |
 | Ground station, hosts | default / `python` (full `fec`) | Reed-Solomon, up to 4 repairs per block; AUTO on every side |
 
 Measured on the perf-smoke Cortex-M4 image (QEMU icount, `opt-level = "z"`, fat LTO, Rust

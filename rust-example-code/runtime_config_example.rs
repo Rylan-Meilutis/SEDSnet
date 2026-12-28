@@ -44,7 +44,7 @@ fn main() -> TelemetryResult<()> {
     });
 
     let router_cfg = RouterConfig::new([handler])
-        .with_hostname("FC26_MAIN")
+        .with_hostname("NODE_MAIN")
         .with_static_address(0x1020_3040)
         .with_timesync(TimeSyncConfig {
             role: TimeSyncRole::Auto,
@@ -63,7 +63,7 @@ fn main() -> TelemetryResult<()> {
     router.set_address_assignment(AddressAssignmentMode::Requested(0x1020_3041))?;
 
     let relay_cfg = RelayConfig::default()
-        .with_sender("RF_RELAY")
+        .with_sender("RADIO_RELAY")
         .with_memory_config(memory)?;
     let relay = Relay::new_with_config(relay_cfg, Box::new(|| 0));
 

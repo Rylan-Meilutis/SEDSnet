@@ -27,7 +27,7 @@ fn retry_gap(all_queues: bool) {
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let router = Arc::new(Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     ));
     let phase = Arc::new(AtomicUsize::new(0));
@@ -121,7 +121,7 @@ fn unrelated_typed_queue_does_not_block_and_packed_unknown_fails_closed() {
     assert!(!router.has_pending_reliable_tx_type(ty));
     assert!(router.has_pending_reliable_tx_type(other));
     router.clear_tx_queue();
-    let packet = Packet::new(ty, &[ep], "GS", 0, Arc::<[u8]>::from([1u8])).unwrap();
+    let packet = Packet::new(ty, &[ep], "N0", 0, Arc::<[u8]>::from([1u8])).unwrap();
     router.tx_queue(packet).unwrap();
     for _ in 0..64 {
         assert!(router.has_pending_reliable_tx_type(ty));
@@ -163,18 +163,18 @@ fn advertised_owner_and_replay_remain_pending_until_actual_ack() {
     let now = Arc::new(AtomicU64::new(1));
     let clock = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let side = router.add_side_packed("radio", |_| Ok(()));
     router
         .rx_from_side(
-            &crate::discovery::build_discovery_announce("FC", 1, &[ep]).unwrap(),
+            &crate::discovery::build_discovery_announce("N1", 1, &[ep]).unwrap(),
             side,
         )
         .unwrap();
     router.process_all_queues_with_timeout(0).unwrap();
-    let packet = Packet::new(ty, &[ep], "GS", 1, Arc::<[u8]>::from([1u8])).unwrap();
+    let packet = Packet::new(ty, &[ep], "N0", 1, Arc::<[u8]>::from([1u8])).unwrap();
     let id = packet.packet_id();
     router.tx_queue(packet).unwrap();
     router.dispatch_tx_queue_with_timeout(0).unwrap();
@@ -194,12 +194,12 @@ fn advertised_owner_and_replay_remain_pending_until_actual_ack() {
     let ack = Packet::new_with_wire_contract(
         DataType::ReliableAck,
         message_meta(DataType::ReliableAck).endpoints_ref(),
-        "E2EACK:FC",
+        "E2EACK:N1",
         1,
         1,
         Arc::<[u8]>::from(id.to_le_bytes()),
         None,
-        Arc::from([Router::sender_hash("FC"), Router::sender_hash("GS")]),
+        Arc::from([Router::sender_hash("N1"), Router::sender_hash("N0")]),
     )
     .unwrap();
     router

@@ -21,7 +21,7 @@
 ## Version 10.0.1 highlights
 
 - Fix: relays forward a reliable end-to-end retry whose return route was
-  evicted by other traffic since the previous copy. A busy gateway
+  evicted by other traffic since the previous copy. A busy hub
   (about 80 or more targeted/reliable frames a second against 32 routes)
   dropped every retry of such a query; echoes of a retained route stay
   rate-limited.
@@ -407,7 +407,7 @@ Version 4.2.7 is published on crates.io and PyPI. Published artifacts remain
 unchanged; newer source changes are being qualified for 4.3.0.
 
 - Route best-effort packets to every distinct destination endpoint role across
-  independent sides. GPS addressed to Flight Computer, SD logging and GroundStation
+  independent sides. GPS addressed to a controller, SD logging and the base station
   must reach both CAN and radio. Preserve a single selected path among redundant
   routes for the same role, with reliable, managed-variable and explicit routing
   policies unchanged.
@@ -480,7 +480,7 @@ Source qualification passed on 2026-10-23; publication is pending.
   control first and same-priority FIFO ordering.
 - Merge only changed schema definitions, borrow unchanged address summaries, and
   reclaim bounded partial transfers without discarding learned routes.
-- Share queue scheduling code to fit constrained FC images; exercise the observed
+- Share queue scheduling code to fit constrained N1 images; exercise the observed
   pressure, stale-report and codec-cache failures in regression tests.
 
 ## Version 4.2.4 highlights
@@ -523,7 +523,7 @@ Source qualification passed on 2026-10-23; publication is pending.
   reserve the encoded payload once. Encode deltas directly instead of creating
   an intermediate full packet. Preserve legacy normalization for other callers
   and the existing wire layout. This removes the extra graph clone captured in
-  a gateway allocation-panic stack; allocation regressions hold full/delta
+  a hub allocation-panic stack; allocation regressions hold full/delta
   encoding to four allocations for normalized graphs with 4–128 nodes.
 
 - Release a link's obsolete incremental-topology copy when its peer requests a
@@ -593,7 +593,7 @@ Source qualification passed on 2026-10-23; publication is pending.
 
 - Use one reliability enum (`Off`, `Ordered`, `Unordered`) throughout schema loading, code generation, bindings and the editor; macros update to 2.1.0.
 - Merge compatible runtime and compiled schema fragments using canonical name-based IDs. Registration works without a schema file, including on embedded nodes; destinations may be declared before their endpoint definitions.
-- Retain sparse destination lists and reliable-header presence on the wire so partial-schema convergence cannot reinterpret queued packets or acknowledgements. Use fixed 32-bit C identity types, including on toolchains with short enums. This migration requires a coordinated rebuild; subsequent compatible schema additions do not require gateway reflashing.
+- Retain sparse destination lists and reliable-header presence on the wire so partial-schema convergence cannot reinterpret queued packets or acknowledgements. Use fixed 32-bit C identity types, including on toolchains with short enums. This migration requires a coordinated rebuild; subsequent compatible schema additions do not require hub reflashing.
 - Admit compact queue backing storage fallibly at startup and retain a smaller fixed ring when fragmented memory cannot fit the requested ring. Defer queued-producer discovery work to network maintenance and reduce embedded calendar and queue-ratio overhead.
 - Preserve known ingress routes and ACK/control ownership under pressure in both Router and standalone Relay. Add allocation, reconnect, schema-convergence and C ABI regressions. Packet arenas remain opt-in and do not replace the application allocator or scheduler.
 - Decode variable integers with native-width shifts on Cortex-M, reject overflowing encodings, and distinguish bounded small reliable byte controls in optional application memory admission without lowering their working estimate.
@@ -676,14 +676,14 @@ Source qualification passed on 2026-10-23; publication is pending.
 - Router and relay incomplete assemblies are bounded by count, inactivity, and bytes.
 - Discovery keepalives continue while topology ACKs are outstanding, without application fanout.
 - Hostname-addressed P2P/OTA targets can resolve through retained downstream topology.
-- Full built-in tests include the lost-chunk regression observed during FC debugging. Short hardware validation is not a guarantee of long-term operation.
+- Full built-in tests include the lost-chunk regression observed during N1 debugging. Short hardware validation is not a guarantee of long-term operation.
 
 ## Version 4.0.33 highlights
 
 - Idle discovery expiry checks no longer clone route tables or rebuild unchanged summaries.
 - The optimization covers both routers and relays without changing discovery cadence or route expiry.
 - An allocation-counted regression requires zero allocations over 1,000 unchanged polls and verifies stale-peer removal.
-- Seven-board/GroundStation 600-second service-only and mixed-restart simulations pass without relaxing memory or command-response bounds. Hardware validation remains separate.
+- Seven-board/base-station 600-second service-only and mixed-restart simulations pass without relaxing memory or command-response bounds. Hardware validation remains separate.
 
 ## Version 4.0.32 highlights
 
@@ -838,7 +838,7 @@ Source qualification passed on 2026-10-23; publication is pending.
     - Reliable discovery has the highest built-in priority; network variables and time sync share
       the next priority; application traffic retains its configured ordering below control traffic.
     - Fair servicing prevents sustained control traffic from starving queued application data.
-- Full-system validation covers seven firmware nodes plus GroundStation across CAN, radio, and
+- Full-system validation covers seven firmware nodes plus the base station across CAN, radio, and
   Pico-Fi I2C/UART framing with canonical discovery and bidirectional command/status traffic.
 
 ## Version 4.0.11 highlights

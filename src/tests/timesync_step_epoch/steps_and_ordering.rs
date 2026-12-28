@@ -16,7 +16,7 @@ fn hours_long_station_steps_converge_network_wide_in_seconds() {
 
             // The operator sets real UTC: 3 h 49 min forward.
             net.station_sets(UTC + net.mono());
-            let station = net.nodes[GS].timesync_status().unwrap();
+            let station = net.nodes[N0].timesync_status().unwrap();
             let step = station.last_step.unwrap();
             assert_eq!(step.reason, TimeSyncStepReason::LocalSource, "{label}");
             assert!(
@@ -64,10 +64,10 @@ fn hours_long_station_steps_converge_network_wide_in_seconds() {
 fn slew_below_the_step_threshold_step_above_and_inhibited_steps_slew() {
     let mut net = synced_on_stale_station(0.3, 7);
     // 900 ms off: slewed at 20 ppm.
-    net.station_sets(net.nodes[GS].network_time_ms().unwrap() + 900);
-    let st = net.nodes[GS].timesync_status().unwrap();
+    net.station_sets(net.nodes[N0].network_time_ms().unwrap() + 900);
+    let st = net.nodes[N0].timesync_status().unwrap();
     assert_eq!(st.steps, 0, "{st:?}");
-    let gs_before = net.nodes[GS].network_time_ms().unwrap();
+    let n0_before = net.nodes[N0].network_time_ms().unwrap();
     let mut worst = 0u64;
     for _ in 0..60 {
         net.run(1_000);
@@ -75,9 +75,9 @@ fn slew_below_the_step_threshold_step_above_and_inhibited_steps_slew() {
             worst = worst.max(net.offset_ms(n).unwrap().unsigned_abs());
         }
     }
-    let gs_after = net.nodes[GS].network_time_ms().unwrap();
+    let n0_after = net.nodes[N0].network_time_ms().unwrap();
     // 60 s at 20 ppm moves the station 1.2 ms beyond real time, no more.
-    let slewed = (gs_after - gs_before) as i64 - 60_000;
+    let slewed = (n0_after - n0_before) as i64 - 60_000;
     assert!((1..=2).contains(&slewed), "slewed {slewed} ms in 60 s");
     assert!(
         worst <= 3,
@@ -87,9 +87,9 @@ fn slew_below_the_step_threshold_step_above_and_inhibited_steps_slew() {
     assert_eq!(net.epochs(), vec![0; 5]);
 
     // 1100 ms off: stepped, a new epoch.
-    let gs_now = net.nodes[GS].network_time_ms().unwrap();
-    net.station_sets(gs_now + 1_100);
-    let st = net.nodes[GS].timesync_status().unwrap();
+    let n0_now = net.nodes[N0].network_time_ms().unwrap();
+    net.station_sets(n0_now + 1_100);
+    let st = net.nodes[N0].timesync_status().unwrap();
     assert_eq!(st.epoch, 1);
     assert!(st.last_step.unwrap().delta_ns.abs_diff(1_100_000_000) < 20_000_000);
     net.converge(&BOARDS, 20, 10_000);
@@ -97,10 +97,10 @@ fn slew_below_the_step_threshold_step_above_and_inhibited_steps_slew() {
     assert_locked_together(&net, "after the 1.1 s step");
 
     // Flight: steps inhibited. Four hours are slewed; the network stays together.
-    net.nodes[GS].set_timesync_steps_allowed(false);
-    let gs_now = net.nodes[GS].network_time_ms().unwrap();
-    net.station_sets(gs_now + 4 * HOUR);
-    assert!(!net.nodes[GS].step_local_network_time_ns(((gs_now + 4 * HOUR) * 1_000_000) as i64));
+    net.nodes[N0].set_timesync_steps_allowed(false);
+    let n0_now = net.nodes[N0].network_time_ms().unwrap();
+    net.station_sets(n0_now + 4 * HOUR);
+    assert!(!net.nodes[N0].step_local_network_time_ns(((n0_now + 4 * HOUR) * 1_000_000) as i64));
     let mut worst = 0u64;
     for _ in 0..60 {
         net.run(1_000);
@@ -110,7 +110,7 @@ fn slew_below_the_step_threshold_step_above_and_inhibited_steps_slew() {
     }
     assert!(worst <= 3, "a board fell {worst} ms behind");
     assert_eq!(net.epochs(), vec![1; 5]);
-    let st = net.nodes[GS].timesync_status().unwrap();
+    let st = net.nodes[N0].timesync_status().unwrap();
     assert!(!st.steps_allowed);
     assert!(
         st.offset_ns > 3 * HOUR as i64 * 1_000_000,
@@ -127,17 +127,17 @@ fn step_threshold_is_configurable() {
         ..station()
     };
     let now = Arc::new(AtomicU64::new(1_000));
-    let gs = router("GS", cfg, &now);
-    gs.try_set_local_network_time(PartialNetworkTime::from_unix_ms(UTC))
+    let n0 = router("N0", cfg, &now);
+    n0.try_set_local_network_time(PartialNetworkTime::from_unix_ms(UTC))
         .unwrap();
-    gs.try_set_local_network_time(PartialNetworkTime::from_unix_ms(UTC + 3_000))
+    n0.try_set_local_network_time(PartialNetworkTime::from_unix_ms(UTC + 3_000))
         .unwrap();
-    assert_eq!(gs.network_time_epoch(), 0);
-    assert_eq!(gs.network_time_ms(), Some(UTC));
-    gs.try_set_local_network_time(PartialNetworkTime::from_unix_ms(UTC + 6_000))
+    assert_eq!(n0.network_time_epoch(), 0);
+    assert_eq!(n0.network_time_ms(), Some(UTC));
+    n0.try_set_local_network_time(PartialNetworkTime::from_unix_ms(UTC + 6_000))
         .unwrap();
-    assert_eq!(gs.network_time_epoch(), 1);
-    assert_eq!(gs.network_time_ms(), Some(UTC + 6_000));
+    assert_eq!(n0.network_time_epoch(), 1);
+    assert_eq!(n0.network_time_ms(), Some(UTC + 6_000));
 }
 
 // ---------------------------------------------------------------------------
@@ -154,12 +154,12 @@ fn cached(router: &Router, ty: DataType) -> Option<u8> {
     router.cached_managed_variable(ty).map(|p| p.payload()[0])
 }
 
-/// The station writes a state stamped with its network time, as the GS does.
+/// The station writes a state stamped with its network time, as the N0 does.
 fn station_writes(net: &Net, ty: DataType, ep: DataEndpoint, value: u8) -> Packet {
-    let (ms, _) = net.nodes[GS].network_time_ms_with_epoch().unwrap();
-    let pkt = Packet::new(ty, &[ep], "GS", ms, Arc::<[u8]>::from([value])).unwrap();
-    net.nodes[GS].set_network_variable(pkt.clone()).unwrap();
-    net.nodes[GS].own_network_variable(ty).unwrap_or(pkt)
+    let (ms, _) = net.nodes[N0].network_time_ms_with_epoch().unwrap();
+    let pkt = Packet::new(ty, &[ep], "N0", ms, Arc::<[u8]>::from([value])).unwrap();
+    net.nodes[N0].set_network_variable(pkt.clone()).unwrap();
+    net.nodes[N0].own_network_variable(ty).unwrap_or(pkt)
 }
 
 /// After a 4 h step back, a write made after the step reaches every board and
@@ -169,7 +169,7 @@ fn station_writes(net: &Net, ty: DataType, ep: DataEndpoint, value: u8) -> Packe
 fn managed_state_orders_across_a_backward_step_and_refuses_pre_step_replays() {
     let (ty, ep) = flight_state();
     let mut net = synced_on_stale_station(0.0, 3);
-    net.nodes[GS]
+    net.nodes[N0]
         .enable_network_variable(ty, NetworkVariablePermissions::READ_WRITE)
         .unwrap();
     for &n in &BOARDS {
@@ -178,19 +178,19 @@ fn managed_state_orders_across_a_backward_step_and_refuses_pre_step_replays() {
             .unwrap();
     }
     // The station's clock is ahead this time: corrected 4 h back.
-    let ahead = net.nodes[GS].network_time_ms().unwrap() + 4 * HOUR;
+    let ahead = net.nodes[N0].network_time_ms().unwrap() + 4 * HOUR;
     net.station_sets(ahead);
     net.converge(&BOARDS, 20, 5_000);
     net.run(5_000);
     let launch = station_writes(&net, ty, ep, LAUNCH);
     net.run(1_000);
-    for &n in &[AB, FC] {
+    for &n in &[N3, N1] {
         assert_eq!(cached(&net.nodes[n], ty), Some(LAUNCH));
     }
     let launch_epoch = launch.time_epoch();
     assert_eq!(launch_epoch, 1);
 
-    let now = net.nodes[GS].network_time_ms().unwrap();
+    let now = net.nodes[N0].network_time_ms().unwrap();
     net.station_sets(now - 4 * HOUR);
     net.converge(&BOARDS, 20, 5_000);
     let idle = station_writes(&net, ty, ep, IDLE);
@@ -200,12 +200,12 @@ fn managed_state_orders_across_a_backward_step_and_refuses_pre_step_replays() {
     );
     assert_eq!(idle.time_epoch(), 2);
     assert_eq!(
-        cached(&net.nodes[GS], ty),
+        cached(&net.nodes[N0], ty),
         Some(IDLE),
         "the writer's own cache took its write"
     );
     net.run(1_000);
-    for &n in &[GW, AB, RF, FC] {
+    for &n in &[GW, N3, N5, N1] {
         assert_eq!(cached(&net.nodes[n], ty), Some(IDLE), "{}", net.names[n]);
     }
 
@@ -214,14 +214,14 @@ fn managed_state_orders_across_a_backward_step_and_refuses_pre_step_replays() {
     let replay = Packet::new_with_nonce(
         ty,
         &[ep],
-        "GS",
+        "N0",
         launch.timestamp(),
         launch.nonce() ^ 0x55,
         Arc::<[u8]>::from([LAUNCH]),
     )
     .unwrap()
     .with_time_epoch(launch_epoch);
-    for &n in &[AB, FC] {
+    for &n in &[N3, N1] {
         let bytes = crate::wire_format::pack_packet(&replay);
         let side = net.links.iter().find(|l| l.b == n).unwrap().side_b;
         net.nodes[n].rx_packed_from_side(&bytes, side).unwrap();
@@ -249,9 +249,9 @@ fn managed_state_orders_across_a_backward_step_and_refuses_pre_step_replays() {
 #[test]
 fn stamp_age_translates_across_remembered_steps() {
     let mut net = synced_on_stale_station(0.3, 11);
-    let (before, epoch0) = net.nodes[GS].network_time_ms_with_epoch().unwrap();
+    let (before, epoch0) = net.nodes[N0].network_time_ms_with_epoch().unwrap();
     net.run(2_000);
-    net.station_sets(net.nodes[GS].network_time_ms().unwrap() - 4 * HOUR);
+    net.station_sets(net.nodes[N0].network_time_ms().unwrap() - 4 * HOUR);
     net.converge(&BOARDS, 20, 10_000);
     for &n in &BOARDS {
         match net.nodes[n].network_stamp_age_ms(epoch0, before) {
@@ -262,7 +262,7 @@ fn stamp_age_translates_across_remembered_steps() {
             ),
             other => panic!("{}: {other:?}", net.names[n]),
         }
-        let (now, epoch) = net.nodes[GS].network_time_ms_with_epoch().unwrap();
+        let (now, epoch) = net.nodes[N0].network_time_ms_with_epoch().unwrap();
         match net.nodes[n].network_stamp_age_ms(epoch, now) {
             NetworkStampAge::Age(age) => assert!(age.abs() <= 20, "{}: {age}", net.names[n]),
             other => panic!("{other:?}"),
@@ -274,11 +274,11 @@ fn stamp_age_translates_across_remembered_steps() {
     }
     // Five more steps: the first is no longer remembered.
     for _ in 0..5 {
-        net.station_sets(net.nodes[GS].network_time_ms().unwrap() + 2 * HOUR);
+        net.station_sets(net.nodes[N0].network_time_ms().unwrap() + 2 * HOUR);
         net.converge(&BOARDS, 20, 10_000);
     }
     assert_eq!(
-        net.nodes[FC].network_stamp_age_ms(epoch0, before),
+        net.nodes[N1].network_stamp_age_ms(epoch0, before),
         NetworkStampAge::OlderEpoch
     );
 }
@@ -305,12 +305,12 @@ fn restarted_station_adopts_the_network_epoch() {
         .map(|&n| net.nodes[n].timesync_status().unwrap().steps)
         .collect();
 
-    net.restart(GS);
-    net.nodes[GS]
+    net.restart(N0);
+    net.nodes[N0]
         .enable_network_variable(ty, NetworkVariablePermissions::READ_WRITE)
         .unwrap();
     net.station_sets(UTC + net.mono());
-    assert_eq!(net.nodes[GS].network_time_epoch(), 0);
+    assert_eq!(net.nodes[N0].network_time_epoch(), 0);
     net.run(3_000);
     assert_eq!(
         net.epochs(),
@@ -328,11 +328,11 @@ fn restarted_station_adopts_the_network_epoch() {
         assert_eq!(cached(&net.nodes[n], ty), Some(IDLE));
     }
 
-    net.restart(GS);
+    net.restart(N0);
     net.station_sets(UTC + net.mono() + 10_000);
     net.run(3_000);
     assert_eq!(
-        net.nodes[GS].network_time_epoch(),
+        net.nodes[N0].network_time_epoch(),
         2,
         "a different base under a newer epoch"
     );
@@ -343,25 +343,25 @@ fn restarted_station_adopts_the_network_epoch() {
 }
 
 /// The radio is down while both sides step on their own: the station 4 h
-/// back (epoch 1), and RF, leading the vehicle meanwhile, onto its own time
-/// (also epoch 1, a different base). When the radio returns RF must not step
+/// back (epoch 1), and N5, leading the vehicle meanwhile, onto its own time
+/// (also epoch 1, a different base). When the radio returns N5 must not step
 /// back inside epoch 1 (its later stamps would sort before its earlier ones):
-/// it names epoch 2, the station adopts a newer epoch from RF's requests, and
-/// RF and FC step onto the station's time in that epoch.
+/// it names epoch 2, the station adopts a newer epoch from N5's requests, and
+/// N5 and N1 step onto the station's time in that epoch.
 #[test]
 fn partitioned_steps_under_one_epoch_number_reconcile() {
     let mut net = Net::new(
         &[
-            ("GS", station()),
+            ("N0", station()),
             (
-                "RF",
+                "N5",
                 TimeSyncConfig {
                     role: TimeSyncRole::Auto,
                     priority: 60,
                     ..board()
                 },
             ),
-            ("FC", board()),
+            ("N1", board()),
         ],
         9,
     );
@@ -381,7 +381,7 @@ fn partitioned_steps_under_one_epoch_number_reconcile() {
     net.run(8_000);
     net.station_sets(UTC + net.mono() - 4 * HOUR);
     assert_eq!(net.nodes[0].network_time_epoch(), 1);
-    // RF leads the vehicle now and gets a local fix of its own.
+    // N5 leads the vehicle now and gets a local fix of its own.
     net.nodes[1]
         .try_set_local_network_time(PartialNetworkTime::from_unix_ms(UTC + net.mono() + 30_000))
         .unwrap();
@@ -389,7 +389,7 @@ fn partitioned_steps_under_one_epoch_number_reconcile() {
     assert_eq!(net.nodes[1].network_time_epoch(), 1);
     assert!(
         net.offset_ms(2).unwrap() > 3 * HOUR as i64,
-        "FC follows RF's base"
+        "N1 follows N5's base"
     );
 
     net.links[radio].up = true;

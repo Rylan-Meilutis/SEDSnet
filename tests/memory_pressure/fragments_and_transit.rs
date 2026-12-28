@@ -34,7 +34,7 @@ fn fragment_pressure_reclaims_bulk_and_accepts_duplicate_without_new_allocation(
     )
     .unwrap();
     let control = Packet::from_f32_slice(control_ty, &[1.0], &[ep], 0).unwrap();
-    // Same framing and 40-fragment transfer size as the captured gateway rejects.
+    // Same framing and 40-fragment transfer size as the captured hub rejects.
     let mut fragment = side_chunk::chunk_frame(1234, 38, 40, &[7u8; 94]);
     for use_relay in [false, true] {
         sedsnet::memory_admission::set_probe(None);
@@ -130,10 +130,10 @@ fn warmed_relay_transit_dispatch_has_a_bounded_allocation_budget() {
         .rx_from_side(
             egress,
             build_discovery_topology(
-                "GS",
+                "N0",
                 0,
                 &[TopologyBoardNode {
-                    sender_id: "GS".into(),
+                    sender_id: "N0".into(),
                     reachable_endpoints: vec![ep],
                     reachable_timesync_sources: vec![],
                     connections: vec![],

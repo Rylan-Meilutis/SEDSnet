@@ -21,7 +21,7 @@ struct Frame {
 }
 
 // A real application effect with one lost return receipt must not be invoked
-// twice. Exercise GS -> RF -> FC and both return hops with finite wire delay.
+// twice. Exercise N0 -> N5 -> N1 and both return hops with finite wire delay.
 #[test]
 fn one_lost_radio_receipt_recovers_inside_the_configured_retry_window() {
     let saved = runtime_tuning_config();
@@ -34,7 +34,7 @@ fn one_lost_radio_receipt_recovers_inside_the_configured_retry_window() {
     let _restore = Restore(saved);
     for mode in [ReliableMode::Ordered, ReliableMode::None] {
         let ep =
-            register_endpoint_with_description(&format!("RECEIPT_LOSS_FC_{mode:?}"), "", false)
+            register_endpoint_with_description(&format!("RECEIPT_LOSS_N1_{mode:?}"), "", false)
                 .unwrap();
         let ty = register_data_type_with_description(
             &format!("RECEIPT_LOSS_BUZZER_{mode:?}"),
@@ -100,9 +100,9 @@ fn receipt_loss_case(
     let now = Arc::new(AtomicU64::new(0));
     let frames = Arc::new(Mutex::new(Vec::<Frame>::new()));
     let effects = Arc::new(AtomicUsize::new(0));
-    let mut peer_names = vec!["GS", "RF", "FC"];
+    let mut peer_names = vec!["N0", "N5", "N1"];
     if extra_child {
-        peer_names.push("PB");
+        peer_names.push("N4");
     }
     let proxy = if extra_proxy {
         Some(peer_names.len())
@@ -110,7 +110,7 @@ fn receipt_loss_case(
         None
     };
     if extra_proxy {
-        peer_names.extend(["GW", "VB"]);
+        peer_names.extend(["GW", "N2"]);
     }
     let noise_ep = register_endpoint_with_description("RECEIPT_ROUTE_CHURN", "", false).unwrap();
     let noise_ty = register_data_type_with_description(
@@ -210,8 +210,8 @@ fn receipt_loss_case(
                         bytes: bytes.to_vec(),
                     });
                 }
-                // One RF CAN side broadcasts the same owned frame to both
-                // readers. Drop only FC's copy; PB must not satisfy FC's ACK.
+                // One N5 CAN side broadcasts the same owned frame to both
+                // readers. Drop only N1's copy; N4 must not satisfy N1's ACK.
                 if extra_child && from == 1 && to == 2 {
                     queue.lock().unwrap().push(Frame {
                         at: tick.load(Ordering::Relaxed) + delay,
@@ -252,33 +252,33 @@ fn receipt_loss_case(
         );
     }
     let topology = build_discovery_topology(
-        "RF",
+        "N5",
         0,
         &[
             TopologyBoardNode {
-                sender_id: "RF".into(),
+                sender_id: "N5".into(),
                 reachable_endpoints: vec![],
                 reachable_timesync_sources: vec![],
-                connections: vec!["FC".into(), "GS".into()],
+                connections: vec!["N1".into(), "N0".into()],
             },
             TopologyBoardNode {
-                sender_id: "FC".into(),
+                sender_id: "N1".into(),
                 reachable_endpoints: vec![ep],
                 reachable_timesync_sources: vec![],
-                connections: vec!["RF".into()],
+                connections: vec!["N5".into()],
             },
         ],
     )
     .unwrap();
     nodes[0].rx_from_side(&topology, 0).unwrap();
     let topology = build_discovery_topology(
-        "FC",
+        "N1",
         0,
         &[TopologyBoardNode {
-            sender_id: "FC".into(),
+            sender_id: "N1".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
-            connections: vec!["RF".into()],
+            connections: vec!["N5".into()],
         }],
     )
     .unwrap();
@@ -326,7 +326,7 @@ fn receipt_loss_case(
         "the real managed-variable owner must be discovered"
     );
     nodes[0]
-        .set_network_variable(Packet::new(ty, &[ep], "GS", 1000, Arc::<[u8]>::from([1])).unwrap())
+        .set_network_variable(Packet::new(ty, &[ep], "N0", 1000, Arc::<[u8]>::from([1])).unwrap())
         .unwrap();
     if extra_proxy {
         assert_eq!(
@@ -350,7 +350,7 @@ fn receipt_loss_case(
             let noise = Packet::new(
                 noise_ty,
                 &[noise_ep],
-                "GS",
+                "N0",
                 1000 + ms,
                 Arc::<[u8]>::from([0]),
             )

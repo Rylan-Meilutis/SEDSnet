@@ -268,37 +268,37 @@ impl Net {
     }
 }
 
-/// GS --Wi-Fi-- GATEWAY --CAN-- ACTUATOR, and GS --radio-- RF --CAN-- FC.
+/// N0 --Wi-Fi-- HUB --CAN-- ACTUATOR, and N0 --radio-- N5 --CAN-- N1.
 /// The actuator and the flight computer are each one relay away.
-const GS: usize = 0;
+const N0: usize = 0;
 const GW: usize = 1;
-const AB: usize = 2;
-const RF: usize = 3;
-const FC: usize = 4;
-const BOARDS: [usize; 4] = [GW, AB, RF, FC];
+const N3: usize = 2;
+const N5: usize = 3;
+const N1: usize = 4;
+const BOARDS: [usize; 4] = [GW, N3, N5, N1];
 
 fn field_net(radio_loss: f64, seed: u64) -> Net {
     let mut net = Net::new(
         &[
-            ("GS", station()),
-            ("GATEWAY", board()),
+            ("N0", station()),
+            ("HUB", board()),
             ("ACTUATOR", board()),
-            ("RF", board()),
-            ("FC", board()),
+            ("N5", board()),
+            ("N1", board()),
         ],
         seed,
     );
-    net.link(GS, GW, WIFI);
-    net.link(GW, AB, CAN);
+    net.link(N0, GW, WIFI);
+    net.link(GW, N3, CAN);
     net.link(
-        GS,
-        RF,
+        N0,
+        N5,
         LinkSpec {
             delay_ms: 25,
             loss: radio_loss,
         },
     );
-    net.link(RF, FC, CAN);
+    net.link(N5, N1, CAN);
     net
 }
 

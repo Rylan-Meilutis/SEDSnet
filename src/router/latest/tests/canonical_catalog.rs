@@ -12,7 +12,7 @@ fn canonical_catalog_chunks_do_not_block_independent_latest_reports() {
     let now = Arc::new(AtomicU64::new(0));
     let clock = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF"),
+        RouterConfig::new([]).with_sender("N5"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let allowance = Arc::new(AtomicUsize::new(1));
@@ -37,7 +37,7 @@ fn canonical_catalog_chunks_do_not_block_independent_latest_reports() {
     );
     router.clear_tx_queue();
     router.set_latest_value_side(Some(side)).unwrap();
-    let catalog = crate::discovery::build_discovery_schema("RF", 0).unwrap();
+    let catalog = crate::discovery::build_discovery_schema("N5", 0).unwrap();
     assert!(catalog.payload().len() > 192);
     let expected_catalog = catalog.payload().to_vec();
     router
@@ -62,7 +62,7 @@ fn canonical_catalog_chunks_do_not_block_independent_latest_reports() {
     );
     now.store(2, Ordering::SeqCst);
     router
-        .queue_latest_egress(side, None, &packet(ty, &[ep], "FC", 2, 1))
+        .queue_latest_egress(side, None, &packet(ty, &[ep], "N1", 2, 1))
         .unwrap();
     for tick in 2..=10 {
         now.store(tick, Ordering::SeqCst);
@@ -82,7 +82,7 @@ fn canonical_catalog_chunks_do_not_block_independent_latest_reports() {
     // Busy retry retains and resumes the exact original canonical owner.
     router.dispatch_tx_queue_with_timeout(0).unwrap();
     assert_eq!(router.state.lock().transmit_queue.len(), 0);
-    let receiver = Router::new_with_clock(RouterConfig::new([]).with_sender("GS"), Box::new(|| 12));
+    let receiver = Router::new_with_clock(RouterConfig::new([]).with_sender("N0"), Box::new(|| 12));
     let input = receiver.add_side_packed_with_options("radio", |_| Ok(()), options);
     let mut catalogs = Vec::new();
     let mut reports = Vec::new();
@@ -113,7 +113,7 @@ fn schema_service_keeps_two_five_hz_flows_fresh_under_finite_capacity() {
     let now = Arc::new(AtomicU64::new(0));
     let time = now.clone();
     let router = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("RF"),
+        RouterConfig::new([]).with_sender("N5"),
         Box::new(move || time.load(Ordering::SeqCst)),
     );
     // Finite synthetic transport: at most320B per200ms, no unused credit
@@ -138,7 +138,7 @@ fn schema_service_keeps_two_five_hz_flows_fresh_under_finite_capacity() {
     );
     router.clear_tx_queue();
     router.set_latest_value_side(Some(side)).unwrap();
-    let request = crate::discovery::build_discovery_schema_request("GS", 0).unwrap();
+    let request = crate::discovery::build_discovery_schema_request("N0", 0).unwrap();
     router
         .learn_discovery_packet(&request, Some(side), true)
         .unwrap();
@@ -167,7 +167,7 @@ fn schema_service_keeps_two_five_hz_flows_fresh_under_finite_capacity() {
     );
     let time = now.clone();
     let receiver = Router::new_with_clock(
-        RouterConfig::new([]).with_sender("GS"),
+        RouterConfig::new([]).with_sender("N0"),
         Box::new(move || time.load(Ordering::SeqCst)),
     );
     let input = receiver.add_side_packed_with_options("radio", |_| Ok(()), options);
@@ -179,7 +179,7 @@ fn schema_service_keeps_two_five_hz_flows_fresh_under_finite_capacity() {
             allowance.store(320, Ordering::SeqCst);
             for (index, &(ty, ep)) in flows.iter().enumerate() {
                 router
-                    .queue_latest_egress(side, None, &packet(ty, &[ep], "FC", ms, [24, 12][index]))
+                    .queue_latest_egress(side, None, &packet(ty, &[ep], "N1", ms, [24, 12][index]))
                     .unwrap();
             }
         }
@@ -241,7 +241,7 @@ fn schema_service_keeps_two_five_hz_flows_fresh_under_finite_capacity() {
 fn canonical_stream_proof_retains_unknown_and_stateful_first_refusals() {
     let (router, side) = setup();
     router.set_latest_value_side(Some(side)).unwrap();
-    let catalog = crate::discovery::build_discovery_schema("RF", 0).unwrap();
+    let catalog = crate::discovery::build_discovery_schema("N5", 0).unwrap();
     assert!(catalog.payload().len() > 192);
     let key = crate::side_transport::canonical_packet_progress_key(catalog.packet_id(), 192);
     let mut owner = queued(side, RouterItem::Packet(catalog.clone()));
@@ -313,7 +313,7 @@ fn fair_and_priority_pressure_never_evict_opt_in_encoded_history() {
     router.set_latest_value_side(Some(side)).unwrap();
     let mut st = router.state.lock();
     st.transmit_queue = BoundedDeque::new(512, 512, 1.0);
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 0, 1)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 0, 1)))
         .unwrap();
     let work = Router::pop_transmit_queue_locked(&mut st, 0, false).unwrap();
     assert_eq!(work.queued.disposable, TX_HISTORY_OWNED);
@@ -392,7 +392,7 @@ fn repeated_refusal(interval: u64) {
         Ok(())
     });
     let router = Router::new_with_clock(
-        RouterConfig::new([handler]).with_sender("GS"),
+        RouterConfig::new([handler]).with_sender("N0"),
         Box::new(move || clock.load(Ordering::SeqCst)),
     );
     let busy = Arc::new(AtomicBool::new(true));
@@ -419,16 +419,16 @@ fn repeated_refusal(interval: u64) {
     router.clear_tx_queue();
     router.set_latest_value_side(Some(side)).unwrap();
     router
-        .queue_latest_egress(side, None, &packet(ty, &[remote], "GS", 0, 1))
+        .queue_latest_egress(side, None, &packet(ty, &[remote], "N0", 0, 1))
         .unwrap();
     router.dispatch_tx_queue_with_timeout(0).unwrap();
     for tick in 1..=20 {
         now.store(tick * interval, Ordering::SeqCst);
         router
-            .tx_item(RouterTxItem::Broadcast(packet(ty, &[ep], "GS", tick, 1)))
+            .tx_item(RouterTxItem::Broadcast(packet(ty, &[ep], "N0", tick, 1)))
             .unwrap();
         router
-            .queue_latest_egress(side, None, &packet(ty, &[remote], "GS", tick, 1))
+            .queue_latest_egress(side, None, &packet(ty, &[remote], "N0", tick, 1))
             .unwrap();
         router.dispatch_tx_queue_with_timeout(0).unwrap();
         assert_eq!(
@@ -449,13 +449,13 @@ fn repeated_refusal(interval: u64) {
             RouterTxItem::ToSide {
                 src: None,
                 dst: side,
-                data: packet(command, &[command_ep], "GS", 30, 1),
+                data: packet(command, &[command_ep], "N0", 30, 1),
             },
             true,
             false,
         )
         .unwrap();
-    let ack = wire_format::pack_reliable_ack("GS", ty, 30, 1);
+    let ack = wire_format::pack_reliable_ack("N0", ty, 30, 1);
     router
         .tx_item_impl(
             RouterTxItem::ToSide {
@@ -480,7 +480,7 @@ fn repeated_refusal(interval: u64) {
                 RouterTxItem::ToSide {
                     src: None,
                     dst: other_side,
-                    data: packet(ty, &[remote], "GS", tick, 1),
+                    data: packet(ty, &[remote], "N0", tick, 1),
                 },
                 true,
                 false,
@@ -506,7 +506,7 @@ fn invalid_packed_payload_cannot_displace_a_valid_pending_sample() {
     let (ty, ep) = schema("LATEST_INVALID", crate::ReliableMode::None, 0);
     let (router, side) = setup();
     router.set_latest_value_side(Some(side)).unwrap();
-    let RouterItem::Packet(p) = packet(ty, &[ep], "GS", 2, 1) else {
+    let RouterItem::Packet(p) = packet(ty, &[ep], "N0", 2, 1) else {
         unreachable!()
     };
     let mut raw = wire_format::pack_packet(&p).to_vec();
@@ -519,7 +519,7 @@ fn invalid_packed_payload_cannot_displace_a_valid_pending_sample() {
     raw.extend_from_slice(&crc.to_le_bytes());
     let invalid = RouterItem::Packed(crate::shared_bytes::convert(Arc::<[u8]>::from(raw)));
     let mut st = router.state.lock();
-    st.push_transmit(queued(side, packet(ty, &[ep], "GS", 1, 1)))
+    st.push_transmit(queued(side, packet(ty, &[ep], "N0", 1, 1)))
         .unwrap();
     assert!(!st.latest_data_eligible(&invalid, 0));
     st.push_transmit(queued(side, invalid)).unwrap();

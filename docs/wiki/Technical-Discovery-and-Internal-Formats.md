@@ -49,10 +49,10 @@ traffic. Applications should not register normal user handlers on the discovery 
 
 Routers normally elect the lexicographically first visible topology member as discovery master.
 Deployments with a stable host can instead configure a preferred name. Rust uses
-`RouterConfig::with_preferred_discovery_master("GS")` or
-`router.set_preferred_discovery_master(Some("GS"))`; C uses
-`seds_router_set_preferred_discovery_master(router, "GS", 2)`; Python uses
-`router.set_preferred_discovery_master("GS")`.
+`RouterConfig::with_preferred_discovery_master("N0")` or
+`router.set_preferred_discovery_master(Some("N0"))`; C uses
+`seds_router_set_preferred_discovery_master(router, "N0", 2)`; Python uses
+`router.set_preferred_discovery_master("N0")`.
 
 The preference is opportunistic. If the named router is absent, normal topology election continues.
 When the preferred router restarts without cached topology, its adjacent bridge answers the bounded

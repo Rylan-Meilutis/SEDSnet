@@ -235,19 +235,19 @@ fn network_variables_reach_all_discovered_owner_segments() {
         seen_b_cb.lock().unwrap().push(packet.clone());
         Ok(())
     });
-    for packet in owner_announcements("RF") {
+    for packet in owner_announcements("N5") {
         router.rx_from_side(&packet, side_a).unwrap();
     }
-    for packet in owner_announcements("GATEWAY") {
+    for packet in owner_announcements("HUB") {
         router.rx_from_side(&packet, side_b).unwrap();
     }
     router
         .rx_from_side(
             &build_discovery_topology(
-                "RF",
+                "N5",
                 1,
                 &[TopologyBoardNode {
-                    sender_id: "RF".into(),
+                    sender_id: "N5".into(),
                     reachable_endpoints: vec![endpoint],
                     reachable_timesync_sources: vec![],
                     connections: vec![],
@@ -260,11 +260,11 @@ fn network_variables_reach_all_discovered_owner_segments() {
     router
         .rx_from_side(
             &build_discovery_topology(
-                "GATEWAY",
+                "HUB",
                 1,
                 &[
                     TopologyBoardNode {
-                        sender_id: "GATEWAY".into(),
+                        sender_id: "HUB".into(),
                         reachable_endpoints: vec![],
                         reachable_timesync_sources: vec![],
                         connections: vec!["FILL_OWNER".into()],
@@ -273,7 +273,7 @@ fn network_variables_reach_all_discovered_owner_segments() {
                         sender_id: "FILL_OWNER".into(),
                         reachable_endpoints: vec![endpoint],
                         reachable_timesync_sources: vec![],
-                        connections: vec!["GATEWAY".into()],
+                        connections: vec!["HUB".into()],
                     },
                 ],
             )
@@ -358,9 +358,9 @@ fn detailed_endpoint_topology_cannot_narrow_managed_variable_segments() {
         .unwrap()
     };
     router
-        .rx_from_side(&owner_address("RF", 1), rocket)
+        .rx_from_side(&owner_address("N5", 1), rocket)
         .unwrap();
-    router.rx_from_side(&owner_address("GB", 2), fill).unwrap();
+    router.rx_from_side(&owner_address("N8", 2), fill).unwrap();
 
     // Only the fill segment advertises FLIGHT_STATE as an ordinary
     // endpoint. That endpoint detail must not erase the independent
@@ -368,13 +368,13 @@ fn detailed_endpoint_topology_cannot_narrow_managed_variable_segments() {
     router
         .rx_from_side(
             &build_discovery_topology(
-                "RF",
+                "N5",
                 3,
                 &[TopologyBoardNode {
-                    sender_id: "FC".into(),
+                    sender_id: "N1".into(),
                     reachable_endpoints: vec![],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["RF".into()],
+                    connections: vec!["N5".into()],
                 }],
             )
             .unwrap(),
@@ -384,13 +384,13 @@ fn detailed_endpoint_topology_cannot_narrow_managed_variable_segments() {
     router
         .rx_from_side(
             &build_discovery_topology(
-                "GB",
+                "N8",
                 4,
                 &[TopologyBoardNode {
-                    sender_id: "VB".into(),
+                    sender_id: "N2".into(),
                     reachable_endpoints: vec![endpoint],
                     reachable_timesync_sources: vec![],
-                    connections: vec!["GB".into()],
+                    connections: vec!["N8".into()],
                 }],
             )
             .unwrap(),

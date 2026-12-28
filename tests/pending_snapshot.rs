@@ -52,7 +52,7 @@ fn pending_snapshot_is_paginated_without_allocating_or_mutating_delivery() {
         16,
     )
     .unwrap();
-    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("GS"), Box::new(|| 0));
+    let node = Router::new_with_clock(RouterConfig::new([]).with_sender("N0"), Box::new(|| 0));
     let side = node.add_side_packed_with_options(
         "radio",
         |_| Ok(()),
@@ -63,18 +63,18 @@ fn pending_snapshot_is_paginated_without_allocating_or_mutating_delivery() {
         },
     );
     let topology = build_discovery_topology(
-        "FC",
+        "N1",
         0,
         &[TopologyBoardNode {
-            sender_id: "FC".into(),
+            sender_id: "N1".into(),
             reachable_endpoints: vec![ep],
             reachable_timesync_sources: vec![],
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         }],
     )
     .unwrap();
     node.rx_from_side(&topology, side).unwrap();
-    node.tx(Packet::new(ty, &[ep], "GS", 1, Arc::<[u8]>::from([1])).unwrap())
+    node.tx(Packet::new(ty, &[ep], "N0", 1, Arc::<[u8]>::from([1])).unwrap())
         .unwrap();
     assert_eq!(node.export_reliable_pending_stats().len(), 1);
     let mut rows = [ReliablePendingRow::default(); 2];

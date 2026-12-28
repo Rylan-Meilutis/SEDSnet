@@ -292,7 +292,7 @@ are refused transactionally. Silent-peer expiry and explicit leave messages stil
 
 Every application frame, best-effort and reliable, carries its origin (originating router's boot
 epoch and origin sequence; see Wire Format, "Origin"). Every copy of a frame has the same
-origin: the copy on each redundant path or relay, urgent multipath copies, station and RRLS
+origin: the copy on each redundant path or relay, urgent multipath copies, station and N7
 re-transmissions of the same bytes, FEC-recovered frames, hop retransmits, end-to-end replays,
 released Ordered successors. A receiver keeps one anti-replay window per source address (as in
 IPsec/DTLS), shared by all of the source's frames:
@@ -309,9 +309,9 @@ IPsec/DTLS), shared by all of the source's frames:
   receipt. It is either a copy of a frame accepted long ago or a frame the sender has already
   resolved: the window covers `RX_REPLAY_WINDOW` frames the source originated after it (any
   type, destination or class), longer than the reliable retry lifetime (12 retries x 400 ms
-  plus margin, about 6 s at the GS; 512 frames is 75 frames/s for 6 s, 4096 is 680
-  frames/s; build an embedded node that hears a faster source, such as a 100 frame/s DAQ,
-  with `RX_REPLAY_WINDOW=1024`). Best-effort copies (relays, multipath, RRLS) lag far less. A sender that has not
+  plus margin, about 6 s at the N0; 512 frames is 75 frames/s for 6 s, 4096 is 680
+  frames/s; build an embedded node that hears a faster source, such as a 100 frame/s N6,
+  with `RX_REPLAY_WINDOW=1024`). Best-effort copies (relays, multipath, N7) lag far less. A sender that has not
   seen a receipt within its retries reports the frame exhausted, as for any lost frame;
 - a new boot epoch means the source restarted: its window starts again from that frame. Frames
   from the epoch before are stale. Host routers draw the epoch from the OS; embedded boards

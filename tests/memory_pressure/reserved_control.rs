@@ -106,9 +106,9 @@ fn topology_encoding_does_not_clone_normalized_graph_strings() {
         for delta in [false, true] {
             ALLOCATION_COUNT.with(|n| n.set(Some(0)));
             let packet = if delta {
-                build_discovery_topology_delta("GB", 1, &graph, &removed)
+                build_discovery_topology_delta("N8", 1, &graph, &removed)
             } else {
-                build_discovery_topology("GB", 1, &graph)
+                build_discovery_topology("N8", 1, &graph)
             }
             .unwrap();
             let allocations = ALLOCATION_COUNT.with(|n| n.replace(None).unwrap());
@@ -131,7 +131,7 @@ fn topology_encoding_does_not_clone_normalized_graph_strings() {
             assert_eq!(graph, original, "encoding mutated its borrowed graph");
         }
         // Noncanonical public inputs keep the existing normalization behavior.
-        let canonical = build_discovery_topology("GB", 1, &graph).unwrap();
+        let canonical = build_discovery_topology("N8", 1, &graph).unwrap();
         graph.reverse();
         for board in &mut graph {
             board.connections.reverse();
@@ -142,7 +142,7 @@ fn topology_encoding_does_not_clone_normalized_graph_strings() {
             board.reachable_endpoints.push(ep);
         }
         graph.push(graph[0].clone());
-        let normalized = build_discovery_topology("GB", 1, &graph).unwrap();
+        let normalized = build_discovery_topology("N8", 1, &graph).unwrap();
         assert_eq!(normalized.payload(), canonical.payload());
     }
 }
@@ -215,8 +215,8 @@ fn sparse_managed_cache_avoids_large_leaf_and_reuses_entry_on_updates() {
             },
         )
         .unwrap();
-    let first = Packet::new(ty, &[ep], "GS", 1, vec![1].into()).unwrap();
-    let changed = Packet::new(ty, &[ep], "GS", 2, vec![2].into()).unwrap();
+    let first = Packet::new(ty, &[ep], "N0", 1, vec![1].into()).unwrap();
+    let changed = Packet::new(ty, &[ep], "N0", 2, vec![2].into()).unwrap();
     MAX_ALLOCATION.with(|n| n.set(Some(0)));
     router.seed_managed_variable(first).unwrap();
     let largest = MAX_ALLOCATION.with(|n| n.replace(None).unwrap());
@@ -248,7 +248,7 @@ fn duplicate_topology_refresh_fits_small_headroom_on_router_and_relay() {
             sender_id: format!("NOOP_PEER_{n:02}"),
             reachable_endpoints: vec![sedsnet::config::DataEndpoint(800 + n)],
             reachable_timesync_sources: vec!["UTC".into()],
-            connections: vec!["GS".into()],
+            connections: vec!["N0".into()],
         })
         .collect();
     let full = build_discovery_topology("NOOP_PEER_00", 1, &boards).unwrap();

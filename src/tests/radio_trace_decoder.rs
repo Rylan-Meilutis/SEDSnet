@@ -74,7 +74,7 @@ fn advance_codec_clock(now: &AtomicU64, at_us: u64) -> u64 {
     next
 }
 // RR v2 is an application envelope, not an SDK wire protocol. Diagnostic-only
-// implementation is checked against fixtures emitted by the actual GS source
+// implementation is checked against fixtures emitted by the actual N0 source
 // encode/decode functions before each driver invocation. One marker byte in
 // 0xE0..=0xFF (never the first byte of a SEDSnet frame): the CRC form
 // `[0xE0 + kind] payload CRC32-LE(marker + payload)` for kinds 0..=16, or the
@@ -172,7 +172,7 @@ fn decode_stream(path: &Path, max_clock_backstep_us: u64) -> Value {
                 "opaque":true,"relay_kind":relay_kind,"relay_crc_verified":relay.is_some(),"preceding_gap_bytes":offset-last_end});
             if let Some((relay_kind, data)) = relay {
                 frame["relay_payload_len"] = data.len().into();
-                // Actual GS Mesh::tick emits HEALTH(sessionu32,sequenceu32,directu8)
+                // Actual N0 Mesh::tick emits HEALTH(sessionu32,sequenceu32,directu8)
                 // and READY(sessionu32,sequenceu32). Never expose settings/voice.
                 if (relay_kind == 0 && data.len() == 9) || (relay_kind == 7 && data.len() == 8) {
                     frame["relay_sequence"] =
@@ -311,7 +311,7 @@ fn decode_capture_files(input: &Path, output: &Path) {
                 .map(|v| u8::try_from(v.as_u64().unwrap()).unwrap())
                 .collect();
             if fixture["valid"] == true {
-                let (kind, body) = relay_envelope(&bytes).expect("actual GS fixture rejected");
+                let (kind, body) = relay_envelope(&bytes).expect("actual N0 fixture rejected");
                 assert_eq!(u64::from(kind), fixture["kind"].as_u64().unwrap());
                 assert_eq!(body, [0, 1, 2, 128, 255]);
             } else {
@@ -324,7 +324,7 @@ fn decode_capture_files(input: &Path, output: &Path) {
         // Bundles that use the node table decode only against the same table.
         let names: Vec<String> = manifest["node_table"].as_array().map_or_else(
             || {
-                ["GS", "RRLS", "RF", "FC", "PB", "AB", "VB", "GB", "DAQ"]
+                ["N0", "N7", "N5", "N1", "N4", "N3", "N2", "N8", "N6"]
                     .map(String::from)
                     .to_vec()
             },
@@ -352,7 +352,7 @@ fn decode_capture_files(input: &Path, output: &Path) {
             )
         })
         .collect();
-    let known_source_addresses: serde_json::Map<String, Value> = ["GS", "RRLS", "RF", "FC", "PB"]
+    let known_source_addresses: serde_json::Map<String, Value> = ["N0", "N7", "N5", "N1", "N4"]
         .into_iter()
         .map(|name| {
             (

@@ -234,7 +234,7 @@ fn reliable_control_survives_a_missing_compact_dictionary() {
         let packet = Packet::new(
             ty,
             crate::message_meta(ty).endpoints_ref(),
-            "GS",
+            "N0",
             100,
             Arc::<[u8]>::from(vec![0u8; crate::get_needed_message_size(ty)]),
         )
@@ -293,7 +293,7 @@ fn restarting_peer_refreshes_relay_application_headers_without_erasing_rx() {
         let packet = Packet::new(
             ty,
             &[crate::DataEndpoint::named("RADIO")],
-            "AB",
+            "N3",
             50,
             Arc::<[u8]>::from([0u8; 12]),
         )
@@ -318,9 +318,9 @@ fn restarting_peer_refreshes_relay_application_headers_without_erasing_rx() {
             )
             .unwrap();
         let request = if schema_request {
-            discovery::build_discovery_schema_request("GS", 2)
+            discovery::build_discovery_schema_request("N0", 2)
         } else {
-            discovery::build_discovery_topology_request("GS", 2)
+            discovery::build_discovery_topology_request("N0", 2)
         }
         .unwrap();
         tx.learn_discovery_item(side, &RouterItem::Packet(request))

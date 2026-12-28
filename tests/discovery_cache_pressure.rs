@@ -120,15 +120,15 @@ fn check(relay: bool) {
         Ok(())
     };
     let (bridge, ingress, egress) = if relay {
-        let n = Relay::new_with_config(RelayConfig::default().with_sender("GB"), Box::new(|| 0));
+        let n = Relay::new_with_config(RelayConfig::default().with_sender("N8"), Box::new(|| 0));
         let a = n.add_side_packed("can", |_| Ok(()));
         let b = n.add_side_packed("uart", output);
         (Bridge::Relay(Box::new(n)), a, b)
     } else {
         let n = Router::new_with_clock(
             RouterConfig::default()
-                .with_sender("GB")
-                .with_preferred_discovery_master("GS"),
+                .with_sender("N8")
+                .with_preferred_discovery_master("N0"),
             Box::new(|| 0),
         );
         let a = n.add_side_packed("can", |_| Ok(()));
@@ -145,7 +145,7 @@ fn check(relay: bool) {
         false,
     )
     .unwrap();
-    let graph = ["AB", "DAQ", "VB"]
+    let graph = ["N3", "N6", "N2"]
         .into_iter()
         .map(|name| TopologyBoardNode {
             sender_id: name.into(),
@@ -168,13 +168,13 @@ fn check(relay: bool) {
     sedsnet::memory_admission::set_probe(Some(probe));
     bridge
         .receive(
-            discovery::build_discovery_topology_request("GS", 1).unwrap(),
+            discovery::build_discovery_topology_request("N0", 1).unwrap(),
             egress,
         )
         .unwrap();
     bridge.drain().unwrap();
     sedsnet::memory_admission::set_probe(None);
-    assert!(captured_names(&captures).iter().any(|n| n == "VB"));
+    assert!(captured_names(&captures).iter().any(|n| n == "N2"));
     captures.lock().unwrap().0 = 0;
     sedsnet::memory_admission::set_probe(Some(probe));
     let baseline = bridge.topology();
@@ -189,7 +189,7 @@ fn check(relay: bool) {
     PEAK.with(|v| v.set(before));
     let result = bridge
         .receive(
-            discovery::build_discovery_topology_request("GS", 2).unwrap(),
+            discovery::build_discovery_topology_request("N0", 2).unwrap(),
             egress,
         )
         .and_then(|_| bridge.drain());
@@ -198,7 +198,7 @@ fn check(relay: bool) {
     TRACK.with(|v| v.set(false));
     result.unwrap();
     let got = captured_names(&captures);
-    for name in ["AB", "DAQ", "VB", "GB"] {
+    for name in ["N3", "N6", "N2", "N8"] {
         assert!(got.iter().any(|n| n == name), "missing {name}; got {got:?}");
     }
     assert!(

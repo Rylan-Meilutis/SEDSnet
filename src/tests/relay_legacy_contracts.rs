@@ -53,7 +53,7 @@ mod compact_summary_tests {
             let pkt = Packet::new(
                 crate::DataType::named("GPS_DATA"),
                 &[crate::DataEndpoint::named("RADIO")],
-                "VB",
+                "N2",
                 timestamp,
                 Arc::<[u8]>::from([0u8; 12]),
             )
@@ -245,7 +245,7 @@ mod bounded_fair_queue_tests;
 #[test]
 fn cow_discovery_rejected_growth_keeps_original_graph_and_routes() {
     crate::tests::ensure_common_test_schema();
-    let node = Relay::new_with_config(RelayConfig::default().with_sender("GB"), Box::new(|| 0));
+    let node = Relay::new_with_config(RelayConfig::default().with_sender("N8"), Box::new(|| 0));
     let side = node.add_side_packed("can", |_| Ok(()));
     let baseline = discovery::build_discovery_topology(
         "PEER",
@@ -334,7 +334,7 @@ mod bounded_rx_priority_tests {
         let mut delivered = false;
         for tick in 1..=32u64 {
             for index in 0..3 {
-                st.push_rx(make("DAQ", tick * 3 + index, 16)).unwrap();
+                st.push_rx(make("N6", tick * 3 + index, 16)).unwrap();
             }
             let item = st.pop_received_fair().unwrap();
             let sender = match &item.data {
@@ -355,7 +355,7 @@ mod bounded_rx_priority_tests {
         st.rx_priority_burst = MAX_PRIORITY_BURST;
         st.push_rx(make("VALVE", 100, 0)).unwrap();
         st.push_rx(make("VALVE", 101, 0)).unwrap();
-        st.push_rx(make("DAQ", 102, 16)).unwrap();
+        st.push_rx(make("N6", 102, 16)).unwrap();
         st.push_rx(make("COMMAND", 103, 254)).unwrap();
         assert_eq!(
             st.pop_received_fair().unwrap().priority,
@@ -364,7 +364,7 @@ mod bounded_rx_priority_tests {
         );
         let mut first_slow = None;
         for tick in 0..=MAX_PRIORITY_BURST {
-            st.push_rx(make("DAQ", 200 + u64::from(tick), 16)).unwrap();
+            st.push_rx(make("N6", 200 + u64::from(tick), 16)).unwrap();
             let item = st.pop_received_fair().unwrap();
             if let RouterItem::Packet(packet) = &item.data
                 && packet.sender() == "VALVE"

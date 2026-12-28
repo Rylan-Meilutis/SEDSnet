@@ -93,7 +93,7 @@ seds.set_runtime_tuning_config(
 )
 
 router = seds.Router(
-    hostname="FC26_MAIN",
+    hostname="NODE_MAIN",
     address_mode=2,          # 0=dynamic, 1=requested, 2=static
     requested_address=0x10203040,
     timesync_enabled=True,
