@@ -165,15 +165,19 @@ fn packer_varint_scalars_grow_as_expected() {
     }
 
     // Helper to build a TelemetryError payload with a sender of the given length.
+    // The packet nonce is fixed: `Packet::new` would draw it from the process
+    // sequence (one or two bytes, by where other tests left the counter),
+    // making the sizes compared below depend on test order.
     fn pkt_with(len: usize, sender_len: usize, ts: u64) -> Packet {
         let sender_bytes = non_rle_ascii(sender_len);
         let s: String = sender_bytes.iter().map(|b| char::from(*b)).collect();
         let payload = non_rle_ascii(len); // dynamic payload (String type)
-        Packet::new(
+        Packet::new_with_nonce(
             DataType::TelemetryError,
             &[DataEndpoint::named("SD_CARD")],
             &s,
             ts,
+            1,
             Arc::<[u8]>::from(payload),
         )
         .unwrap()
