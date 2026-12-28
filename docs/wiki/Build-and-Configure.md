@@ -347,6 +347,8 @@ Common CMake variables:
   have it); defines `SEDS_ENABLE_FEC` and `SEDS_ENABLE_FEC_DECODE` for the header
 - `SEDSNET_FEC_DECODE_XOR` (ON/OFF, embedded builds): receive-only FEC; defines
   `SEDS_ENABLE_FEC_DECODE` only
+- `SEDSNET_COMPACT_BUNDLE` (ON/OFF, embedded builds): compact-bundle radio framing (host builds
+  always have it); defines `SEDS_ENABLE_COMPACT_BUNDLE` for the header
 
 After `add_subdirectory`, link the target:
 

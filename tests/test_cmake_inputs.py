@@ -114,3 +114,25 @@ class LatestValueFeatureContractTests(unittest.TestCase):
                 ninja = (build/'build.ninja').read_text()
                 self.assertEqual('SEDS_ENABLE_LATEST_VALUE_EGRESS=1' in definitions, state=='ON')
                 self.assertEqual('--features latest-value-egress' in ninja, state=='ON')
+
+
+class CompactBundleHeaderContractTests(unittest.TestCase):
+    def test_header_macro_follows_the_built_features(self):
+        """Host builds keep Cargo's default features (compact-bundle, fec), so
+        the header must declare those functions; embedded builds only with
+        the option."""
+        with tempfile.TemporaryDirectory(prefix='compact bundle contract ') as temp:
+            root = Path(temp)
+            (root/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.22)\nproject(bundle_contract NONE)\nadd_subdirectory("'+str(CMAKE_TEMPLATE.parent)+'" sdk)\nget_target_property(definitions sedsnet INTERFACE_COMPILE_DEFINITIONS)\nfile(WRITE "${CMAKE_BINARY_DIR}/definitions.txt" "${definitions}")\n')
+            for name, flags, expected in [
+                ('host', [], True),
+                ('embedded', ['-DSEDSNET_EMBEDDED_BUILD=ON'], False),
+                ('embedded-bundle', ['-DSEDSNET_EMBEDDED_BUILD=ON', '-DSEDSNET_COMPACT_BUNDLE=ON'], True),
+            ]:
+                build = root/name
+                result = subprocess.run(['cmake', '-S', str(root), '-B', str(build), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *flags], text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+                definitions = (build/'definitions.txt').read_text()
+                self.assertEqual('SEDS_ENABLE_COMPACT_BUNDLE=1' in definitions, expected, name)
+                if name == 'host':
+                    self.assertIn('SEDS_ENABLE_FEC=1', definitions)
