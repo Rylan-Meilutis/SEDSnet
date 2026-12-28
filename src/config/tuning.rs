@@ -296,9 +296,15 @@ pub const BATCH_ZSTD_MIN_ITEMS: usize = match option_env!("BATCH_ZSTD_MIN_ITEMS"
     None => 32,
 };
 
+// The batch settings take RAM only in builds that batch: elsewhere the
+// runtime fields are accepted, ignored and read back as the build defaults.
+#[cfg(feature = "batch-delta")]
 static RUNTIME_BATCH_MAX_DELAY_MS: AtomicU32 = AtomicU32::new(BATCH_MAX_DELAY_MS);
+#[cfg(feature = "batch-delta")]
 static RUNTIME_BATCH_MAX_BYTES: AtomicUsize = AtomicUsize::new(BATCH_MAX_BYTES);
+#[cfg(feature = "batch-delta")]
 static RUNTIME_BATCH_BYPASS_PRIORITY: AtomicU32 = AtomicU32::new(BATCH_BYPASS_PRIORITY);
+#[cfg(feature = "batch-delta")]
 static RUNTIME_BATCH_ZSTD_MIN_ITEMS: AtomicUsize = AtomicUsize::new(BATCH_ZSTD_MIN_ITEMS);
 
 static RUNTIME_PAYLOAD_COMPRESS_THRESHOLD: AtomicUsize =
@@ -330,7 +336,9 @@ pub struct RuntimeTuningConfig {
     pub reliable_max_return_routes: usize,
     pub reliable_max_end_to_end_pending: usize,
     pub reliable_max_end_to_end_ack_cache: usize,
-    /// See [`BATCH_MAX_DELAY_MS`]; 0 = no batching.
+    /// See [`BATCH_MAX_DELAY_MS`]; 0 = no batching. This and the other
+    /// `batch_*` fields take effect only with `batch-delta`; other builds
+    /// ignore them and read them back as the build defaults.
     pub batch_max_delay_ms: u32,
     /// See [`BATCH_BYPASS_PRIORITY`].
     pub batch_bypass_priority: u32,
@@ -395,10 +403,13 @@ pub fn set_runtime_tuning_config(cfg: RuntimeTuningConfig) -> TelemetryResult<()
         .store(cfg.reliable_max_end_to_end_pending, Ordering::Relaxed);
     RUNTIME_RELIABLE_MAX_END_TO_END_ACK_CACHE
         .store(cfg.reliable_max_end_to_end_ack_cache, Ordering::Relaxed);
-    RUNTIME_BATCH_MAX_DELAY_MS.store(cfg.batch_max_delay_ms, Ordering::Relaxed);
-    RUNTIME_BATCH_BYPASS_PRIORITY.store(cfg.batch_bypass_priority, Ordering::Relaxed);
-    RUNTIME_BATCH_MAX_BYTES.store(cfg.batch_max_bytes, Ordering::Relaxed);
-    RUNTIME_BATCH_ZSTD_MIN_ITEMS.store(cfg.batch_zstd_min_items, Ordering::Relaxed);
+    #[cfg(feature = "batch-delta")]
+    {
+        RUNTIME_BATCH_MAX_DELAY_MS.store(cfg.batch_max_delay_ms, Ordering::Relaxed);
+        RUNTIME_BATCH_BYPASS_PRIORITY.store(cfg.batch_bypass_priority, Ordering::Relaxed);
+        RUNTIME_BATCH_MAX_BYTES.store(cfg.batch_max_bytes, Ordering::Relaxed);
+        RUNTIME_BATCH_ZSTD_MIN_ITEMS.store(cfg.batch_zstd_min_items, Ordering::Relaxed);
+    }
     Ok(())
 }
 
@@ -428,7 +439,10 @@ pub fn runtime_batch_max_delay_ms() -> u32 {
     if let Some(ms) = TEST_BATCH_MAX_DELAY_MS.with(|v| v.get()) {
         return ms;
     }
-    RUNTIME_BATCH_MAX_DELAY_MS.load(Ordering::Relaxed)
+    #[cfg(feature = "batch-delta")]
+    return RUNTIME_BATCH_MAX_DELAY_MS.load(Ordering::Relaxed);
+    #[cfg(not(feature = "batch-delta"))]
+    BATCH_MAX_DELAY_MS
 }
 
 #[cfg(all(test, feature = "std", feature = "batch-delta"))]
@@ -448,17 +462,26 @@ pub(crate) fn set_test_batch_max_delay_ms(ms: Option<u32>) {
 
 #[inline]
 pub fn runtime_batch_bypass_priority() -> u32 {
-    RUNTIME_BATCH_BYPASS_PRIORITY.load(Ordering::Relaxed)
+    #[cfg(feature = "batch-delta")]
+    return RUNTIME_BATCH_BYPASS_PRIORITY.load(Ordering::Relaxed);
+    #[cfg(not(feature = "batch-delta"))]
+    BATCH_BYPASS_PRIORITY
 }
 
 #[inline]
 pub fn runtime_batch_max_bytes() -> usize {
-    RUNTIME_BATCH_MAX_BYTES.load(Ordering::Relaxed)
+    #[cfg(feature = "batch-delta")]
+    return RUNTIME_BATCH_MAX_BYTES.load(Ordering::Relaxed);
+    #[cfg(not(feature = "batch-delta"))]
+    BATCH_MAX_BYTES
 }
 
 #[inline]
 pub fn runtime_batch_zstd_min_items() -> usize {
-    RUNTIME_BATCH_ZSTD_MIN_ITEMS.load(Ordering::Relaxed)
+    #[cfg(feature = "batch-delta")]
+    return RUNTIME_BATCH_ZSTD_MIN_ITEMS.load(Ordering::Relaxed);
+    #[cfg(not(feature = "batch-delta"))]
+    BATCH_ZSTD_MIN_ITEMS
 }
 
 #[inline]

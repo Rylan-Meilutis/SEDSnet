@@ -20,7 +20,8 @@ the C runtime tuning struct and the Rust `RuntimeTuningConfig` grew.
   header and linked with this library overruns its smaller struct: rebuild
   every C caller against the new header. Code that fills the struct field by
   field must start from `seds_get_runtime_tuning_config` so the new fields
-  keep their defaults.
+  keep their defaults. Builds without `batch-delta` ignore the four fields
+  (they take no RAM there) and read them back as the build defaults.
 - Rust: `RuntimeTuningConfig` gains the same four public fields; code that
   builds it with a struct literal needs `..Default::default()` (or
   `config::runtime_tuning_config()` as the starting point).

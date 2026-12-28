@@ -4,7 +4,7 @@ Status: phase 2 is implemented behind features (`batch-delta`, `batch-zstd`,
 `zstd-workspace`, `honest-codec-caps`): the router batches by itself, per side,
 and zstd runs on embedded targets from SEDSnet's own allocator. Nothing changes
 while these features are off. No board or station change is part of this work;
-section 15 lists what each board needs. Rylan's decisions (2026-12-26) are in
+section 15 lists what each board needs. The decisions (2026-12-26) are in
 section 13.
 
 The request was:
@@ -28,7 +28,7 @@ Short answer, from the measurements below:
   items instead of 1. Bytes per item drop 8 to 27 % against today's downlink
   (header templates), or 21 to 27 % with the node table the radio links use.
   They drop 12 to 20 % against today's compact bundles.
-- The outer codec pays only on batched bodies, as Rylan expected. The
+- The outer codec pays only on batched bodies, as expected. The
   lz-lite codec (LZ4 class, in this branch) adds 1-5 % at 8 items, 3-9 % at
   16 and 10-17 % at 64. It needs no decoder memory, 512 B of encoder stack and about 1-2 KB of
   flash. zstd starts to win only at about 32 items (a body of about 600 B).
@@ -500,7 +500,7 @@ zstd stays off on boards because it gains nothing on their payloads.
 3. **Phase 4**: compact queue storage (§8), measured with the existing
    memory-pressure tests and the RF queue budget.
 
-## 13. Decisions (Rylan, 2026-12-26)
+## 13. Decisions (2026-12-26)
 
 1. **Outer codec: lz-lite.** zstd is kept, for batches of 32 items or more
    where both ends can (section 15).
@@ -542,11 +542,13 @@ board opts in; the full test suite passes that way with every feature on.
 
 **Runtime values** (`RuntimeTuningConfig`, C `SedsRuntimeTuningConfig`,
 Python `set_runtime_tuning_config`); defaults can also be set at build time
-with the environment variable of the same name in capitals:
+with the environment variable of the same name in capitals. Builds without
+`batch-delta` ignore these fields (they take no RAM there) and read them
+back as the build defaults:
 
 | field | default | meaning |
 |---|---|---|
-| `batch_max_delay_ms` | 0 (off) | longest a data frame waits; 0 turns batching off. Boards set 50 (Rylan's budget) |
+| `batch_max_delay_ms` | 0 (off) | longest a data frame waits; 0 turns batching off, so a node that sets nothing does not batch. 50 suits a radio downlink |
 | `batch_bypass_priority` | 128 | frames at or above this transport priority never wait |
 | `batch_max_bytes` | 160 | largest batch frame; the side's `max_frame_bytes` also applies (the smaller wins); 0 = only the side's limit, and the build default (`BATCH_MAX_BYTES`) when the side has none |
 | `batch_zstd_min_items` | 32 | batches with at least this many items use zstd when both ends can; 0 = never |

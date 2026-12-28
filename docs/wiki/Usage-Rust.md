@@ -132,6 +132,7 @@ tuning.reliable_max_pending = 96;
 tuning.reliable_max_return_routes = 96;
 tuning.reliable_max_end_to_end_pending = 96;
 tuning.reliable_max_end_to_end_ack_cache = 256;
+// batch_*: ignored without `batch-delta` (read back as the build defaults).
 tuning.batch_max_delay_ms = 50; // 0 = no batching
 tuning.batch_bypass_priority = 128;
 tuning.batch_max_bytes = 160;

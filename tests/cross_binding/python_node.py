@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import sedsnet as seds
+from capability_diff import differs_only_in_codec_bits
 
 CLOCK_MS = 1000
 TX_HOSTNAME = "XB_TX"
@@ -102,6 +103,19 @@ def generate(rows, sink: int, types: dict[str, int], check: Check) -> None:
             # differs between test environments; the other frames do not.
             schema_ty = seds.data_type_info_by_name("SEDSNET_DISCOVERY_SCHEMA")["id"]
             got = ",".join(f.hex() for f in frames if seds.peek_header_py(f)["ty"] != schema_ty)
+            # Builds with other codec features advertise other codec bits;
+            # accept only that difference (see capability_diff.py).
+            capability_types = {seds.data_type_info_by_name(name)["id"] for name in (
+                "SEDSNET_DISCOVERY_ADDRESS", "SEDSNET_DISCOVERY_LINK_CAPABILITIES")}
+            got_frames, want_frames = got.split(","), row[2].split(",")
+            if len(got_frames) == len(want_frames) and all(
+                    differs_only_in_codec_bits(
+                        unhex(g), unhex(w),
+                        seds.peek_header_py(unhex(w))["ty"] in capability_types
+                        and seds.peek_header_py(unhex(g))["ty"]
+                        == seds.peek_header_py(unhex(w))["ty"])
+                    for g, w in zip(got_frames, want_frames)):
+                got = row[2]
             check.eq(f"discovery {row[1]}", got, row[2])
     for row in rows:
         if row[0] == "crypto":
