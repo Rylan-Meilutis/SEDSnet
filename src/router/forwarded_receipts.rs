@@ -10,8 +10,9 @@ impl Router {
     /// retransmit interval and `reliable_max_retries` times per packet: one
     /// answer per publisher retry at most, never traffic of its own. (A fixed
     /// cap of four replays left a publisher whose replays were all lost, an
-    /// outage of more than four retry intervals behind this router, pending
-    /// for good: its later retries were neither answered nor forwarded.)
+    /// outage of more than four retry intervals behind this router, with
+    /// later retries neither answered nor forwarded, so the frame was
+    /// exhausted after the retry limit.)
     pub(super) fn replay_forwarded_receipts(
         &self,
         data: &RouterItem,

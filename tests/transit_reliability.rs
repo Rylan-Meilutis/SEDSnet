@@ -78,10 +78,12 @@ fn chain4(ty_name: &str, mode: ReliableMode) -> (Net, DataType) {
 }
 
 /// The receipt of B's first frame is lost between R1 and R2 (after R1
-/// forwarded it). B's retries reach R2, which forwarded the original and never
-/// saw the receipt: it must pass them on so R1 answers from its receipt cache.
-/// Before 11.0.1 R2 dropped every retry as a duplicate and B's ordered stream
-/// stalled for good.
+/// forwarded it) for longer than four retry intervals. B's retries reach R1
+/// through R2, and R1, which forwarded the receipt, answers each from its
+/// receipt cache, once per retry interval. Before 11.0.1 R1 answered at most
+/// four retries; with all four answers lost, B's later retries were neither
+/// answered nor forwarded, so the frame was exhausted after the retry limit
+/// and the ordered stream lost it.
 #[test]
 fn receipt_lost_behind_a_transit_router_recovers() {
     let _tuning = tuned(100, 60);

@@ -137,7 +137,7 @@ A receipt can be lost after a transit router forwarded it. That router keeps the
 forwarded and answers each later retry of the publisher with the cached receipt instead of passing
 the duplicate on: at most once per `reliable_retransmit_ms` and at most `reliable_max_retries`
 times per packet, so it never sends more than the publisher asks for (before 11.0.1 a fixed cap of
-four answers left the publisher pending for good after a longer outage).
+four answers let a longer outage exhaust the frame after the retry limit).
 
 A late joiner's refresh of a network variable (`request_managed_variable`) is answered with a
 replay of the current value. A router on the way that forwarded the original keeps no copy of it

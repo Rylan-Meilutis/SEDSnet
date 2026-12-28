@@ -59,15 +59,21 @@ and the station together as usual.
   receipts at most once per `reliable_retransmit_ms` and now up to
   `reliable_max_retries` times per packet (the publisher retries no more)
   instead of a fixed four. After an outage longer than four retry
-  intervals behind such a router, the publisher used to stay pending for
-  good: its retries were neither answered nor passed on, and an ordered
-  stream stopped at that frame. No new traffic: each answer still responds
-  to one retry of the publisher.
+  intervals behind such a router, the publisher's further retries were
+  neither answered nor passed on, so the frame was exhausted after the
+  retry limit (lost to an ordered stream as well). The recovery window is
+  widened from 4 to `reliable_max_retries` retry intervals. No new traffic:
+  each answer still responds to one retry of the publisher.
 - A late joiner gets a network variable through a router that forwarded
   the original value without managing the variable. Such a router now
   notes the GET it passes on and lets the replayed value (a duplicate to
   it) through once toward the requester; before, it dropped the replay and
-  only a node caching the variable on the joiner's side could answer.
+  only a node caching the variable on the joiner's side could answer. Only
+  a genuine replay of a frame it accepted before answers: never a stale
+  frame (below its source's window or from the source's previous boot) or
+  the router's own echo, and a fresh value of the type passing the router
+  ends the wait. While no such GET waits, the cost is one atomic load per
+  received frame.
 - `seds_pkt_pack_len` returns a size that always holds the frame
   `seds_pkt_pack` writes. It counts the packet nonce (up to two bytes) that
   packing adds when the timestamp is not newer than an earlier packet of the
@@ -75,9 +81,11 @@ and the station together as usual.
   longer uses up the timestamp's freshness itself (asking for the size used
   to make the following pack add a nonce).
 - `seds_pkt_pack` returns `SEDS_SIZE_MISMATCH` and writes nothing when the
-  buffer is too small. It used to return the needed size, which callers
-  checking `>= 0` took for success. A NULL buffer or length 0 still returns
-  the needed size.
+  buffer is smaller than `seds_pkt_pack_len`. It used to return the needed
+  size, which callers checking `>= 0` took for success. A NULL buffer or
+  length 0 is still a size query and returns the `seds_pkt_pack_len` bound;
+  neither the query nor a refused buffer uses up the timestamp's freshness
+  any more, so the pack that follows fits.
 - Embedded builds advertise zstd payload decoding
   (`LINK_CAPABILITY_PAYLOAD_COMPRESSION`, `0x40`) only after declaring a
   decoder (`init_zstd_workspace` with one, or
