@@ -233,6 +233,39 @@ pub const DEFAULT_SIDE_TRANSPORT_TEMPLATE_LIMIT: usize = 64;
 
 static ROUTER_INSTANCE_SEQ: AtomicU32 = AtomicU32::new(1);
 
+/// The newest address birth stamp a router of this process took.
+#[cfg(feature = "std")]
+static LAST_ADDRESS_BIRTH: RouterMutex<u64> = RouterMutex::constant(0);
+
+/// Birth stamp of a new router's address ("older wins" arbitration): the
+/// clock in ms scaled by 10^6 plus the router's instance sequence, as on the
+/// wire, but never at or below the stamp of a router created earlier in this
+/// process. Without that floor, a router preempted between taking its
+/// instance sequence and reading the clock could read a later millisecond
+/// than a router created after it, and the two swapped seniority. Hosted
+/// builds only: a board runs one router, and the floor would cost its image
+/// eight bytes of static RAM.
+#[cfg(feature = "std")]
+fn next_address_birth(now_ms: u64, instance_seq: u64) -> u64 {
+    let stamp = address_birth_stamp(now_ms, instance_seq);
+    let mut last = LAST_ADDRESS_BIRTH.lock();
+    let birth = stamp.max(last.saturating_add(1));
+    *last = birth;
+    birth
+}
+
+#[cfg(not(feature = "std"))]
+fn next_address_birth(now_ms: u64, instance_seq: u64) -> u64 {
+    address_birth_stamp(now_ms, instance_seq)
+}
+
+/// The wire form of a birth stamp: clock ms * 10^6 + instance sequence.
+fn address_birth_stamp(now_ms: u64, instance_seq: u64) -> u64 {
+    now_ms
+        .saturating_mul(1_000_000)
+        .saturating_add(instance_seq)
+}
+
 /// Telemetry Router for handling incoming and outgoing telemetry packets.
 /// Supports queuing, processing, and dispatching to local endpoint handlers.
 /// Thread-safe via internal locking.

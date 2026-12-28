@@ -129,11 +129,6 @@ pub type RouterMutexGuard<'a, T> = std::sync::MutexGuard<'a, T>;
 impl<T> RouterMutex<T> {
     /// Create a new `RouterMutex` wrapping the given value.
     #[inline]
-    #[cfg(any(
-        feature = "compact-packet-store",
-        feature = "zstd-workspace",
-        feature = "pq-symmetric"
-    ))]
     pub const fn constant(v: T) -> Self {
         Self(std::sync::Mutex::new(v))
     }

@@ -30,10 +30,7 @@ impl Router {
             address,
             requested_address: requested,
             mode: address_mode,
-            birth_ms: clock
-                .now_ms()
-                .saturating_mul(1_000_000)
-                .saturating_add(instance_seq),
+            birth_ms: next_address_birth(clock.now_ms(), instance_seq),
             owner_hash,
             last_seen_ms: clock.now_ms(),
         };

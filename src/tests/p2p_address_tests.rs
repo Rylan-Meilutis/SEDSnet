@@ -313,3 +313,26 @@ fn p2p_stream_connects_sends_and_closes_without_datagram_delivery() {
 
     assert!(datagrams.lock().unwrap().is_empty());
 }
+
+/// Seniority of two routers of one process follows their creation order,
+/// whatever millisecond each read while being created (a router preempted
+/// during construction can read a later one than the router made after it).
+#[test]
+fn a_router_created_earlier_stays_older_whatever_its_clock_read() {
+    let older = Arc::new(Router::new_with_clock(
+        RouterConfig::default()
+            .with_hostname("older-preempted")
+            .with_requested_address(78),
+        Box::new(|| 5u64),
+    ));
+    let newer = Arc::new(Router::new_with_clock(
+        RouterConfig::default()
+            .with_hostname("newer-prompt")
+            .with_requested_address(78),
+        Box::new(|| 0u64),
+    ));
+    crosswire(&older, &newer);
+    exchange_discovery(&older, &newer);
+    assert_eq!(older.current_address(), 78);
+    assert_ne!(newer.current_address(), 78);
+}
