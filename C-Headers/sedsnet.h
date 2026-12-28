@@ -209,7 +209,8 @@ typedef struct SedsRuntimeTuningConfig
     /* Delta batching (SEDSnet built with batch-delta): longest a data frame
      * waits for a batch (0 = off), the transport priority from which frames
      * never wait, the largest batch frame (0 = the side's max_frame_bytes),
-     * and the smallest batch given zstd (0 = never). */
+     * and the smallest batch given zstd (0 = never). Other builds ignore
+     * them and read them back as the build defaults. */
     uint32_t batch_max_delay_ms;
     uint32_t batch_bypass_priority;
     size_t batch_max_bytes;
