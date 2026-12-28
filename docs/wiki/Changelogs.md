@@ -1,5 +1,20 @@
 # Changelogs
 
+## Version 11.0.1 highlights
+
+- Fix: a receipt lost behind a transit router is recovered; the router
+  answers the publisher's retries from its receipt cache up to
+  `reliable_max_retries` times (was a fixed four), once per retry interval.
+- Fix: a late joiner's network variable refresh crosses a router that
+  forwarded the original value without managing the variable.
+- Fix: `seds_pkt_pack_len` is an upper bound that counts the packet nonce;
+  `seds_pkt_pack` returns `SEDS_SIZE_MISMATCH` for a short buffer.
+- Fix: embedded builds advertise zstd payload decoding (`0x40`) only after
+  declaring a decoder (`embedded` enables `honest-codec-caps`).
+- Documented and pinned: local consumption, every-holder delivery, compact
+  identity addresses beyond one hop, `SEDS_IO` for a reliable send with no
+  route, per-neighbour client stats.
+
 ## Version 11.0.0 highlights
 
 - Breaking: rebuild every board and the station together. The C

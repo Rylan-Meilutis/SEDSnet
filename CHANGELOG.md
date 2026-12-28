@@ -43,6 +43,65 @@
   size, stack and instruction counts on Cortex-M4 / M33 / M7 under QEMU.
   Usage: `docs/wiki/Usage-PQ-Crypto.md`.
 
+## 11.0.1
+
+Fixes for end-to-end reliable recovery across transit routers, network
+variable refreshes for late joiners, `seds_pkt_pack_len`/`seds_pkt_pack`,
+and the payload compression bit embedded builds advertise. No frame format,
+C struct layout or function signature changed; the behaviour changes below
+are in return values and in one advertised capability bit. Rebuild boards
+and the station together as usual.
+
+### Fixed
+
+- A receipt lost after a transit router forwarded it is recovered. The
+  router answers the publisher's retries from its cache of forwarded
+  receipts at most once per `reliable_retransmit_ms` and now up to
+  `reliable_max_retries` times per packet (the publisher retries no more)
+  instead of a fixed four. After an outage longer than four retry
+  intervals behind such a router, the publisher used to stay pending for
+  good: its retries were neither answered nor passed on, and an ordered
+  stream stopped at that frame. No new traffic: each answer still responds
+  to one retry of the publisher.
+- A late joiner gets a network variable through a router that forwarded
+  the original value without managing the variable. Such a router now
+  notes the GET it passes on and lets the replayed value (a duplicate to
+  it) through once toward the requester; before, it dropped the replay and
+  only a node caching the variable on the joiner's side could answer.
+- `seds_pkt_pack_len` returns a size that always holds the frame
+  `seds_pkt_pack` writes. It counts the packet nonce (up to two bytes) that
+  packing adds when the timestamp is not newer than an earlier packet of the
+  process, so the packed frame can be up to two bytes shorter, and it no
+  longer uses up the timestamp's freshness itself (asking for the size used
+  to make the following pack add a nonce).
+- `seds_pkt_pack` returns `SEDS_SIZE_MISMATCH` and writes nothing when the
+  buffer is too small. It used to return the needed size, which callers
+  checking `>= 0` took for success. A NULL buffer or length 0 still returns
+  the needed size.
+- Embedded builds advertise zstd payload decoding
+  (`LINK_CAPABILITY_PAYLOAD_COMPRESSION`, `0x40`) only after declaring a
+  decoder (`init_zstd_workspace` with one, or
+  `routing_config::set_zstd_decode_capable(true)`). The `embedded` feature
+  now enables `honest-codec-caps`; before, only `batch-delta` and
+  `zstd-workspace` did, so every other board advertised the bit, and a
+  peer with a payload compression threshold below its frames sent it zstd
+  payloads it cannot decode (a G4 board cannot allocate the ~31 KB decoder
+  context). Capability bit change: boards without a zstd workspace stop
+  advertising `0x40`, and peers send them plain payloads. Hosted builds are
+  unchanged. The perf smoke's MCU `leaf.log_text512` baseline moves with it
+  (two MCU routers no longer zstd a 512-byte text): 16 % fewer instructions,
+  peak heap 32.9 KB -> 2.2 KB, five more allocations per message (more
+  fragments).
+
+### Documented (intended behaviour, now pinned by tests)
+
+- A router whose own handlers serve every endpoint of a type keeps that
+  type local; every holder of an endpoint behind different sides gets each
+  frame; hostnames two or more hops away resolve to the compact identity
+  address; a reliable send with no route fails with `SEDS_IO`; client stats
+  exist for hop neighbours only. See Concepts, "Routing rules worth
+  knowing", and `tests/routing_semantics.rs`.
+
 ## 11.0.0
 
 **Rebuild every board and the station together; the C ABI and Rust struct
