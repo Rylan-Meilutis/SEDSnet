@@ -30,7 +30,8 @@ fn typed_native_logging_keeps_bytes_padding_unaligned_inputs_and_queue_ownership
         16,
     )
     .unwrap();
-    for queued in [false, true] {
+    // The C flag is an `int`: any non-zero value queues.
+    for queued in [0, 1, 2, -1] {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = seen.clone();
         let router = Router::new_with_clock(

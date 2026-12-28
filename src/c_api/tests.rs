@@ -90,10 +90,12 @@ fn fixed_unsigned_bytes_preserve_all_bits_through_queue_and_wire() {
             bytes.as_ptr(),
             bytes.len(),
             ptr::null(),
-            true
+            // The queue flag is a C `int`: any non-zero value queues.
+            2
         ),
         0
     );
+    assert!(captured.lock().unwrap().is_empty(), "queued, not delivered");
     bytes.fill(0); // The caller may immediately reuse its stack/output buffer.
     handle.inner.process_all_queues().unwrap();
     assert_eq!(*captured.lock().unwrap(), words);

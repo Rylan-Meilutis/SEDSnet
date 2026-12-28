@@ -80,8 +80,10 @@ pub extern "C" fn seds_router_log_bytes_ex(
     data: *const u8,
     len: usize,
     timestamp_ms_opt: *const u64,
-    queue: bool,
+    queue: core::ffi::c_int,
 ) -> i32 {
+    // C `int` flag (0 = immediate, non-zero = queue), never read as `bool`.
+    let queue = queue != 0;
     if r.is_null() || (len > 0 && data.is_null()) {
         return status_from_err(TelemetryError::BadArg);
     }
@@ -124,8 +126,10 @@ pub extern "C" fn seds_router_log_f32_ex(
     vals: *const f32,
     n_vals: usize,
     timestamp_ms_opt: *const u64,
-    queue: bool,
+    queue: core::ffi::c_int,
 ) -> i32 {
+    // C `int` flag (0 = immediate, non-zero = queue), never read as `bool`.
+    let queue = queue != 0;
     if r.is_null() || (n_vals > 0 && vals.is_null()) {
         return status_from_err(TelemetryError::BadArg);
     }
@@ -150,8 +154,10 @@ pub extern "C" fn seds_router_log_string_ex(
     bytes: *const c_char,
     len: usize,
     timestamp_ms_opt: *const u64,
-    queue: bool,
+    queue: core::ffi::c_int,
 ) -> i32 {
+    // C `int` flag (0 = immediate, non-zero = queue), never read as `bool`.
+    let queue = queue != 0;
     if r.is_null() || (len > 0 && bytes.is_null()) {
         return status_from_err(TelemetryError::BadArg);
     }
@@ -186,8 +192,10 @@ pub extern "C" fn seds_router_log_typed_ex(
     elem_size: usize,
     elem_kind: u32,
     timestamp_ms_opt: *const u64,
-    queue: bool,
+    queue: core::ffi::c_int,
 ) -> i32 {
+    // C `int` flag (0 = immediate, non-zero = queue), never read as `bool`.
+    let queue = queue != 0;
     if r.is_null() || (count > 0 && data.is_null()) {
         return status_from_err(TelemetryError::BadArg);
     }
@@ -226,7 +234,14 @@ pub extern "C" fn seds_router_log_typed_ex(
         if count == 0 && fixed_payload_size_if_static(ty).is_none() {
             return status_from_err(TelemetryError::Io("vectorize_data failed"));
         }
-        seds_router_log_bytes_ex(r, ty_u32, data.cast(), bytes, timestamp_ms_opt, queue)
+        seds_router_log_bytes_ex(
+            r,
+            ty_u32,
+            data.cast(),
+            bytes,
+            timestamp_ms_opt,
+            core::ffi::c_int::from(queue),
+        )
     }
     #[cfg(target_endian = "big")]
     {
@@ -329,7 +344,7 @@ pub extern "C" fn seds_router_log_bytes(
     data: *const u8,
     len: usize,
 ) -> i32 {
-    seds_router_log_bytes_ex(r, ty_u32, data, len, ptr::null(), false)
+    seds_router_log_bytes_ex(r, ty_u32, data, len, ptr::null(), 0)
 }
 
 #[unsafe(no_mangle)]
@@ -339,7 +354,7 @@ pub extern "C" fn seds_router_log_f32(
     vals: *const f32,
     n_vals: usize,
 ) -> i32 {
-    seds_router_log_f32_ex(r, ty_u32, vals, n_vals, ptr::null(), false)
+    seds_router_log_f32_ex(r, ty_u32, vals, n_vals, ptr::null(), 0)
 }
 
 #[unsafe(no_mangle)]
@@ -351,16 +366,7 @@ pub extern "C" fn seds_router_log_typed(
     elem_size: usize,
     elem_kind: u32,
 ) -> i32 {
-    seds_router_log_typed_ex(
-        r,
-        ty_u32,
-        data,
-        count,
-        elem_size,
-        elem_kind,
-        ptr::null(),
-        false,
-    )
+    seds_router_log_typed_ex(r, ty_u32, data, count, elem_size, elem_kind, ptr::null(), 0)
 }
 
 #[unsafe(no_mangle)]
@@ -372,14 +378,5 @@ pub extern "C" fn seds_router_log_queue_typed(
     elem_size: usize,
     elem_kind: u32,
 ) -> i32 {
-    seds_router_log_typed_ex(
-        r,
-        ty_u32,
-        data,
-        count,
-        elem_size,
-        elem_kind,
-        ptr::null(),
-        true,
-    )
+    seds_router_log_typed_ex(r, ty_u32, data, count, elem_size, elem_kind, ptr::null(), 1)
 }
