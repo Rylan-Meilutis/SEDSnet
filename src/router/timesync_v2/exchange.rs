@@ -354,7 +354,7 @@ impl Router {
             // Unanchored time never drags a clock that already reads UTC.
             return;
         }
-        let error = current.map(|c| target.net_ns.abs_diff(c));
+        let error = current.map(|c| target.net_ns.wrapping_sub(c).unsigned_abs());
         let allow_step = match error {
             None => true,
             // UTC replaces unanchored time at once.

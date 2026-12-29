@@ -139,8 +139,10 @@ fn ratio_e6(mut num: i64, mut den: i64) -> i64 {
 /// Path delay of one exchange: the round trip on the local clock (corrected
 /// by the local rate) less the responder's turnaround `t3 - t2`. Below
 /// `floor_ns - slack_ns` (a known physical minimum, `floor_ns != 0`) it proves
-/// a stamp wrong: `Err` carries the deficit. Remote stamps may be anything,
-/// so every step saturates.
+/// a stamp wrong: `Err` carries the deficit. Wrapping arithmetic, as release
+/// builds always computed it (no debug overflow panic on a peer's stamps):
+/// for remote stamps in their wire range, 0..=i64::MAX, the deficit is exact
+/// even when `floor - delay` exceeds `i64::MAX`.
 #[inline]
 pub(crate) fn exchange_path_delay(
     round_trip_ns: i64,
@@ -151,10 +153,10 @@ pub(crate) fn exchange_path_delay(
     slack_ns: i64,
 ) -> Result<i64, u64> {
     let delay = round_trip_ns
-        .saturating_add(mul_div(round_trip_ns, local_rate_ppb, 1_000_000_000))
-        .saturating_sub(t3_net_ns.saturating_sub(t2_net_ns));
-    if floor_ns != 0 && delay < floor_ns.saturating_sub(slack_ns) {
-        return Err(floor_ns.saturating_sub(delay) as u64);
+        .wrapping_add(mul_div(round_trip_ns, local_rate_ppb, 1_000_000_000))
+        .wrapping_sub(t3_net_ns.wrapping_sub(t2_net_ns));
+    if floor_ns != 0 && delay < floor_ns.wrapping_sub(slack_ns) {
+        return Err((floor_ns as u64).wrapping_sub(delay as u64));
     }
     Ok(delay)
 }
@@ -203,7 +205,9 @@ pub fn exchange_sample(
     asymmetry_ns: i64,
     local_rate_ppb: i64,
 ) -> Option<DisciplineSample> {
-    if t4_mono_ns < t1_mono_ns || t3_net_ns < t2_net_ns {
+    // A turnaround past i64::MAX wraps negative: rejected like a reversed one.
+    let turnaround = t3_net_ns.wrapping_sub(t2_net_ns);
+    if t4_mono_ns < t1_mono_ns || t3_net_ns < t2_net_ns || turnaround < 0 {
         return None;
     }
     let round_trip_mono = t4_mono_ns - t1_mono_ns;
@@ -211,11 +215,11 @@ pub fn exchange_sample(
         return None;
     }
     let round_trip_mono = round_trip_mono as i64;
-    // Remote stamps may be anything: their arithmetic saturates.
+    // Remote stamps may be anything: wrapping arithmetic, as release builds
+    // always computed it, with no debug overflow panic.
     let round_trip =
-        round_trip_mono.saturating_add(mul_div(round_trip_mono, local_rate_ppb, 1_000_000_000));
-    let turnaround = t3_net_ns.saturating_sub(t2_net_ns);
-    let delay = round_trip.saturating_sub(turnaround);
+        round_trip_mono.wrapping_add(mul_div(round_trip_mono, local_rate_ppb, 1_000_000_000));
+    let delay = round_trip.wrapping_sub(turnaround);
     if delay < 0 {
         // The responder took longer than the whole round trip by our clock:
         // either its stamps are wrong or the rates differ grossly.
@@ -228,8 +232,8 @@ pub fn exchange_sample(
     let mono_mid = t1_mono_ns + (round_trip_mono / 2) as u64;
     // Midpoint of the responder's stamps, corrected for a known path asymmetry.
     let net_mid = t2_net_ns
-        .saturating_add(turnaround / 2)
-        .saturating_add(asymmetry_ns);
+        .wrapping_add(turnaround / 2)
+        .wrapping_add(asymmetry_ns);
     Some(DisciplineSample {
         mono_ns: mono_mid,
         phi_ns: net_mid.wrapping_sub(mono_mid as i64),
@@ -992,10 +996,14 @@ mod tests {
         let deficit = exchange_path_delay(2 * MS as i64, 50_000, 0, i64::MAX, MS as i64, 10_000)
             .expect_err("below the minimum");
         assert!(deficit > 1 << 62, "deficit {deficit}");
-        assert!(
-            exchange_path_delay(i64::MAX, i64::MAX, i64::MIN, i64::MAX, i64::MAX, i64::MIN)
-                .is_err()
+        // `floor - delay` past i64::MAX: the deficit is still exact.
+        assert_eq!(
+            exchange_path_delay(0, 0, 0, i64::MAX, MS as i64, 0),
+            Err(i64::MAX as u64 + MS)
         );
+        // A turnaround span past i64::MAX is rejected, not wrapped into range.
+        assert!(exchange_sample(0, i64::MIN, i64::MAX, 1_000, 0, 0, 0).is_none());
+        assert!(exchange_sample(0, -1, i64::MAX, 1_000, 0, 0, 0).is_none());
         assert_eq!(exchange_path_delay(2_000, 0, 500, 1_000, 0, 0), Ok(1_500));
         for (t2, t3) in [
             (i64::MIN, i64::MAX),
