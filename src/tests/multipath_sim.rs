@@ -147,7 +147,8 @@ impl Sim {
     }
 
     /// `new`; `fec: false` builds both paths without packet FEC (the sides
-    /// otherwise take the default, `FecParams::AUTO`).
+    /// otherwise take the default, `FecParams::AUTO`). Both nodes seal every
+    /// frame end to end while `SIM_CRYPTO` is set.
     pub(crate) fn new_with_fec(
         tag: &str,
         mode: crate::ReliableMode,
@@ -176,7 +177,13 @@ impl Sim {
                 schema.reverse_ep,
                 |_| Ok(()),
             )])
-            .with_sender("MP_A"),
+            .with_sender("MP_A")
+            .with_e2e_encryption(sim_e2e_mode())
+            .with_e2e_key_id(if SIM_CRYPTO.load(Ordering::SeqCst) {
+                crate::tests::e2e_transit_crypto::ORIGIN_KEY
+            } else {
+                0
+            }),
             Box::new(SimClock(now.clone())),
         );
         let sink = got.clone();
@@ -190,7 +197,13 @@ impl Sim {
                 ));
                 Ok(())
             })])
-            .with_sender("MP_B"),
+            .with_sender("MP_B")
+            .with_e2e_encryption(sim_e2e_mode())
+            .with_e2e_key_id(if SIM_CRYPTO.load(Ordering::SeqCst) {
+                crate::tests::e2e_transit_crypto::ORIGIN_KEY
+            } else {
+                0
+            }),
             Box::new(SimClock(now.clone())),
         );
         let nodes = [a, b];
@@ -780,6 +793,17 @@ fn run_case(scenario: &str, mode: crate::ReliableMode, declare: bool) {
 /// Runs `case` in a fresh test process: discovery carries the whole
 /// process-global schema, so cases sharing a process would each warm up
 /// with a larger catalog than the last.
+/// Set (in an `isolated` child) to seal every frame end to end.
+static SIM_CRYPTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn sim_e2e_mode() -> crate::router::RouterE2eEncryptionMode {
+    if SIM_CRYPTO.load(Ordering::SeqCst) {
+        crate::router::RouterE2eEncryptionMode::ForceAll
+    } else {
+        crate::router::RouterConfig::default_e2e_encryption_mode()
+    }
+}
+
 fn isolated(name: &str, case: impl FnOnce()) {
     const CHILD: &str = "SEDSNET_MULTIPATH_SIM_CHILD";
     if std::env::var_os(CHILD).is_some() {
@@ -981,6 +1005,48 @@ mod regressions {
         fast_ordered_bursts_declared_once: Ordered, 4, 100, true, false;
         // The sides' default packet FEC (`FecParams::AUTO`) on both paths.
         fast_unordered_bursts_learned_default_fec_once: Unordered, 4, 100, false, true;
+    }
+
+    /// The failover cases with every frame sealed end to end: the same
+    /// delivery, and no seal nonce is used under two associated data.
+    #[test]
+    fn crypto_on_ordered_failover_delivers_everything_once_in_order() {
+        isolated(
+            "regressions::crypto_on_ordered_failover_delivers_everything_once_in_order",
+            || {
+                let _guard = crate::tests::e2e_transit_crypto::recorder_guard();
+                SIM_CRYPTO.store(true, Ordering::SeqCst);
+                let (all, _) =
+                    scenario_failover(crate::ReliableMode::Ordered, "REG_CRYPTO_ORD", true);
+                assert_eq!(all.delivered, all.published, "{all:?}");
+                assert_eq!((all.out_of_order, all.duplicates), (0, 0), "{all:?}");
+                assert!(!crate::tests::e2e_transit_crypto::seals().is_empty());
+                crate::tests::e2e_transit_crypto::assert_no_nonce_reuse("ordered failover");
+            },
+        );
+    }
+
+    #[test]
+    fn crypto_on_fast_unordered_stream_with_default_fec_once() {
+        isolated(
+            "regressions::crypto_on_fast_unordered_stream_with_default_fec_once",
+            || {
+                let _guard = crate::tests::e2e_transit_crypto::recorder_guard();
+                SIM_CRYPTO.store(true, Ordering::SeqCst);
+                let (urgent, stream) = scenario_urgent_stream_failover(
+                    crate::ReliableMode::Unordered,
+                    "REG_CRYPTO_FAST",
+                    true,
+                    4,
+                    100,
+                    true,
+                );
+                assert_eq!(urgent.delivered, urgent.published, "{urgent:?}");
+                assert_eq!(stream.delivered, stream.published, "{stream:?}");
+                assert_eq!((urgent.duplicates, stream.duplicates), (0, 0));
+                crate::tests::e2e_transit_crypto::assert_no_nonce_reuse("fast stream");
+            },
+        );
     }
 
     /// Urgent commands keep the lowest latency while an Ordered stream bursts

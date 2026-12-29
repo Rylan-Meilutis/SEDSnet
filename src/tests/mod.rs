@@ -532,6 +532,8 @@ pub(crate) mod e2e_transit_crypto;
 #[cfg(test)]
 mod forged_origin_tests;
 #[cfg(test)]
+mod plaintext_pin_tests;
+#[cfg(test)]
 mod reliable_tests;
 
 #[cfg(all(test, feature = "fec"))]

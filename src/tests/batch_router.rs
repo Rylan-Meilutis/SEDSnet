@@ -78,6 +78,12 @@ fn command_ty() -> DataType {
     })
 }
 
+thread_local! {
+    /// Nodes built on this thread seal every frame end to end (relays stay
+    /// keyless).
+    static CRYPTO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 struct Node {
     router: Router,
     side: RouterSideId,
@@ -107,7 +113,12 @@ fn node(name: &str, clock: &Arc<AtomicU64>, max_frame: usize, refuse: Arc<Atomic
             },
         )]
     };
-    let cfg = RouterConfig::new(handlers).with_sender(name);
+    let mut cfg = RouterConfig::new(handlers).with_sender(name);
+    if CRYPTO.with(|c| c.get()) {
+        cfg = cfg
+            .with_e2e_encryption(crate::router::RouterE2eEncryptionMode::ForceAll)
+            .with_e2e_key_id(crate::tests::e2e_transit_crypto::ORIGIN_KEY);
+    }
     let c = clock.clone();
     let router = Router::new_with_clock(cfg, Box::new(move || c.load(Ordering::Relaxed)));
     let out: Wire = Arc::new(Mutex::new(VecDeque::new()));
@@ -849,4 +860,49 @@ fn a_stale_cached_answer_fails_toward_exempt() {
     }
     cache_not_exempt_for_test(data);
     assert!(!batch_exempt_type(data));
+}
+
+/// Batching with every frame sealed end to end, directly and through a
+/// keyless relay: everything arrives once, and no seal nonce is used under
+/// two associated data.
+#[test]
+fn crypto_on_batched_data_arrives_directly_and_through_a_relay() {
+    let _guard = crate::tests::e2e_transit_crypto::recorder_guard();
+    CRYPTO.with(|c| c.set(true));
+    enable();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let (a, b) = pair(&clock, 192);
+    let mut log = Vec::new();
+    for i in 0..4 {
+        send(&a, data_ty(), T0 + i * 10, i as f32);
+        send(&a, ordered_ty(), T0 + i * 10, i as f32);
+    }
+    for _ in 0..4 {
+        clock.fetch_add(60, Ordering::Relaxed);
+        a.router.flush_side_batches();
+        pump(&a, &b, &mut log);
+    }
+    let want: Vec<u64> = (0..4).map(|i| T0 + i * 10).collect();
+    assert_eq!(received(&b, data_ty()), want);
+    assert_eq!(received(&b, ordered_ty()), want);
+    assert!(
+        !crate::tests::e2e_transit_crypto::seals().is_empty(),
+        "nothing was sealed"
+    );
+
+    let mut chain = Chain::new(&clock);
+    for i in 0..5 {
+        send(&chain.a, data_ty(), T0 + i * 10, i as f32);
+        send(&chain.a, unordered_ty(), T0 + i * 10, i as f32);
+    }
+    for _ in 0..4 {
+        chain.run(&clock, 60);
+    }
+    let want: Vec<u64> = (0..5).map(|i| T0 + i * 10).collect();
+    assert_eq!(received(&chain.b, data_ty()), want);
+    let mut got = received(&chain.b, unordered_ty());
+    got.sort_unstable();
+    assert_eq!(got, want);
+    CRYPTO.with(|c| c.set(false));
+    crate::tests::e2e_transit_crypto::assert_no_nonce_reuse("batching");
 }
