@@ -354,6 +354,20 @@ bench-update-only. All PQ figures in this table are pqm4's and provisional
 until stage 1. No feature drop is decided (Q3): the trim
 lists go to Rylan after the audits.
 
+### 3.1 Per-part checklist
+
+- [ ] **TRNG entropy (msg571).** The TRNG must deliver at least 4 bits of
+  min-entropy per byte (the `rng::fill` seed assumption in
+  `Usage-PQ-Crypto.md`; its health tests do not enforce it). Verify it for
+  each board part from the part's documentation and a measurement:
+
+  | Part | Status |
+  |---|---|
+  | STM32G4 | documented, unverified |
+  | STM32H7 | documented, unverified |
+  | STM32U5 | documented, unverified |
+  | STM32H5 | documented, unverified |
+
 ## 4. Tests that run at every stage
 
 - The full existing suites (Rust, C, Python) and the stage's fail-first
