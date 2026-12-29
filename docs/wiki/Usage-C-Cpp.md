@@ -969,5 +969,6 @@ a handler sees each frame once, so application-level duplicate filters on ingres
 needed. Call `seds_set_boot_entropy(rng_value)` (a hardware RNG value, the MCU unique ID mixed
 with a boot counter) before creating routers so a reboot gets a new epoch. The runtime stats
 JSON reports `reliable.anti_replay` (`duplicates`, `stale`, `deferred`, `restarts`,
-`epoch_reuses`, `echoes`, `forgotten`). Size `RX_REPLAY_WINDOW` (`SEDSNET_ENV_RX_REPLAY_WINDOW`)
+`epoch_reuses`, `echoes`, `forgotten`; with `cryptography` also `plaintext_downgrades`,
+`plaintext_refused`, `sealed_sources_untracked`: see Router Details, "Sealed traffic"). Size `RX_REPLAY_WINDOW` (`SEDSNET_ENV_RX_REPLAY_WINDOW`)
 for the fastest source the board hears.

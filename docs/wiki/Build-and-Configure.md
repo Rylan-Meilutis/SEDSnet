@@ -83,11 +83,14 @@ Cargo.toml ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/Cargo.t
   board never forwards and saves the code (about 240 bytes of flash).
 - `cryptography` (implied by `std`; opt-in on embedded, CMake `SEDSNET_ENABLE_CRYPTOGRAPHY=ON`):
   router end-to-end sealing: sealing and opening frames, the seal nonce counter, refusing
-  plaintext where a sealed frame is due, and putting a replay window back when a sealed frame
-  fails to open. Boards that seal or open frames enable it. Without it none of that code links:
-  the router takes plaintext of every type, forwards sealed frames unchanged (relays need no
-  key), and refuses to send `RequireOn` types (`BadArg`, as with `Disabled`). The crypto API
-  itself (keys, providers, the direct seal/open functions, managed credentials) is always built.
+  plaintext where a sealed frame is due (and counting preferred-sealed plaintext from a source
+  that seals), and keeping a sealing source's replay window for frames that open. Boards that
+  seal or open frames enable it. Without it none of that code links: the router takes plaintext
+  of every type, forwards sealed frames unchanged (relays need no key), refuses to send
+  `RequireOn` types (`BadArg`, as with `Disabled`), and judges every frame by its source's
+  window as 11.0 did. A build without it whose compiled schema has a `RequireOn` type (or that
+  registers one) says so at start-up through `seds_error_msg`. The crypto API itself (keys,
+  providers, the direct seal/open functions, managed credentials) is always built.
 - `fec` (in `default` and `python`; opt-in on `embedded`): packet FEC, Reed-Solomon repairs
   up to 4 per block (see [Packet-FEC](Packet-FEC)). Every side then defaults to
   `FecParams::AUTO`: adaptive repairs sized for the link, off until the measured loss reaches

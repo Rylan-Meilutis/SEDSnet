@@ -9,12 +9,15 @@
   forwarded the original value without managing the variable (feature
   `transit-refresh`: implied by `std`, CMake `SEDSNET_TRANSIT_REFRESH=ON` on
   embedded boards that forward between sides).
-- Security: end-to-end sealing seals each frame once with a nonce that never
-  repeats and leaves the hop header out of its associated data; plaintext is
-  refused where a sealed frame is due; a forged frame can no longer silence a
-  source. Router sealing is feature `cryptography` (implied by `std`, CMake
-  `SEDSNET_ENABLE_CRYPTOGRAPHY=ON` on embedded boards that seal); sealed frames
-  of 11.0 and 11.1 do not open each other.
+- Security: end-to-end sealing seals each frame once, by its source, with a
+  nonce that never repeats and leaves the hop header out of its associated
+  data; relays never seal another router's frame; plaintext of a sealed-only
+  type is refused locally (still relayed), and preferred-sealed plaintext from
+  a source that seals is delivered and counted (`plaintext_downgrades`); only
+  frames that open move a sealing source's replay window, so a forged frame
+  can no longer silence a source. Router sealing is feature `cryptography`
+  (implied by `std`, CMake `SEDSNET_ENABLE_CRYPTOGRAPHY=ON` on embedded boards
+  that seal); sealed frames of 11.0 and 11.1 do not open each other.
 - Fix: `seds_pkt_pack_len` is an upper bound that counts the packet nonce;
   `seds_pkt_pack` returns `SEDS_SIZE_MISMATCH` for a short buffer.
 - Fix: embedded builds advertise zstd payload decoding (`0x40`) only after

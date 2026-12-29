@@ -55,8 +55,10 @@ sealed frames changed format: their associated data and nonce, and the
 built-in software cipher's tags (see "Security"); sealed frames of 11.0
 and 11.1 do not open each other. Embedded routers seal and open frames
 only with the new `cryptography` feature (CMake
-`SEDSNET_ENABLE_CRYPTOGRAPHY=ON`, which boards already set). Duplicate suppression now judges stale frames by packet ID instead of
-dropping them, launch and abort commands included (see "Security"). The
+`SEDSNET_ENABLE_CRYPTOGRAPHY=ON`). Duplicate suppression now judges stale
+frames by packet ID instead of dropping them, launch and abort commands
+included, and preferred-sealed plaintext from a sealing source is delivered
+and counted rather than refused (see "Security"). The
 C header now states the real types of some returns and arguments, which
 C++ code that stored those returns as `SedsResult` must follow (see
 "Header changes"). Rebuild boards and the station together as usual.
@@ -90,16 +92,20 @@ C++ code that stored those returns as `SedsResult` must follow (see
 - **Build change (embedded):** router end-to-end sealing is feature
   `cryptography`, implied by `std` (hosted builds and Python are
   unchanged) and opt-in on embedded through CMake
-  `SEDSNET_ENABLE_CRYPTOGRAPHY=ON` (the option boards already set; 8.0.0
-  had made it a no-op). Everything below that matters only when frames are
-  sealed (sealing, opening, the seal nonce counter and salt, downgrade
-  refusal, the replay-window rollback, the software cipher's framing)
-  builds with it, so an embedded image that never seals links none of it
-  and pays nothing for it: the flight computer's image is smaller than
-  before. Without the feature a router takes plaintext of every type,
-  forwards sealed frames unchanged (relays need no key), and refuses to
-  send `RequireOn` types (`BadArg`, as with `Disabled`); the crypto API
-  itself (keys, providers, direct seal/open, credentials) is always built.
+  `SEDSNET_ENABLE_CRYPTOGRAPHY=ON` (the option existed but had been a no-op
+  since 8.0.0). Everything below that matters only when frames are sealed
+  (sealing, opening, the seal nonce counter and salt, plaintext refusal and
+  downgrade counting, keeping a sealing source's window for frames that
+  open, the software cipher's framing) builds with it, so an embedded image
+  that never seals links none of it and pays nothing for it: its image is
+  smaller than 11.0's. Without the feature a router takes plaintext of every
+  type, forwards sealed frames unchanged (relays need no key), judges every
+  frame by its source's window as 11.0 did, and refuses to send `RequireOn`
+  types (`BadArg`, as with `Disabled`); the crypto API itself (keys,
+  providers, direct seal/open, credentials) is always built. **New:** such a
+  build whose compiled schema has a `RequireOn` type, or that registers one
+  at run time, says so at start-up through `seds_error_msg` (their
+  plaintext is accepted unauthenticated there).
   The perf smoke's default mcu image has no `cryptography`; the
   `mcu[cryptography]` profile gates sealing boards and the crypto.*
   scenarios (also run in CI).
@@ -167,27 +173,81 @@ C++ code that stored those returns as `SedsResult` must follow (see
   embedded builds that called neither `set_boot_epoch` nor
   `set_boot_entropy` before creating the router (their epoch and salt
   would repeat at every identical boot): call one of them before sealing.
-  With `set_boot_epoch` (a boot counter) the salt follows from the epoch,
-  so sealed frames stay reproducible for test vectors; the cross-binding
-  vectors' sealed frames are regenerated.
+  On embedded builds with `set_boot_epoch` (a boot counter) the salt
+  follows from the epoch; hosted builds also mix in the operating system's
+  randomness, so a process given the same epoch again draws another salt,
+  unless the environment variable `SEDSNET_DETERMINISTIC_SEALS` is set
+  (test vectors only: the cross-binding runners set it, and the vectors'
+  sealed frames are regenerated). When the counter runs out every further
+  seal fails with an error (never plaintext instead) until the process
+  restarts.
   Packet nonces (the frame's packet-nonce field) are unchanged and never
   rewritten by relays. Each router holds 12 more bytes of RAM.
-- Duplicate suppression moves a window only for a sealed frame that opens:
-  the window is judged before the frame is opened, and is now put back as
-  it was when the frame then fails to open, so a forged sealed frame can
-  neither mark a genuine frame's (epoch, sequence) as seen nor move its
-  source's window.
-- Plaintext where a sealed frame is due is no longer consumed. A receiver
-  delivered plaintext frames of every type, `RequireOn` types included, so
-  an attacker could inject plaintext for a sealed-only type, or downgrade a
-  sealing sender's preferred-sealed type to plaintext. Now a router refuses
-  (`PermissionDenied`, not delivered) plaintext of a `RequireOn` type in
-  every mode, of every non-control type in `ForceAll`, and in `Preferred`
-  of a `PreferOn` type from a source it has opened a sealed frame from (a
-  flag kept with the source's anti-replay window, set only by a frame that
-  opened, kept across the source's restarts). A router that should still
-  take such plaintext runs `RequiredOnly`. Transit routers forward
-  plaintext as before.
+- Only authenticated frames move a sealing source's anti-replay window
+  (builds with `cryptography`; see Router Details, "Sealed traffic"). In an
+  earlier 11.1 change the window was judged before a sealed frame was
+  opened and put back when it then failed to open; a refused plaintext
+  forgery still marked it, and the genuine sealed frame with the same
+  (epoch, sequence) arrived as a duplicate: receipted, never delivered,
+  which silenced a sealing source, abort commands included. The rollback
+  could also be undone by any other check in between, and was applied after
+  any error, so a frame delivered before a failed onward send was delivered
+  again. Now:
+  - a sealed frame is opened before its window is checked (no rollback); a
+    frame that does not open is judged by packet ID only and reaches no
+    handler, packed handlers included (they used to receive it unopened);
+  - the first frame that opens from a source starts its window again, and
+    the source is remembered as sealing apart from its window (up to
+    `RX_REPLAY_PEERS` sources, kept when the window goes to another source;
+    more are counted in `sealed_sources_untracked`). Its plaintext is from
+    then on judged by packet ID alone and moves no window;
+  - plaintext of a sealed-only type moves no window either, is never
+    receipted (its retries neither: a refused retry used to be receipted)
+    and updates no network variable;
+  - a frame that would start its source's window again (a new or earlier
+    boot epoch, or a same-epoch restart) is first looked up in the
+    packet-ID caches, and delivered reliable frames are now also kept in
+    the re-send-window cache (`E2E_RX_SEEN_SLOTS`). **Replay limit, stated
+    plainly:** a recorded sealed frame is recognised while its source's
+    current or previous window covers it or the packet-ID caches remember
+    it; replayed after both have moved on (two restarts later, or once more
+    than a window of newer frames and the ID caches' horizon have passed) it
+    is delivered again. The application's interlocks must refuse a command
+    that is not valid when it arrives, sealed or not;
+  - a relay that cannot open sealed frames (this build, mode `Disabled` or
+    no provider) confirms a duplicate by the frame's sealed section, so a
+    copy played ahead under the source's next origin no longer makes the
+    genuine frame a duplicate there (11.0 had this too). A relay built
+    without `cryptography` cannot tell sealed frames apart and keeps 11.0's
+    behaviour: there such a frame silences that one frame through that relay
+    (copies on other paths still arrive). Confirming every duplicate by ID
+    would cost those builds speed on every frame, so they do not.
+- A relay no longer launders plaintext into sealed frames. A keyed relay
+  opened another origin's plaintext of a preferred-sealed type and sealed
+  it under its own key, so the endpoint accepted the forgery as
+  authenticated (and took its source to be sealing). Now a router seals only
+  frames it originates (the encoder refuses a seal whose sealer is not the
+  frame's source); a relay forwards plaintext as it came. **Wire change
+  (sealed frames only):** a receiver opens only a seal whose sealer, named
+  in the nonce, is the frame's source address.
+- Plaintext where a sealed frame is due is no longer consumed, and no
+  longer dropped where it is merely unexpected (authenticate and alarm,
+  never drop):
+  - plaintext of a `RequireOn` type in every mode, and of every non-control
+    type in `ForceAll`, reaches no local handler (`PermissionDenied`,
+    counted in `plaintext_refused`); decoded packets from a side are
+    refused the same way. It is still relayed to other boards as it came;
+  - in `Preferred`, plaintext of a `PreferOn` type from a source a sealed
+    frame has opened from is delivered and counted in
+    `plaintext_downgrades`, the alarm the application reads before acting
+    on such a frame. An earlier 11.1 change refused it.
+  `AntiReplayStats` gains `plaintext_downgrades`, `plaintext_refused` and
+  `sealed_sources_untracked` with `cryptography` (Rust, C runtime stats
+  JSON, Python).
+- The hop's reliable header (flags, hop sequence, ACK) is outside the
+  authenticated data by design (see above): a party on a link can alter it,
+  which affects hop-by-hop delivery on that link (re-sends, hop receipts),
+  never what is delivered.
 - Managed credentials are documented as what they are: the tag is
   HMAC-SHA256 under the root key, a group MAC rather than a signature, so
   every node holding the root key to verify credentials can also issue
