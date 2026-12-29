@@ -11,6 +11,8 @@ use std::sync::Mutex;
 mod buffer_args;
 mod config;
 mod discovery_routes;
+#[cfg(feature = "fec")]
+mod fec_reentry;
 mod logging_topology;
 mod stats_profiles;
 

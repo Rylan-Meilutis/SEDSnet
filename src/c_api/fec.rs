@@ -584,13 +584,16 @@ pub extern "C" fn seds_fec_decoder_accept_repair(
     if dec.is_null() || out.is_none() {
         return status_from_err(TelemetryError::BadArg);
     }
+    // The rebuilt frames are handed out once the decoder is no longer
+    // borrowed: `out` may pass them to the caller's receive path, which
+    // records source frames in this same decoder.
+    let mut rebuilt: Vec<Vec<u8>> = Vec::new();
+    unsafe { &mut (*dec).inner }.accept_repair(bytes, |f| rebuilt.push(f.to_vec()));
     let mut deliver = emitter(out, user);
-    let mut count = 0i32;
-    unsafe { &mut (*dec).inner }.accept_repair(bytes, |f| {
-        count += 1;
+    for f in &rebuilt {
         let _ = deliver(f);
-    });
-    count
+    }
+    i32::try_from(rebuilt.len()).unwrap_or(i32::MAX)
 }
 
 #[unsafe(no_mangle)]
