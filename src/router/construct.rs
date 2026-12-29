@@ -124,6 +124,11 @@ impl Router {
                 ordered_claim_seq: 0,
                 ordered_side_seq: 0,
                 rx_priority_burst: 0,
+                // With `cryptography` every delivered reliable frame is
+                // remembered here too: allocated once, not while it fills.
+                #[cfg(feature = "cryptography")]
+                e2e_rx_seen: VecDeque::with_capacity(crate::config::E2E_RX_SEEN_SLOTS),
+                #[cfg(not(feature = "cryptography"))]
                 e2e_rx_seen: VecDeque::new(),
                 rx_replay: Default::default(),
                 ordered_rx_last: Vec::new(),

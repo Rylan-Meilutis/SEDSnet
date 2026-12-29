@@ -101,9 +101,13 @@ impl Router {
                 }
             }
         }
+        // Plaintext refused here (see `plaintext_refused`) updates no
+        // network variable and notifies no handler; it is still relayed.
         match &item.data {
             RouterItem::Packet(pkt) => {
-                if !is_internal_control_type(pkt.data_type()) {
+                if !is_internal_control_type(pkt.data_type())
+                    && !(item.src.is_some() && self.plaintext_refused(pkt.data_type()))
+                {
                     self.cache_managed_variable_packet(pkt, true, item.src, false)?;
                 }
             }
@@ -111,6 +115,8 @@ impl Router {
                 if let Some(env) = packed_routing.as_ref()
                     && !is_internal_control_type(env.ty)
                     && self.is_managed_variable_type(env.ty)
+                    && !(self.plaintext_refused(env.ty)
+                        && !wire_format::frame_is_sealed(bytes.as_ref()))
                 {
                     let pkt = self.unpack_packet_for_role(bytes.as_ref())?;
                     pkt.validate()?;
@@ -395,18 +401,17 @@ impl Router {
             }
             _ => self.item_remote_origin(&item.data),
         };
-        // A sealed frame moves its source's window only if it opens: the
-        // window as it was before this check is kept on the stack and put
-        // back if handling fails (a forged frame never opens).
-        let mut unopened = None;
-        // (Only a build with `cryptography` opens sealed frames.)
-        let sealed = cfg!(feature = "cryptography")
-            && matches!(&item.data, RouterItem::Packed(bytes) if wire_format::frame_is_sealed(bytes));
-        let duplicate = match self.rx_dedupe_with_origin(
-            &item.data,
-            remote,
-            sealed.then_some(&mut unopened),
-        )? {
+        // Only frames that are authenticated, or come from a source not known
+        // to seal, move its window: a sealed frame is opened first (its
+        // packet ID was taken at admission if it is receipted), and refused
+        // plaintext or plaintext from a source that seals is judged by
+        // packet ID alone (see `RxTrust`). A build without `cryptography`
+        // judges every frame by its window, as before.
+        #[cfg(feature = "cryptography")]
+        let (trust, opened) = self.rx_trust_opening(&item.data, _local_admission_guard.is_some());
+        #[cfg(not(feature = "cryptography"))]
+        let trust = super::replay_window::RxTrust::Plain;
+        let duplicate = match self.rx_dedupe_with_origin(&item.data, remote, trust)? {
             super::replay_window::ReplayVerdict::New => false,
             super::replay_window::ReplayVerdict::Duplicate => true,
             // (`Stale` and `Deferred` are judged by packet ID and never
@@ -514,6 +519,7 @@ impl Router {
                     RouterItem::Packet(pkt)
                         if (is_reliable_type(pkt.data_type())
                             || !pkt.wire_target_senders().is_empty())
+                            && !self.plaintext_refused(pkt.data_type())
                             && pkt.sender() != local_sender.as_ref()
                             && self.item_targets_local_sender(&item.data)?
                             && self.packet_has_local_delivery(pkt)
@@ -534,6 +540,8 @@ impl Router {
                         if let Ok(pkt) = self.unpack_packet_for_role(bytes.as_ref())
                             && (is_reliable_type(pkt.data_type())
                                 || !pkt.wire_target_senders().is_empty())
+                            && (!self.plaintext_refused(pkt.data_type())
+                                || wire_format::frame_is_sealed(bytes.as_ref()))
                             && pkt.sender() != local_sender.as_ref()
                             && self.item_targets_local_sender(&item.data)?
                             && self.packet_has_local_delivery(&pkt)
@@ -564,14 +572,15 @@ impl Router {
             return Ok(());
         }
 
-        if let Err(error) =
-            self.dispatch_rx_data(item, called_from_queue, _local_admission_guard.as_ref())
-        {
-            if let Some(snap) = unopened {
-                self.state.lock().rx_replay.restore(snap);
-            }
-            return Err(error);
-        }
+        #[cfg(feature = "cryptography")]
+        self.dispatch_rx_data(
+            item,
+            called_from_queue,
+            _local_admission_guard.as_ref(),
+            opened,
+        )?;
+        #[cfg(not(feature = "cryptography"))]
+        self.dispatch_rx_data(item, called_from_queue, _local_admission_guard.as_ref())?;
         if let Some(guard) = _local_admission_guard.as_ref() {
             guard.end_commit();
         }
@@ -605,6 +614,14 @@ impl Router {
                 priority: Self::router_item_priority(&release_data)?,
                 data: release_data,
             };
+            #[cfg(feature = "cryptography")]
+            self.dispatch_rx_data(
+                &release_item,
+                called_from_queue,
+                release_guard.as_ref(),
+                None,
+            )?;
+            #[cfg(not(feature = "cryptography"))]
             self.dispatch_rx_data(&release_item, called_from_queue, release_guard.as_ref())?;
         }
 

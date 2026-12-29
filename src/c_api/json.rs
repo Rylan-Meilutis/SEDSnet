@@ -623,7 +623,7 @@ pub(super) fn runtime_stats_snapshot_to_json(
               \"silent_owner_completed_ordered\":{},\"silent_owner_completed_unordered\":{}}},\
               \"anti_replay\":{{\"origin_epoch\":{},\"sources\":{},\"duplicates\":{},\
               \"stale\":{},\"deferred\":{},\"restarts\":{},\"epoch_reuses\":{},\
-              \"echoes\":{},\"forgotten\":{}}}}}",
+              \"echoes\":{},\"forgotten\":{}",
             snap.reliable.reliable_return_route_count,
             snap.reliable.end_to_end_pending_count,
             snap.reliable.end_to_end_pending_destination_count,
@@ -647,6 +647,18 @@ pub(super) fn runtime_stats_snapshot_to_json(
             snap.reliable.anti_replay.forgotten
         ),
     );
+    #[cfg(feature = "cryptography")]
+    let _ = core::fmt::Write::write_fmt(
+        &mut out,
+        format_args!(
+            ",\"plaintext_downgrades\":{},\"plaintext_refused\":{},\
+              \"sealed_sources_untracked\":{}",
+            snap.reliable.anti_replay.plaintext_downgrades,
+            snap.reliable.anti_replay.plaintext_refused,
+            snap.reliable.anti_replay.sealed_sources_untracked
+        ),
+    );
+    out.push_str("}}");
 
     out.push_str(",\"discovery\":{");
     let _ = core::fmt::Write::write_fmt(

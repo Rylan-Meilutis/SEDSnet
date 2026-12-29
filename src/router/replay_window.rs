@@ -13,10 +13,11 @@
 //! (one more window per source that ever changed epoch); frames of older
 //! epochs are new.
 //!
-//! Stale is not a drop. Frames are judged here before any authentication
-//! (a sealed frame before it is opened, a plaintext one never), so one
+//! Stale is not a drop. Plaintext frames carry no authentication, so one
 //! injected frame carrying a victim's source address can move its window: a
-//! new epoch, a sequence far ahead or a late timestamp. Were stale frames
+//! new epoch, a sequence far ahead or a late timestamp. (A build with
+//! `cryptography` lets only frames that open move the window of a source
+//! that seals, see [`RxTrust`]; this paragraph is about everything else.) Were stale frames
 //! dropped, every later genuine frame of the victim would be stale until it
 //! rebooted (a forged epoch now only moves the genuine one to the
 //! previous-epoch window, where its frames are still new). The router
@@ -87,9 +88,6 @@ struct ReplayPeer {
     epoch: u16,
     prev_epoch: u16,
     hwm: u16,
-    /// A sealed frame of this source has opened here (kept across its
-    /// restarts): its plaintext of a preferred-sealed type is refused.
-    sealed_seen: bool,
     last_ms: u64,
     /// Newest timestamp of a frame accepted in this epoch.
     max_ts: u64,
@@ -128,7 +126,6 @@ impl ReplayPeer {
             epoch: origin.epoch,
             prev_epoch,
             hwm: origin.seq,
-            sealed_seen: false,
             last_ms: now_ms,
             max_ts: ts,
             old_run_ts: 0,
@@ -170,10 +167,8 @@ impl ReplayPeer {
         prev.hwm = self.hwm;
         prev.bits = self.bits;
         let prev_epoch = self.epoch;
-        let sealed_seen = self.sealed_seen;
         *self = ReplayPeer::start(self.source, origin, ts, prev_epoch, now_ms);
         self.prev = Some(prev);
-        self.sealed_seen = sealed_seen;
     }
 }
 
@@ -219,115 +214,38 @@ fn window_forget(hwm: u16, bits: &mut [u64; WORDS], seq: u16) {
 pub(super) struct ReplayTable {
     peers: Vec<ReplayPeer>,
     pub(super) stats: crate::diagnostics::AntiReplayStats,
-    /// Checks made: a snapshot is restored only if no check followed it.
-    checks: u32,
-    /// The window state saved by the last `snapshot` (allocated at the
-    /// first sealed frame and reused): kept here rather than in the
-    /// snapshot so the receive path's stack frame does not grow by a
-    /// window for every frame.
-    saved: Option<alloc::boxed::Box<Saved>>,
+    /// Sources a sealed frame has opened from (at most `RX_REPLAY_PEERS`,
+    /// kept when their window is given to another source): only their
+    /// frames that open move their window (see `RxTrust`).
+    #[cfg(feature = "cryptography")]
+    sealed: Vec<u32>,
 }
 
-struct Saved {
-    source: u32,
-    /// The source's state, `None` when it had no window.
-    peer: Option<SavedPeer>,
-}
-
-/// A source's window state before one check (`ReplayTable::snapshot`):
-/// put back with `ReplayTable::restore` when the frame then fails
-/// authentication, so only frames that open move a window. The state itself
-/// stays in the table; this names the check it precedes.
-pub(super) struct ReplaySnapshot {
-    source: u32,
-    checks: u32,
-}
-
-struct SavedPeer {
-    epoch: u16,
-    prev_epoch: u16,
-    hwm: u16,
-    last_ms: u64,
-    max_ts: u64,
-    old_run_ts: u64,
-    bits: [u64; WORDS],
-    prev: Option<(u16, [u64; WORDS])>,
+/// How far a received application frame is to be trusted with its source's
+/// window (only a build with `cryptography` tells these apart; without it
+/// every frame is `Plain`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "cryptography"), allow(dead_code))]
+pub(super) enum RxTrust {
+    /// Plaintext from a source not known to seal, or any frame in a build
+    /// without `cryptography`: judged by its source's window.
+    Plain,
+    /// Sealed, opened here: authenticated, origin included.
+    Opened,
+    /// Sealed, and this router has no cryptography to open it (a keyless
+    /// relay): judged by the window, but a duplicate verdict is confirmed
+    /// by the frame's sealed bytes, so a frame played ahead under the next
+    /// origin cannot make the genuine one a copy.
+    Unverified,
+    /// Must not move any window: plaintext from a source that seals, or of
+    /// a type that must be sealed, and sealed frames that do not open here.
+    /// Judged by packet ID alone.
+    Untrusted,
 }
 
 impl ReplayTable {
-    /// The state of `source`'s window before the next check.
-    pub(super) fn snapshot(&mut self, source: u32) -> ReplaySnapshot {
-        let peer = self
-            .peers
-            .iter()
-            .find(|p| p.source == source)
-            .map(|p| SavedPeer {
-                epoch: p.epoch,
-                prev_epoch: p.prev_epoch,
-                hwm: p.hwm,
-                last_ms: p.last_ms,
-                max_ts: p.max_ts,
-                old_run_ts: p.old_run_ts,
-                bits: p.bits,
-                prev: p.prev.as_deref().map(|w| (w.hwm, w.bits)),
-            });
-        match self.saved.as_deref_mut() {
-            Some(saved) => {
-                saved.source = source;
-                saved.peer = peer;
-            }
-            None => self.saved = Some(alloc::boxed::Box::new(Saved { source, peer })),
-        }
-        ReplaySnapshot {
-            source,
-            checks: self.checks.wrapping_add(1),
-        }
-    }
-
-    /// Undo the one check made after `snap` (a frame that failed to open):
-    /// the source's window as it was, or no window if it had none. Nothing
-    /// is undone if another check came in between (its frame would lose its
-    /// mark); an idle source's window forgotten to make room stays forgotten.
-    pub(super) fn restore(&mut self, snap: ReplaySnapshot) {
-        if self.checks != snap.checks {
-            return;
-        }
-        let Some(saved) = self.saved.as_deref() else {
-            return;
-        };
-        if saved.source != snap.source {
-            return;
-        }
-        let Some(at) = self.peers.iter().position(|p| p.source == snap.source) else {
-            return;
-        };
-        let Some(saved) = saved.peer.as_ref() else {
-            self.peers.swap_remove(at);
-            self.stats.sources = self.peers.len();
-            return;
-        };
-        let peer = &mut self.peers[at];
-        peer.epoch = saved.epoch;
-        peer.prev_epoch = saved.prev_epoch;
-        peer.hwm = saved.hwm;
-        peer.last_ms = saved.last_ms;
-        peer.max_ts = saved.max_ts;
-        peer.old_run_ts = saved.old_run_ts;
-        peer.bits = saved.bits;
-        match (saved.prev, peer.prev.as_deref_mut()) {
-            (Some((hwm, bits)), Some(prev)) => {
-                prev.hwm = hwm;
-                prev.bits = bits;
-            }
-            (None, _) => peer.prev = None,
-            // A first epoch change allocates the window it restores into.
-            (Some(_), None) => {}
-        }
-    }
-
     #[inline(never)]
     pub(super) fn check(&mut self, remote: RemoteOrigin, now_ms: u64) -> ReplayVerdict {
-        self.checks = self.checks.wrapping_add(1);
         let verdict = self.check_inner(remote, now_ms);
         match verdict {
             ReplayVerdict::New => {}
@@ -362,10 +280,8 @@ impl ReplayTable {
                 // copy: it restarted with the same epoch.
                 let old_run_ts = peer.max_ts;
                 let prev = peer.prev.take();
-                let sealed_seen = peer.sealed_seen;
                 *peer = ReplayPeer::start(source, origin, ts, peer.prev_epoch, now_ms);
                 peer.prev = prev;
-                peer.sealed_seen = sealed_seen;
                 peer.old_run_ts = old_run_ts;
                 self.stats.restarts += 1;
                 self.stats.epoch_reuses += 1;
@@ -429,19 +345,57 @@ impl ReplayTable {
             })
     }
 
-    /// Note that a sealed frame from `source` opened here.
+    /// Whether `remote` would restart its source's window (a new epoch, or
+    /// the same epoch with a newer timestamp than any frame accepted): the
+    /// caller confirms such a frame by packet ID first, so a recorded frame
+    /// of an earlier run is not new again. Changes nothing.
+    #[cfg(feature = "cryptography")]
+    pub(super) fn would_restart(&self, remote: RemoteOrigin) -> bool {
+        let Some(peer) = self.peers.iter().find(|p| p.source == remote.source) else {
+            return false;
+        };
+        let (epoch, seq, ts) = (remote.origin.epoch, remote.origin.seq, remote.timestamp_ms);
+        if epoch == peer.epoch {
+            if (peer.old_run_ts != 0 && ts <= peer.old_run_ts) || ts <= peer.max_ts {
+                return false;
+            }
+            if (seq.wrapping_sub(peer.hwm) as i16) > 0 {
+                return false;
+            }
+            let behind = usize::from(block(peer.hwm).wrapping_sub(block(seq)) & 0x3FF);
+            let (word, bit) = ReplayPeer::slot(seq);
+            return behind >= WORDS || peer.bits[word] & bit != 0;
+        }
+        epoch != peer.prev_epoch
+    }
+
+    /// Note that a sealed frame from `source` opened here (before its
+    /// window is checked). The first one starts the source's window again:
+    /// what unauthenticated frames marked before is not kept, and from now
+    /// on only its frames that open move it. When `RX_REPLAY_PEERS` sealing
+    /// sources are already known, the source is not tracked as sealing
+    /// (counted in `sealed_sources_untracked`).
+    #[cfg(feature = "cryptography")]
     pub(super) fn note_sealed(&mut self, source: u32) {
-        if let Some(peer) = self.peers.iter_mut().find(|p| p.source == source) {
-            peer.sealed_seen = true;
+        if self.sealed.contains(&source) {
+            return;
+        }
+        if self.sealed.len() >= crate::config::RX_REPLAY_PEERS {
+            self.stats.sealed_sources_untracked += 1;
+            return;
+        }
+        self.sealed.reserve_exact(1);
+        self.sealed.push(source);
+        if let Some(at) = self.peers.iter().position(|p| p.source == source) {
+            self.peers.swap_remove(at);
+            self.stats.sources = self.peers.len();
         }
     }
 
-    /// Whether a sealed frame from `source` has opened here (while it has a
-    /// window).
+    /// Whether a sealed frame from `source` has opened here.
+    #[cfg(feature = "cryptography")]
     pub(super) fn sealed_seen(&self, source: u32) -> bool {
-        self.peers
-            .iter()
-            .any(|p| p.source == source && p.sealed_seen)
+        self.sealed.contains(&source)
     }
 
     /// Un-mark a frame whose local handling failed, so its re-send is

@@ -33,6 +33,15 @@ impl Router {
         {
             return Ok(false);
         }
+        // Frames that must not move a window here unauthenticated (sealed
+        // frames, refused plaintext, plaintext from a source that seals; see
+        // `RxTrust`) take the general path. Only a build with `cryptography`
+        // tells them apart.
+        #[cfg(feature = "cryptography")]
+        if wire_format::frame_is_sealed(bytes.as_ref()) || self.plaintext_refused(frame.envelope.ty)
+        {
+            return Ok(false);
+        }
         #[cfg(all(test, feature = "std"))]
         plain_transit_test_switch::note_taken(0);
         let env = &frame.envelope;
@@ -46,6 +55,10 @@ impl Router {
             self.timesync_note_rx_epoch(env.time_epoch, env.timestamp_ms);
         };
         let mut st = self.state.lock();
+        #[cfg(feature = "cryptography")]
+        if remote.is_some_and(|r| st.rx_replay.sealed_seen(r.source)) {
+            return Ok(false);
+        }
         let side_ref = Self::side_ref(&st, src)?;
         if !side_ref.opts.ingress_enabled {
             return Err(TelemetryError::HandlerError(
@@ -147,6 +160,8 @@ impl Router {
         item: &RouterRxItem,
         called_from_queue: bool,
         admission: Option<&ReliableLocalAdmissionGuard<'_>>,
+        // The packet a sealed frame opened to while its trust was judged.
+        #[cfg(feature = "cryptography")] opened: Option<Packet>,
     ) -> TelemetryResult<()> {
         match &item.data {
             RouterItem::Packet(pkt) => {
@@ -212,6 +227,9 @@ impl Router {
                 }
 
                 self.note_heard_sender(pkt.sender(), item.src);
+                // A decoded packet from another router is plaintext: refused
+                // here as a packed frame is (see the packed branch below).
+                let refused = item.src.is_some() && self.plaintext_refused(pkt.data_type());
                 let eps = crate::endpoint_list::EndpointList::sorted_unique(
                     pkt.endpoints().iter().copied(),
                 );
@@ -228,10 +246,11 @@ impl Router {
                     !(targets_local && had_local_handler && pkt.wire_target_senders().len() == 1)
                         && self.should_route_remote(&item.data, item.src)?;
 
-                let has_packed_local = eps
-                    .iter()
-                    .copied()
-                    .any(|ep| self.endpoint_has_packed_handler(ep));
+                let has_packed_local = !refused
+                    && eps
+                        .iter()
+                        .copied()
+                        .any(|ep| self.endpoint_has_packed_handler(ep));
                 let bytes_opt = if has_packed_local {
                     Some(wire_format::pack_packet(pkt))
                 } else {
@@ -239,7 +258,18 @@ impl Router {
                 };
 
                 let mut local_delivery_error = None;
-                if targets_local {
+                if refused && had_local_delivery {
+                    #[cfg(feature = "cryptography")]
+                    {
+                        self.state.lock().rx_replay.stats.plaintext_refused += 1;
+                    }
+                    local_delivery_error = Some(TelemetryError::PermissionDenied);
+                }
+                #[cfg(feature = "cryptography")]
+                if item.src.is_some() && !refused && targets_local && had_local_handler {
+                    self.note_plaintext_delivery(pkt.data_type(), sender_address_u32(pkt.sender()));
+                }
+                if targets_local && !refused {
                     for dest in eps.iter().copied() {
                         for h in self.cfg.handlers().iter().filter(|h| h.endpoint == dest) {
                             let result = match (&h.handler, &bytes_opt) {
@@ -422,21 +452,25 @@ impl Router {
                 // build with `cryptography`; without it all of this folds away.
                 let sealed =
                     cfg!(feature = "cryptography") && wire_format::frame_is_sealed(bytes.as_ref());
-                if !sealed
-                    && self.plaintext_refused(env.ty, env.source_address)
+                // Refused plaintext reaches no local handler and is not
+                // receipted; it is still relayed as it came.
+                let refused = !sealed && self.plaintext_refused(env.ty);
+                // A sealed frame is opened before any local handler sees it,
+                // a packed one too: one that does not open is delivered to
+                // none.
+                let any_packet_needed = !refused
                     && env.endpoints.iter().copied().any(|ep| {
-                        self.endpoint_has_packet_handler(ep) || self.endpoint_has_packed_handler(ep)
-                    })
-                {
-                    return Err(TelemetryError::PermissionDenied);
-                }
-                let any_packet_needed = env
-                    .endpoints
-                    .iter()
-                    .copied()
-                    .any(|ep| self.endpoint_has_packet_handler(ep));
+                        self.endpoint_has_packet_handler(ep)
+                            || (sealed && self.endpoint_has_packed_handler(ep))
+                    });
 
                 let mut pkt_opt = if any_packet_needed {
+                    #[cfg(feature = "cryptography")]
+                    let pkt = match opened {
+                        Some(pkt) => pkt,
+                        None => self.unpack_packet_for_role(bytes.as_ref())?,
+                    };
+                    #[cfg(not(feature = "cryptography"))]
                     let pkt = self.unpack_packet_for_role(bytes.as_ref())?;
                     pkt.validate()?;
                     Some(pkt)
@@ -463,7 +497,18 @@ impl Router {
                         && self.should_route_remote(&item.data, item.src)?;
 
                 let mut local_delivery_error = None;
-                if targets_local {
+                if refused && had_local_delivery {
+                    #[cfg(feature = "cryptography")]
+                    {
+                        self.state.lock().rx_replay.stats.plaintext_refused += 1;
+                    }
+                    local_delivery_error = Some(TelemetryError::PermissionDenied);
+                }
+                #[cfg(feature = "cryptography")]
+                if !sealed && !refused && targets_local && had_local_handler {
+                    self.note_plaintext_delivery(env.ty, env.source_address);
+                }
+                if targets_local && !refused {
                     for dest in eps.iter().copied() {
                         for h in self.cfg.handlers().iter().filter(|h| h.endpoint == dest) {
                             let result = match &h.handler {
@@ -509,12 +554,6 @@ impl Router {
                 if let Some(guard) = admission {
                     guard.begin_commit(local_delivery_error.is_none())?;
                 }
-                // Opened, so authenticated: plaintext from this source is a
-                // downgrade from now on (see `plaintext_refused`).
-                if sealed && pkt_opt.is_some() {
-                    self.state.lock().rx_replay.note_sealed(env.source_address);
-                }
-
                 if item.src.is_some()
                     && had_local_delivery
                     && local_delivery_error.is_none()

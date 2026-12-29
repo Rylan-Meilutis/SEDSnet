@@ -356,8 +356,9 @@ fn preferred_e2e_fanout_reaches_three_boards_with_same_endpoint_and_rejects_mods
     refresh_crc32(&mut header_tampered);
     let _ = board_a.rx_packed(&header_tampered);
     assert_eq!(seen_a.lock().unwrap().len(), 1);
-    // With a fresh origin it reaches authentication, which rejects it (the
-    // origin is authenticated data too).
+    // With a fresh origin it does not open either (the origin is
+    // authenticated data too): it moves no window, and as a copy (by its
+    // sealed section) of a frame that did not open it is dropped.
     let fresh = |frame: &[u8]| {
         let origin = crate::wire_format::peek_routing_frame_info(frame)
             .unwrap()
@@ -373,7 +374,8 @@ fn preferred_e2e_fanout_reaches_three_boards_with_same_endpoint_and_rejects_mods
         .unwrap()
         .unwrap()
     };
-    assert!(board_a.rx_packed(&fresh(&header_tampered)).is_err());
+    let _ = board_a.rx_packed(&fresh(&header_tampered));
+    assert_eq!(seen_a.lock().unwrap().len(), 1);
 
     let mut payload_tampered = wire;
     let data_len = payload_tampered.len() - 4;
@@ -381,7 +383,8 @@ fn preferred_e2e_fanout_reaches_three_boards_with_same_endpoint_and_rejects_mods
     refresh_crc32(&mut payload_tampered);
     let _ = board_b.rx_packed(&payload_tampered);
     assert_eq!(seen_b.lock().unwrap().len(), 1);
-    assert!(board_b.rx_packed(&fresh(&payload_tampered)).is_err());
+    let _ = board_b.rx_packed(&fresh(&payload_tampered));
+    assert_eq!(seen_b.lock().unwrap().len(), 1);
 
     let _ = remove_data_type(ty);
     crate::crypto::clear_c_cryptography_provider();

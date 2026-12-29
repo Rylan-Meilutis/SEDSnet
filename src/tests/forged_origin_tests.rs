@@ -225,11 +225,16 @@ fn victim_still_heard(name: &str, sealed: bool, forged: &impl Fn(&Heard) -> Vec<
         sink.rx(&frame);
     }
     if sealed {
-        assert_eq!(
-            sink.delivered(liveness, 999),
-            0,
-            "{name}: forgery delivered"
-        );
+        // Plaintext claiming a source that seals is delivered (authenticate
+        // and alarm, never drop), and every such delivery is counted.
+        let delivered = sink.delivered(liveness, 999) as u64;
+        let counted = sink
+            .router
+            .export_runtime_stats()
+            .reliable
+            .anti_replay
+            .plaintext_downgrades;
+        assert_eq!(delivered, counted, "{name}: a downgrade went uncounted");
     }
     now.fetch_add(10, Ordering::SeqCst);
     let command = victim.send(urgent, 7);

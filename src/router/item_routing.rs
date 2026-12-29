@@ -193,29 +193,90 @@ impl Router {
         }
     }
 
-    /// Whether a plaintext frame of `ty` from `source` is refused for local
-    /// consumption: always for `RequireOn` types and under `ForceAll`; under
-    /// `Preferred`, a `PreferOn` type from a source this router has opened a
-    /// sealed frame from (a downgrade: that source has the key). A router
-    /// that should take plaintext `PreferOn` frames from such a source runs
-    /// `RequiredOnly`.
-    pub(super) fn plaintext_refused(&self, ty: DataType, source: u32) -> bool {
-        // A build without `cryptography` cannot open sealed frames: it takes
-        // plaintext of every type, and this check costs nothing there.
+    /// Whether a plaintext frame of `ty` is refused for local consumption
+    /// (still relayed): `RequireOn` types, and every type under `ForceAll`.
+    /// Never in a build without `cryptography`, which cannot open sealed
+    /// frames and takes plaintext of every type (see `Router::new`'s
+    /// start-up warning); the check costs nothing there.
+    // Without `cryptography` this is `false`, folded at every call site.
+    #[cfg_attr(not(feature = "cryptography"), inline(always))]
+    pub(super) fn plaintext_refused(&self, ty: DataType) -> bool {
         if !cfg!(feature = "cryptography") || is_internal_control_type(ty) {
             return false;
         }
-        let mode = self.cfg.e2e_encryption();
-        if mode == RouterE2eEncryptionMode::ForceAll {
-            return true;
-        }
-        match message_e2e_encryption_policy(ty) {
-            E2eEncryptionPolicy::RequireOn => true,
-            E2eEncryptionPolicy::PreferOn => {
-                mode == RouterE2eEncryptionMode::Preferred
-                    && self.state.lock().rx_replay.sealed_seen(source)
+        self.cfg.e2e_encryption() == RouterE2eEncryptionMode::ForceAll
+            || message_e2e_encryption_policy(ty) == E2eEncryptionPolicy::RequireOn
+    }
+
+    /// How far a received application frame is trusted with its source's
+    /// window (see `RxTrust`). A sealed frame is opened here unless
+    /// `known_opened` (its packet ID was taken, which opens it).
+    #[cfg(feature = "cryptography")]
+    pub(super) fn rx_trust(
+        &self,
+        data: &RouterItem,
+        known_opened: bool,
+    ) -> super::replay_window::RxTrust {
+        self.rx_trust_opening(data, known_opened).0
+    }
+
+    /// [`Self::rx_trust`], also returning the packet a sealed frame opened
+    /// to when it was opened here (the receive path hands it on, so a frame
+    /// is not opened twice).
+    #[cfg(feature = "cryptography")]
+    pub(super) fn rx_trust_opening(
+        &self,
+        data: &RouterItem,
+        known_opened: bool,
+    ) -> (super::replay_window::RxTrust, Option<Packet>) {
+        use super::replay_window::RxTrust;
+        let (ty, source) = match data {
+            RouterItem::Packet(pkt) => (pkt.data_type(), sender_address_u32(pkt.sender())),
+            RouterItem::Packed(bytes) => {
+                if wire_format::frame_is_sealed(bytes.as_ref()) {
+                    if !self.e2e_crypto_supported() {
+                        return (RxTrust::Unverified, None);
+                    }
+                    if known_opened {
+                        return (RxTrust::Opened, None);
+                    }
+                    return match self.unpack_packet_for_role(bytes.as_ref()) {
+                        Ok(pkt) => (RxTrust::Opened, Some(pkt)),
+                        Err(_) => (RxTrust::Untrusted, None),
+                    };
+                }
+                match wire_format::peek_routing_envelope_unchecked(bytes.as_ref()) {
+                    Ok(env) => (env.ty, env.source_address),
+                    Err(_) => return (RxTrust::Plain, None),
+                }
             }
-            E2eEncryptionPolicy::PreferOff => false,
+        };
+        let trust = if is_internal_control_type(ty) {
+            RxTrust::Plain
+        } else if self.plaintext_refused(ty) || self.state.lock().rx_replay.sealed_seen(source) {
+            RxTrust::Untrusted
+        } else {
+            RxTrust::Plain
+        };
+        (trust, None)
+    }
+
+    /// A plaintext frame of `ty` from `source` delivered although `source`
+    /// seals (a preferred-sealed type under `Preferred`): counted as a
+    /// downgrade, the alarm an application can read in
+    /// `AntiReplayStats::plaintext_downgrades`. Authenticate and alarm,
+    /// never drop.
+    #[cfg(feature = "cryptography")]
+    pub(super) fn note_plaintext_delivery(&self, ty: DataType, source: u32) {
+        if is_internal_control_type(ty)
+            || self.cfg.e2e_encryption() != RouterE2eEncryptionMode::Preferred
+            || message_e2e_encryption_policy(ty) != E2eEncryptionPolicy::PreferOn
+        {
+            return;
+        }
+        let mut st = self.state.lock();
+        if st.rx_replay.sealed_seen(source) {
+            st.rx_replay.stats.plaintext_downgrades += 1;
         }
     }
 

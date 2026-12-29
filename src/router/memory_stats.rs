@@ -328,6 +328,12 @@ impl Router {
                 match wire_format::packet_id_from_wire_unchecked(bytes.as_ref()) {
                     Ok(id) => id,
                     Err(_e) => {
+                        // A sealed frame this router cannot open: its sealed
+                        // section, the same for every hop encoding.
+                        #[cfg(feature = "cryptography")]
+                        if let Some(id) = wire_format::sealed_payload_id(bytes.as_ref()) {
+                            return id;
+                        }
                         // Fallback: if bytes are malformed,
                         // hash raw bytes so we can still dedupe identical network duplicates.
                         let h: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -378,7 +384,11 @@ impl Router {
     /// Returns true if this item was seen recently (and should be skipped).
     pub(super) fn is_duplicate_pkt(&self, item: &RouterItem) -> TelemetryResult<bool> {
         let origin = self.item_remote_origin(item);
-        Ok(self.rx_dedupe_with_origin(item, origin, None)? != ReplayVerdict::New)
+        #[cfg(feature = "cryptography")]
+        let trust = self.rx_trust(item, false);
+        #[cfg(not(feature = "cryptography"))]
+        let trust = super::replay_window::RxTrust::Plain;
+        Ok(self.rx_dedupe_with_origin(item, origin, trust)? != ReplayVerdict::New)
     }
 
     /// `is_duplicate_pkt` for a frame this router is originating. A frame
@@ -400,7 +410,10 @@ impl Router {
         if own {
             return Ok(false);
         }
-        Ok(self.rx_dedupe_with_origin(item, None, None)? != ReplayVerdict::New)
+        Ok(
+            self.rx_dedupe_with_origin(item, None, super::replay_window::RxTrust::Plain)?
+                != ReplayVerdict::New,
+        )
     }
 
     /// `remote`: the item's source address, origin and timestamp
@@ -418,14 +431,19 @@ impl Router {
     /// frame's own (epoch, sequence) is marked, never drop one for being
     /// behind it.
     ///
-    /// `snapshot`: filled with the source's window as it was before the
-    /// check, for `ReplayTable::restore` if the frame then fails to open.
+    /// `trust` (see `RxTrust`; always `Plain` in a build without
+    /// `cryptography`): an `Untrusted` frame is judged by packet ID alone and
+    /// moves no window; the first frame that opens from a source starts its
+    /// window again (`ReplayTable::note_sealed`); a frame that would restart
+    /// its source's window is first confirmed by packet ID; an `Unverified`
+    /// duplicate is confirmed by its sealed section.
     pub(super) fn rx_dedupe_with_origin(
         &self,
         item: &RouterItem,
         remote: Option<RemoteOrigin>,
-        snapshot: Option<&mut Option<super::replay_window::ReplaySnapshot>>,
+        trust: super::replay_window::RxTrust,
     ) -> TelemetryResult<ReplayVerdict> {
+        use super::replay_window::RxTrust;
         let verdict = |duplicate: bool| {
             if duplicate {
                 ReplayVerdict::Duplicate
@@ -436,7 +454,13 @@ impl Router {
         let reliable_ty = Self::item_data_type(item)
             .ok()
             .filter(|ty| is_reliable_type(*ty) && !is_internal_control_type(*ty));
-        if let Some(remote) = remote {
+        // Only a build with `cryptography` tells frames apart by trust.
+        let trust = if cfg!(feature = "cryptography") {
+            trust
+        } else {
+            RxTrust::Plain
+        };
+        if let Some(remote) = remote.filter(|_| trust != RxTrust::Untrusted) {
             let now = self.clock.now_ms();
             let mut st = self.state.lock();
             if remote.source == st.own_source {
@@ -447,14 +471,57 @@ impl Router {
                     return Ok(ReplayVerdict::Duplicate);
                 }
             } else {
-                if let Some(snapshot) = snapshot {
-                    *snapshot = Some(st.rx_replay.snapshot(remote.source));
+                #[cfg(feature = "cryptography")]
+                if trust == RxTrust::Opened {
+                    st.rx_replay.note_sealed(remote.source);
+                }
+                // A frame that would start its source's window again (a new
+                // epoch, or a restart with the same one) may be a recorded
+                // frame of an earlier run: confirmed by packet ID first.
+                #[cfg(feature = "cryptography")]
+                if st.rx_replay.would_restart(remote) {
+                    let id = Self::get_hash(item);
+                    if Self::delivered_id_locked(&st, id, now, reliable_ty.is_some()) {
+                        st.rx_replay.stats.duplicates += 1;
+                        return Ok(ReplayVerdict::Duplicate);
+                    }
                 }
                 match st.rx_replay.check(remote, now) {
                     ReplayVerdict::New => {
-                        // Reliable receipts look delivered IDs up here.
+                        // Reliable receipts look delivered IDs up here, and so
+                        // does the restart check above (over the senders'
+                        // re-send window too).
                         if reliable_ty.is_some() {
-                            st.push_recent_rx(Self::get_hash(item))?;
+                            let id = Self::get_hash(item);
+                            st.push_recent_rx(id)?;
+                            #[cfg(feature = "cryptography")]
+                            Self::remember_e2e_rx_locked(&mut st, id, now);
+                        }
+                        // A keyless relay remembers what it forwarded by its
+                        // sealed section, to confirm a later duplicate.
+                        #[cfg(feature = "cryptography")]
+                        if trust == RxTrust::Unverified
+                            && let RouterItem::Packed(bytes) = item
+                            && let Some(id) = wire_format::sealed_payload_id(bytes.as_ref())
+                        {
+                            st.push_recent_rx(id)?;
+                        }
+                        return Ok(ReplayVerdict::New);
+                    }
+                    // A copy by origin, unless this router could not open it:
+                    // then the copy must also have the same sealed section
+                    // (a frame played ahead with the next origin does not).
+                    #[cfg(feature = "cryptography")]
+                    ReplayVerdict::Duplicate
+                        if trust == RxTrust::Unverified
+                            && matches!(item, RouterItem::Packed(bytes)
+                                if wire_format::sealed_payload_id(bytes.as_ref())
+                                    .is_some_and(|id| !st.recent_rx.contains_id(id))) =>
+                    {
+                        if let RouterItem::Packed(bytes) = item
+                            && let Some(id) = wire_format::sealed_payload_id(bytes.as_ref())
+                        {
+                            st.push_recent_rx(id)?;
                         }
                         return Ok(ReplayVerdict::New);
                     }
@@ -507,6 +574,32 @@ impl Router {
             }
         }
         Ok(verdict(duplicate))
+    }
+
+    /// Whether `id` was delivered recently (the caches `is_duplicate_packet_id`
+    /// reads; `windowed`: also the senders' re-send window). Changes nothing.
+    #[cfg(feature = "cryptography")]
+    fn delivered_id_locked(st: &RouterInner, id: u64, now: u64, windowed: bool) -> bool {
+        let window = Self::e2e_rx_window_ms();
+        st.recent_rx.contains_id(id)
+            || st
+                .reliable_return_routes
+                .get(&id)
+                .is_some_and(|route| route.delivery_completed)
+            || (windowed
+                && st
+                    .e2e_rx_seen
+                    .iter()
+                    .any(|(seen, at)| *seen == id && now.saturating_sub(*at) <= window))
+    }
+
+    /// Remember a reliable frame's ID over the senders' re-send window.
+    #[cfg(feature = "cryptography")]
+    fn remember_e2e_rx_locked(st: &mut RouterInner, id: u64, now: u64) {
+        if st.e2e_rx_seen.len() >= crate::config::E2E_RX_SEEN_SLOTS {
+            st.e2e_rx_seen.pop_front();
+        }
+        st.e2e_rx_seen.push_back((id, now));
     }
 
     pub(super) fn is_duplicate_packet_id(&self, id: u64) -> TelemetryResult<bool> {

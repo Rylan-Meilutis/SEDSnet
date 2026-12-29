@@ -535,6 +535,8 @@ mod forged_origin_tests;
 mod plaintext_pin_tests;
 #[cfg(test)]
 mod reliable_tests;
+#[cfg(test)]
+mod sealed_source_trust_tests;
 
 #[cfg(all(test, feature = "fec"))]
 mod fec_tests;

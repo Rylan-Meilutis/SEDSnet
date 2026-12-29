@@ -101,6 +101,24 @@ pub(crate) fn packet_id_from_wire_unchecked(buf: &[u8]) -> Result<u64, Telemetry
     packet_id_from_data(admitted_data(buf)?)
 }
 
+/// An ID for a sealed frame taken without opening it: a hash of its sealed
+/// section (key id, nonce, tag and ciphertext). The same for every hop
+/// encoding of one seal (the reliable header is not part of it), and not
+/// known to anyone before the frame is sent (the tag needs the key). `None`
+/// for a frame that is not sealed.
+#[cfg(feature = "cryptography")]
+pub(crate) fn sealed_payload_id(buf: &[u8]) -> Option<u64> {
+    let data = admitted_data(buf).ok()?;
+    let (_, header) = routing_parts(data).ok()?;
+    if header.flags & FLAG_E2E_ENCRYPTED_PAYLOAD == 0 {
+        return None;
+    }
+    Some(crate::packet::hash_bytes_u64(
+        0x5EA1_ED00_0000_0001,
+        &data[header.payload_off..],
+    ))
+}
+
 fn packet_id_from_data(data: &[u8]) -> Result<u64, TelemetryError> {
     // Reuse the validated borrowed envelope. Computing an ID must not build
     // owned endpoint/target arrays merely to hash or inspect their contents.

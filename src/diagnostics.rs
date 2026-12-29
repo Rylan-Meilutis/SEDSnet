@@ -206,6 +206,20 @@ pub struct AntiReplayStats {
     pub echoes: u64,
     /// Idle sources whose window was given to a new source.
     pub forgotten: u64,
+    /// Plaintext frames of a preferred-sealed type from a source a sealed
+    /// frame has opened from: delivered (unauthenticated), counted here as
+    /// the alarm. An application that must not act on them checks this.
+    #[cfg(feature = "cryptography")]
+    pub plaintext_downgrades: u64,
+    /// Plaintext frames of a sealed-only type (or any type under
+    /// `ForceAll`) not delivered to a local handler (still relayed).
+    #[cfg(feature = "cryptography")]
+    pub plaintext_refused: u64,
+    /// Sources seen sealing after `RX_REPLAY_PEERS` others already were:
+    /// not tracked as sealing, so their plaintext is not counted as a
+    /// downgrade and moves their window.
+    #[cfg(feature = "cryptography")]
+    pub sealed_sources_untracked: u64,
 }
 
 /// Reliable deliveries given up after the last retry, by path and mode. An

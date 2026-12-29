@@ -56,11 +56,11 @@ fn absorb(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
-fn keystream(key: u32, nonce: &[u8], i: usize) -> u8 {
+pub(crate) fn keystream(key: u32, nonce: &[u8], i: usize) -> u8 {
     (mix(absorb(u64::from(key), nonce) ^ i as u64) >> 24) as u8
 }
 
-fn tag(key: u32, nonce: &[u8], aad: &[u8], ct: &[u8]) -> [u8; 16] {
+pub(crate) fn tag(key: u32, nonce: &[u8], aad: &[u8], ct: &[u8]) -> [u8; 16] {
     let h = absorb(absorb(absorb(u64::from(key) ^ 0x7A67, nonce), aad), ct);
     let mut out = [0u8; 16];
     out[..8].copy_from_slice(&h.to_le_bytes());
@@ -163,7 +163,7 @@ fn seal_count(key: u32) -> usize {
 }
 
 /// Test types sealed when the router prefers it, one per reliability mode.
-fn sealed_type(mode: ReliableMode) -> (DataType, DataEndpoint) {
+pub(crate) fn sealed_type(mode: ReliableMode) -> (DataType, DataEndpoint) {
     crate::tests::ensure_common_test_schema();
     let ep = DataEndpoint::try_named("E2E_HOP_EP")
         .unwrap_or_else(|| crate::config::register_endpoint("E2E_HOP_EP", false).unwrap());
@@ -396,7 +396,7 @@ pub(crate) fn endpoint_cfg(name: &str, ep: DataEndpoint, hits: &Hits) -> RouterC
     .with_e2e_key_id(ORIGIN_KEY)
 }
 
-fn origin_cfg(name: &str) -> RouterConfig {
+pub(crate) fn origin_cfg(name: &str) -> RouterConfig {
     RouterConfig::default()
         .with_sender(name)
         .with_e2e_encryption(RouterE2eEncryptionMode::Preferred)
@@ -404,7 +404,7 @@ fn origin_cfg(name: &str) -> RouterConfig {
 }
 
 /// A transit router: no handler for the stream; `keyed` relays could seal.
-fn relay_cfg(name: &str, keyed: bool) -> RouterConfig {
+pub(crate) fn relay_cfg(name: &str, keyed: bool) -> RouterConfig {
     let cfg = RouterConfig::default().with_sender(name);
     if keyed {
         cfg.with_e2e_encryption(RouterE2eEncryptionMode::Preferred)
@@ -730,7 +730,13 @@ fn a_sealed_frame_that_fails_to_open_moves_no_window() {
         let bad = wire_format::with_reliable_origin(&first, forged)
             .unwrap()
             .unwrap();
-        assert!(rx(&bad).is_err(), "a forged sealed frame opened");
+        // Refused, or a copy (by its sealed section) of one refused before.
+        let _ = rx(&bad);
+        assert_eq!(
+            hits.lock().unwrap().len(),
+            1,
+            "a forged sealed frame opened"
+        );
     }
     let stats = net.nodes[end].export_runtime_stats().reliable.anti_replay;
     let second = send(2);
@@ -800,7 +806,12 @@ fn a_tampered_copy_of_a_sealed_frame_arriving_first_does_not_mark_it_seen() {
                 .and_then(|()| end.process_all_queues())
         };
         assert!(rx(&tampered).is_err(), "{mode:?}: tampered frame opened");
-        assert!(rx(&tampered).is_err(), "{mode:?}: tampered frame opened");
+        // A copy of a frame that did not open is dropped as such.
+        let _ = rx(&tampered);
+        assert!(
+            hits.lock().unwrap().is_empty(),
+            "{mode:?}: tampered frame opened"
+        );
         rx(&genuine).unwrap();
         assert_eq!(
             hits.lock().unwrap().len(),
@@ -816,7 +827,7 @@ fn a_tampered_copy_of_a_sealed_frame_arriving_first_does_not_mark_it_seen() {
 // Plaintext where a sealed frame is due.
 // ---------------------------------------------------------------------------
 
-fn required_type() -> (DataType, DataEndpoint) {
+pub(crate) fn required_type() -> (DataType, DataEndpoint) {
     let (_, ep) = sealed_type(ReliableMode::None);
     let ty = DataType(3_924);
     if DataType::try_named("E2E_HOP_REQUIRED").is_none() {
@@ -879,7 +890,7 @@ fn plaintext_of_a_sealed_only_type_is_never_consumed() {
 }
 
 #[test]
-fn plaintext_from_a_source_that_sealed_before_is_a_refused_downgrade() {
+fn plaintext_from_a_source_that_sealed_before_is_a_counted_downgrade() {
     let _guard = recorder_guard();
     let (ty, ep) = sealed_type(ReliableMode::None);
     let hits: Hits = Arc::new(Mutex::new(Vec::new()));
@@ -922,18 +933,27 @@ fn plaintext_from_a_source_that_sealed_before_is_a_refused_downgrade() {
     forged[n..].copy_from_slice(&crc.to_le_bytes());
     assert!(rx(&forged).is_err());
     rx(&plaintext(ty, ep, "E2E_DG_SEALER", 40, 3)).unwrap();
-    // The sealer's frame opens; plaintext claiming the sealer is refused.
+    let downgrades = |r: &Router| {
+        r.export_runtime_stats()
+            .reliable
+            .anti_replay
+            .plaintext_downgrades
+    };
+    assert_eq!(downgrades(&end), 0);
+    // The sealer's frame opens; plaintext claiming the sealer is then a
+    // downgrade: delivered (authenticate and alarm, never drop) and counted.
     rx(&sealed).unwrap();
-    assert!(rx(&plaintext(ty, ep, "E2E_DG_SEALER", 50, 4)).is_err());
+    rx(&plaintext(ty, ep, "E2E_DG_SEALER", 50, 4)).unwrap();
     assert_eq!(
         hits.lock()
             .unwrap()
             .iter()
             .map(|p| p[0])
             .collect::<Vec<_>>(),
-        [2, 3, 1]
+        [2, 3, 1, 4]
     );
-    // A router that takes such plaintext runs RequiredOnly.
+    assert_eq!(downgrades(&end), 1);
+    // A router that takes such plaintext as ordinary runs RequiredOnly.
     let lax_hits: Hits = Arc::new(Mutex::new(Vec::new()));
     let lax = Router::new_with_clock(
         endpoint_cfg("E2E_DG_LAX", ep, &lax_hits)
@@ -946,4 +966,5 @@ fn plaintext_from_a_source_that_sealed_before_is_a_refused_downgrade() {
         .unwrap();
     lax.process_all_queues().unwrap();
     assert_eq!(lax_hits.lock().unwrap().len(), 2);
+    assert_eq!(downgrades(&lax), 0);
 }
