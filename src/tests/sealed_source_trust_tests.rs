@@ -1021,3 +1021,55 @@ fn a_first_frame_after_a_reboot_matching_an_earlier_one_is_delivered() {
         "the rebooted source's frame was taken for a copy"
     );
 }
+
+#[test]
+fn a_sealing_source_forgotten_to_make_room_does_not_reopen_its_earlier_frames() {
+    // The source falls silent, forged plaintext from new sources takes
+    // every window, and the source is heard again: its window starts again,
+    // but its frames from before are judged by packet ID (reliable frames
+    // are kept there over the senders' re-send window), so still copies.
+    let _guard = recorder_guard();
+    let (ty, _) = sealed_type(ReliableMode::Unordered);
+    let open = open_type();
+    let hits = hits();
+    let now = Arc::new(AtomicU64::new(1_000));
+    let clock = now.clone();
+    let (_, ep) = sealed_type(ReliableMode::None);
+    let end = End::with(
+        endpoint_cfg("TRUST_N1E_END", ep, &hits),
+        Box::new(move || clock.load(Ordering::SeqCst)),
+    );
+    let stamp = Arc::new(AtomicU64::new(100));
+    let source_clock = stamp.clone();
+    let (origin, wire) = sealer_with_clock(
+        "TRUST_N1E_ORIGIN",
+        Box::new(move || source_clock.load(Ordering::SeqCst)),
+    );
+    let mut recorded = Vec::new();
+    for v in 1..=4 {
+        let frame = send(&origin, &wire, ty, v);
+        end.rx(&frame).unwrap();
+        recorded.push(frame);
+    }
+    now.fetch_add(crate::config::RX_REPLAY_IDLE_MS + 1_000, Ordering::SeqCst);
+    for i in 0..crate::config::RX_REPLAY_PEERS as u32 {
+        let _ = end.rx(&plaintext_at(
+            open,
+            &format!("TRUST_N1E_FLOOD_{i}"),
+            ReliableOrigin { epoch: 1, seq: 1 },
+            0,
+            100,
+        ));
+    }
+    stamp.store(200, Ordering::SeqCst);
+    end.rx(&send(&origin, &wire, ty, 5)).unwrap();
+    for frame in &recorded {
+        let _ = end.rx(frame);
+    }
+    let delivered: Vec<u8> = values(&hits).into_iter().filter(|v| *v <= 5).collect();
+    assert_eq!(
+        delivered,
+        [1, 2, 3, 4, 5],
+        "an earlier frame was delivered again"
+    );
+}

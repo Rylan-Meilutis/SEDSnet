@@ -155,6 +155,17 @@ impl SealedSource {
     /// Whether a frame of `epoch` stamped `ts` belongs to a remembered run:
     /// one of its epochs, and no newer than anything accepted in it (a
     /// newer frame is a later boot that drew that epoch again).
+    /// The newest timestamp of `epoch`'s remembered run (0: not
+    /// remembered). A window started again in that epoch takes it as its
+    /// `old_run_ts`: that run's frames are judged by packet ID, never new.
+    fn run_newest(&self, epoch: u16) -> u64 {
+        self.epochs
+            .iter()
+            .zip(&self.newest)
+            .find(|(e, _)| **e == epoch)
+            .map_or(0, |(_, newest)| *newest)
+    }
+
     fn is_old_run(&self, epoch: u16, ts: u64) -> bool {
         self.epochs
             .iter()
@@ -220,6 +231,10 @@ impl ReplayPeer {
     /// epoch whose window goes is remembered there: frames stamped with
     /// network time make the genuine current run the newer one, so recorded
     /// frames of two earlier boots in a row cannot push its window out.
+    /// This holds only while the source's clock moves forward: a source
+    /// stamping uptime, or one whose clock stepped back, can have recorded
+    /// frames of a run not remembered here stamped later than its current
+    /// run, and two of them in a row push the current run's window out.
     fn restart(
         &mut self,
         origin: ReliableOrigin,
@@ -227,6 +242,10 @@ impl ReplayPeer {
         now_ms: u64,
         #[cfg(feature = "cryptography")] sealing: Option<&mut SealedSource>,
     ) {
+        // A remembered run of the new epoch (a boot that drew it again)
+        // stays judged by packet ID.
+        #[cfg(feature = "cryptography")]
+        let old_run_ts = sealing.as_ref().map_or(0, |s| s.run_newest(origin.epoch));
         #[cfg(feature = "cryptography")]
         if let Some(sealing) = sealing {
             if self.prev.as_ref().is_some_and(|p| p.max_ts > self.max_ts) {
@@ -236,6 +255,7 @@ impl ReplayPeer {
                 let prev_epoch = self.prev_epoch;
                 *self = ReplayPeer::start(self.source, origin, ts, prev_epoch, now_ms);
                 self.prev = prev;
+                self.old_run_ts = old_run_ts;
                 return;
             }
             if let Some(prev) = self.prev.as_deref() {
@@ -259,6 +279,10 @@ impl ReplayPeer {
         let prev_epoch = self.epoch;
         *self = ReplayPeer::start(self.source, origin, ts, prev_epoch, now_ms);
         self.prev = Some(prev);
+        #[cfg(feature = "cryptography")]
+        {
+            self.old_run_ts = old_run_ts;
+        }
     }
 }
 
@@ -306,7 +330,10 @@ pub(super) struct ReplayTable {
     pub(super) stats: crate::diagnostics::AntiReplayStats,
     /// Sources a sealed frame has opened from (at most `RX_REPLAY_PEERS`,
     /// kept when their window is given to another source): only their
-    /// frames that open move their window (see `RxTrust`).
+    /// frames that open move their window (see `RxTrust`). The list never
+    /// shrinks: sealing sources beyond it are counted in
+    /// `sealed_sources_untracked` and treated as plain sources (any frame
+    /// moves their window, no epochs remembered).
     #[cfg(feature = "cryptography")]
     sealed: Vec<SealedSource>,
 }
@@ -418,11 +445,24 @@ impl ReplayTable {
             return ReplayVerdict::New;
         }
         #[cfg(feature = "cryptography")]
-        if sealing(&mut self.sealed, source).is_some_and(|s| s.is_old_run(origin.epoch, ts)) {
-            self.stats.old_epoch_frames += 1;
-            return ReplayVerdict::Stale;
+        let mut fresh_old_run_ts = 0;
+        #[cfg(feature = "cryptography")]
+        if let Some(s) = sealing(&mut self.sealed, source) {
+            if s.is_old_run(origin.epoch, ts) {
+                self.stats.old_epoch_frames += 1;
+                return ReplayVerdict::Stale;
+            }
+            // A sealing source heard again after its window went to another
+            // source: what it sent before is judged by packet ID, never
+            // new by a window that no longer holds it.
+            fresh_old_run_ts = s.run_newest(origin.epoch);
         }
-        let fresh = ReplayPeer::start(source, origin, ts, 0, now_ms);
+        #[allow(unused_mut)]
+        let mut fresh = ReplayPeer::start(source, origin, ts, 0, now_ms);
+        #[cfg(feature = "cryptography")]
+        {
+            fresh.old_run_ts = fresh_old_run_ts;
+        }
         if self.peers.len() < crate::config::RX_REPLAY_PEERS {
             // Exact growth: each window is a few hundred bytes on embedded.
             self.peers.reserve_exact(1);
@@ -1038,5 +1078,26 @@ mod tests {
         );
         // C's next frame is newer than its run: heard again.
         assert_eq!(t.chk_at(1, o(0xC, 6), 310, much_later), ReplayVerdict::New);
+        // C's earlier frames are not new in the window started again: they
+        // are judged by packet ID.
+        for seq in 1..=5 {
+            assert_eq!(
+                t.chk_at(1, o(0xC, seq), 300, much_later),
+                ReplayVerdict::Stale
+            );
+        }
+        assert_eq!(t.chk_at(1, o(0xC, 7), 320, much_later), ReplayVerdict::New);
+    }
+
+    #[cfg(feature = "cryptography")]
+    #[test]
+    fn a_reboot_that_draws_a_remembered_epoch_keeps_that_runs_frames_out() {
+        let mut t = ReplayTable::default();
+        three_boots(&mut t);
+        // A boot drawing epoch A again restarts; A's recorded frame (below
+        // the new run's sequences) is judged by packet ID.
+        assert_eq!(t.chk_at(1, o(0xA, 5), 400, 0), ReplayVerdict::New);
+        assert_eq!(t.chk_at(1, o(0xA, 1), 100, 0), ReplayVerdict::Stale);
+        assert_eq!(t.chk_at(1, o(0xA, 6), 410, 0), ReplayVerdict::New);
     }
 }
