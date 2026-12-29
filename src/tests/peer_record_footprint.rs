@@ -339,3 +339,48 @@ fn leave_snapshot_record_refusal_preserves_every_route() {
             .contains_key("RETAINED")
     );
 }
+
+/// A peer that moves to a new address releases its old one: the old value
+/// no longer names it (compact `@addr` frames from a later holder are not
+/// attributed to it) and is free to allocate again.
+#[test]
+fn peer_address_move_releases_the_old_address() {
+    let _reset = Reset;
+    let router =
+        Router::new_with_clock(RouterConfig::default().with_sender("LOCAL"), Box::new(|| 0));
+    let ad = |address| discovery::AddressAdvertisement {
+        hostname: "PEER".to_string(),
+        address,
+        requested_address: 0,
+        mode: discovery::ADDRESS_MODE_DYNAMIC,
+        state: discovery::ADDRESS_STATE_APPROVED,
+        birth_ms: 5,
+        owner_hash: 77,
+        reachable_endpoints: Vec::new(),
+        reachable_network_variables: Vec::new(),
+        reachable_timesync_sources: Vec::new(),
+        link_capabilities: discovery::LinkCapabilities {
+            version: 1,
+            flags: 0,
+            profile: 0,
+            max_frame_bytes: 64,
+            compact_header_target_bytes: 40,
+            max_side_transport_templates: 8,
+        },
+    };
+    let local = router.current_address();
+    let (first, second) = (local.wrapping_add(100), local.wrapping_add(200));
+    router.ingest_address_advertisement(ad(first)).unwrap();
+    router.ingest_address_advertisement(ad(second)).unwrap();
+    let st = router.state.lock();
+    assert_eq!(st.address_book["PEER"].address, second);
+    assert_eq!(
+        st.address_by_value.get(&second).map(String::as_str),
+        Some("PEER")
+    );
+    assert!(
+        !st.address_by_value.contains_key(&first),
+        "the old address still names the peer"
+    );
+    assert_eq!(st.address_by_value.len(), st.address_book.len());
+}

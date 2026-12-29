@@ -392,7 +392,17 @@ impl Router {
                     .remove(ad.hostname.as_str())
                     .expect("known peer remains present")
             });
+            // A peer that moved releases the address it held.
+            let (old_address, old_hostname) = (record.address, record.hostname.clone());
             *record = remote.clone();
+            if old_address != remote.address
+                && st
+                    .address_by_value
+                    .get(&old_address)
+                    .is_some_and(|holder| holder.as_str() == old_hostname.as_ref())
+            {
+                st.address_by_value.remove(&old_address);
+            }
             st.address_by_value.remove(&remote.address);
             st.address_by_value
                 .insert(remote.address, String::from(&*remote.hostname));
