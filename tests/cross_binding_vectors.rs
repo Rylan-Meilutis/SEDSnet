@@ -216,6 +216,9 @@ fn cross_binding_vectors() {
     // Output column per row index, filled in during generation.
     let mut outputs: BTreeMap<usize, Vec<(usize, String)>> = BTreeMap::new();
 
+    // Sealed frames are part of the vectors: reproducible seal salts. (This
+    // file's only test, so nothing reads the environment beside it.)
+    unsafe { std::env::set_var("SEDSNET_DETERMINISTIC_SEALS", "1") };
     // A fixed boot epoch: frame origins are part of the vectors.
     sedsnet::router::set_boot_epoch(VECTOR_BOOT_EPOCH);
     crypto::clear_c_cryptography_provider();

@@ -534,18 +534,26 @@ pub(crate) const E2E_SALT_ENTROPY: u64 = 1 << 63;
 /// given neither entropy nor a boot counter would draw the same values at
 /// every identical boot, so it does not seal (see `wire_format`'s nonce).
 ///
-/// With a fixed epoch (`set_boot_epoch`) the salt is a function of that
-/// epoch and the `set_boot_entropy` values only, so frames are reproducible
-/// (test vectors): the nonce holds the epoch, which a boot counter changes
-/// at every boot, and the process-wide seal counter, so nonces repeat only
-/// when the same epoch is given again (a boot counter wrapping after 65535
-/// boots, unless `set_boot_entropy` also differs).
+/// With a fixed epoch (`set_boot_epoch`) on an embedded build the salt is a
+/// function of that epoch and the `set_boot_entropy` values only: the nonce
+/// holds the epoch, which a boot counter changes at every boot, and the
+/// process-wide seal counter, so nonces repeat only when the same epoch is
+/// given again (a boot counter wrapping after 65535 boots, unless
+/// `set_boot_entropy` also differs). A hosted build mixes in the operating
+/// system's randomness as well (a process given the same epoch twice draws
+/// another salt), unless the environment variable
+/// `SEDSNET_DETERMINISTIC_SEALS` is set: then sealed frames are
+/// reproducible, for test vectors only.
 #[cfg(feature = "cryptography")]
 pub(super) fn e2e_salt(now_ms: u64, instance_seq: u64) -> u64 {
     let relaxed = core::sync::atomic::Ordering::Relaxed;
     let boot = BOOT_ENTROPY.load(relaxed);
     let given = u64::from(SEAL_ENTROPY.load(relaxed)) << 32 | u64::from(boot);
     if boot & BOOT_EPOCH_FIXED != 0 {
+        #[cfg(feature = "std")]
+        if std::env::var_os("SEDSNET_DETERMINISTIC_SEALS").is_none() {
+            return (draw(given ^ mix(now_ms ^ (instance_seq << 40))) >> 16) | E2E_SALT_ENTROPY;
+        }
         return (mix(given ^ 0x5EA1_5A17) >> 16) | E2E_SALT_ENTROPY;
     }
     let seed = given ^ mix(now_ms ^ (instance_seq << 40) ^ 0x5EA1_5A17);
