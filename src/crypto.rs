@@ -304,10 +304,20 @@ pub struct ManagedCredential {
     pub permissions: u32,
 }
 
-/// Issue a compact master-signed credential.
+/// Issue a compact managed credential: a 48-byte body (subject, key id,
+/// epoch, validity window, permissions) and a 32-byte tag.
 ///
-/// This is a low-bandwidth alternative to user-managed cert files. Devices still
-/// need a provisioned root key or pinned master identity to verify credentials.
+/// This is a low-bandwidth alternative to user-managed cert files. Devices
+/// need the provisioned root key to verify credentials.
+///
+/// # A group MAC, not a signature
+///
+/// The tag is HMAC-SHA256 under `root_key`. Every holder of that key can
+/// verify a credential and can equally issue (forge) any credential, so a
+/// board that verifies credentials is as trusted as the issuer: provision
+/// the root key only on nodes you would let mint credentials. It does not
+/// give the "boards hold only a public key" property of a signature;
+/// signed credentials are planned for SEDSnet 12.
 pub fn issue_managed_credential(
     root_key: &[u8],
     credential: ManagedCredential,
@@ -329,7 +339,16 @@ pub fn issue_managed_credential(
     Ok(MANAGED_CREDENTIAL_LEN)
 }
 
-/// Verify a compact master-signed credential and check its validity window.
+/// Verify a compact managed credential's tag and check its validity window.
+///
+/// # A group MAC, not a signature
+///
+/// The tag is HMAC-SHA256 under `root_key`. Every holder of that key can
+/// verify a credential and can equally issue (forge) any credential, so a
+/// board that verifies credentials is as trusted as the issuer: provision
+/// the root key only on nodes you would let mint credentials. It does not
+/// give the "boards hold only a public key" property of a signature;
+/// signed credentials are planned for SEDSnet 12.
 pub fn verify_managed_credential(
     root_key: &[u8],
     bytes: &[u8],

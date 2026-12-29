@@ -300,7 +300,10 @@ AEAD layer ever sees a packet.
 SEDSnet includes a compact 80-byte managed credential helper for this
 master-root model. The master issues a `ManagedCredential` containing subject id, key id, epoch,
 validity window, and permission bits; peers verify it against the provisioned root key before
-accepting issued session/group keys.
+accepting issued session/group keys. The credential's tag is HMAC-SHA256 under that root key: a
+group MAC, not a signature. Every node that holds the root key to verify credentials can also issue
+any credential, so a compromised board can mint credentials for others; provision the root key
+only on nodes trusted that far. Public-key signed credentials are planned for SEDSnet 12.
 
 For board-to-board deployments, run your board-owned quantum-resistant asynchronous key exchange
 when discovery learns a peer, derive a low-cost symmetric traffic key, and pass that key through the

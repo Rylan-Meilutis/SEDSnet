@@ -211,7 +211,8 @@ seds.crypto_clear_provider()
 
 `crypto_seal` / `crypto_open` run the active source directly, and
 `crypto_issue_managed_credential` / `crypto_verify_managed_credential` handle the compact
-master-signed credentials. A complete example is `python-example/e2e_keys_example.py`; the
+managed credentials (an HMAC under the root key: every holder of that key can verify and also
+issue them, a group MAC rather than a signature). A complete example is `python-example/e2e_keys_example.py`; the
 cross-binding wire vectors (`tests/fixtures/cross_binding_vectors.txt`) show the same frames
 decoding in Rust, C and Python. See [binding parity](../binding-parity.md) for every
 Python name next to its Rust and C counterpart.

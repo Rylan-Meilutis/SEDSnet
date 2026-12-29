@@ -632,7 +632,9 @@ deployment runs a quantum-resistant asynchronous key exchange when discovery lea
 hardware-accelerated symmetric traffic keys, and selects them through `key_id`. To avoid user-managed
 certificates, deploy a master-root model: boards are provisioned with the master public key or a join
 PSK, the master issues signed short-lived board credentials, and peers accept session keys only when
-the exchange transcript validates to that root. Without that root or a PSK, a man-in-the-middle can
+the exchange transcript validates to that root. The built-in `seds_crypto_*_managed_credential`
+helpers are HMAC-tagged (a group MAC, not a signature): every holder of the root key can verify
+and also issue credentials. Without that root or a PSK, a man-in-the-middle can
 substitute keys before packet authentication begins.
 
 For multi-drop traffic where three boards advertise the same endpoint, use a shared endpoint/group

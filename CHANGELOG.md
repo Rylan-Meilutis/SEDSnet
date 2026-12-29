@@ -170,6 +170,11 @@ C++ code that stored those returns as `SedsResult` must follow (see
   opened, kept across the source's restarts). A router that should still
   take such plaintext runs `RequiredOnly`. Transit routers forward
   plaintext as before.
+- Managed credentials are documented as what they are: the tag is
+  HMAC-SHA256 under the root key, a group MAC rather than a signature, so
+  every node holding the root key to verify credentials can also issue
+  them (Rust, C header, Python and wiki docs; `SECURITY.md`). Signed
+  credentials are planned for SEDSnet 12.
 
 ### Fixed
 

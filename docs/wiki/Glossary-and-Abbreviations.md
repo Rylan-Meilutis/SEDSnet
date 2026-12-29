@@ -58,8 +58,10 @@ API docs.
 
 ## Security terms
 
-- **Credential**: A compact signed authorization record issued by a master/root key. The built-in
-  managed credential helper stores subject, key id, epoch, validity window, and permission bits.
+- **Credential**: A compact authorization record issued by a master/root key. The built-in
+  managed credential helper stores subject, key id, epoch, validity window, and permission bits,
+  tagged with HMAC-SHA256 under the root key: a group MAC, so every holder of the root key can
+  verify and also issue credentials (not a signature).
 - **HMAC**: Hash-based Message Authentication Code. Used by the software fallback and managed
   credential helper for authentication.
 - **Key ID**: An application-defined number used by routers and cryptography providers to select the

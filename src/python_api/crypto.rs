@@ -280,7 +280,9 @@ pub fn crypto_open_py<'py>(
     Ok(out)
 }
 
-/// Issue an 80-byte master-signed credential (see Rust `issue_managed_credential`).
+/// Issue an 80-byte managed credential (see Rust `issue_managed_credential`).
+/// Its tag is an HMAC: whoever holds `root_key` can verify and also forge
+/// credentials (a group MAC, not a signature).
 #[pyfunction(name = "crypto_issue_managed_credential")]
 #[pyo3(signature = (root_key, subject_id, key_id, epoch, not_before_ms, not_after_ms, permissions))]
 #[allow(clippy::too_many_arguments)]

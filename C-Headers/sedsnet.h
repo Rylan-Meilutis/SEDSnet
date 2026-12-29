@@ -2516,6 +2516,9 @@ void seds_pq_clear_hw(void);
 #endif
 /* True when any source can seal: C provider, Rust/Python provider, or a software key. */
 bool seds_crypto_available(void);
+/* Managed credentials: an 80-byte record (48-byte body, 32-byte HMAC-SHA256 tag under root_key).
+ * The tag is a group MAC, not a signature: every node holding root_key can verify credentials and
+ * can equally issue (forge) them, so provision root_key only where minting would be acceptable. */
 SedsResult seds_crypto_issue_managed_credential(const uint8_t * root_key,
                                                 size_t root_key_len,
                                                 uint64_t subject_id,

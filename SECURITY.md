@@ -33,7 +33,9 @@ and test deployments.
 
 v4.x also includes compact managed credential helpers for deployments where a
 master/root authority issues board credentials and approves session or group
-keys. Key trust is still a deployment responsibility: boards need a trusted key
+keys. Their tag is HMAC-SHA256 under the root key: a group MAC, not a
+signature. Every node holding the root key to verify credentials can also
+issue them. Key trust is still a deployment responsibility: boards need a trusted key
 source such as factory-provisioned PSKs, a provisioned root public key, or a
 master/root join flow. Without an authenticated key source, an active attacker
 can substitute keys before packet authentication starts.
