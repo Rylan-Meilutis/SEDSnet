@@ -424,16 +424,32 @@ pub(super) fn write_encrypted_payload(
 }
 
 /// `header`: the frame data before the payload, whose reliable header (if
-/// any) spans `reliable` (see [`with_e2e_aad`]).
+/// any) spans `reliable` (see [`with_e2e_aad`]); `source`: the frame's source
+/// address, which must be the sealer named in the nonce.
+#[inline(always)]
 pub(super) fn read_encrypted_payload(
     r: &mut ByteReader,
     header: &[u8],
     reliable: core::ops::Range<usize>,
     plaintext_len: usize,
+    source: u32,
 ) -> TelemetryResult<Vec<u8>> {
+    // Decided here, where it is inlined: a build without `cryptography`
+    // passes nothing to a call that cannot open.
     if !cfg!(feature = "cryptography") {
         return Err(TelemetryError::Unpack("built without cryptography"));
     }
+    open_encrypted_payload(r, header, reliable, plaintext_len, source)
+}
+
+#[inline(never)]
+fn open_encrypted_payload(
+    r: &mut ByteReader,
+    header: &[u8],
+    reliable: core::ops::Range<usize>,
+    plaintext_len: usize,
+    source: u32,
+) -> TelemetryResult<Vec<u8>> {
     let key_id = u32::try_from(read_uleb128(r)?)
         .map_err(|_| TelemetryError::Unpack("e2e key id too large"))?;
     let wire_payload_len = usize::try_from(read_uleb128(r)?)
@@ -449,6 +465,14 @@ pub(super) fn read_encrypted_payload(
         return Err(TelemetryError::Unpack("bad e2e nonce length"));
     }
     let nonce = r.read_bytes(nonce_len)?;
+    // Only the frame's own source seals it (see `seal_nonce`): a seal by
+    // another router, such as a relay vouching for plaintext it forwarded,
+    // is refused before the provider sees it.
+    if nonce[..4] != source.to_le_bytes() {
+        return Err(TelemetryError::Unpack(
+            "e2e sealer is not the frame's source",
+        ));
+    }
     let tag_len =
         usize::try_from(read_uleb128(r)?).map_err(|_| TelemetryError::Unpack("e2e tag length"))?;
     if tag_len == 0 || tag_len > E2E_TAG_CAP {

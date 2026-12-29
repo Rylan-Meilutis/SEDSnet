@@ -126,6 +126,7 @@ fn packet_id_from_data(data: &[u8]) -> Result<u64, TelemetryError> {
             &data[..header.payload_off],
             header.reliable_off..header.origin_off,
             dsz,
+            envelope.source_address,
         )?;
         &payload_wire_owned
     } else {

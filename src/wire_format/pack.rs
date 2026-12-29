@@ -123,8 +123,9 @@ pub(crate) fn pack_packet_with_wire_contract(
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct E2eSealConfig {
     pub key_id: u32,
-    /// Source address of the router that seals (its own, also when it
-    /// seals a frame another router originated).
+    /// Source address of the router that seals: always the frame's own
+    /// source address (a router seals only frames it originates, and a
+    /// receiver opens only a seal whose sealer is the frame's source).
     #[cfg(feature = "cryptography")]
     pub sealer: u32,
     /// The sealing router's boot epoch.
@@ -140,10 +141,11 @@ pub(crate) struct E2eSealConfig {
 #[cfg(test)]
 impl E2eSealConfig {
     /// A sealer with a fixed identity, for tests that seal without a router.
-    pub(crate) fn for_test(key_id: u32) -> Self {
+    /// A seal by the router whose sender name is `sender`.
+    pub(crate) fn for_test(key_id: u32, sender: &str) -> Self {
         Self {
             key_id,
-            sealer: 0x5EA1_0001,
+            sealer: crate::packet::sender_address_u32(sender),
             epoch: 7,
             salt: crate::router::E2E_SALT_ENTROPY | 0x1234_5678,
         }
@@ -518,6 +520,12 @@ fn with_packet_frame_parts<T>(
         if !crypto {
             // Never plaintext where a seal was asked for.
             return Err(TelemetryError::Pack("built without cryptography"));
+        }
+        #[cfg(feature = "cryptography")]
+        if e2e.sealer != source_address {
+            return Err(TelemetryError::Pack(
+                "e2e seals only the sealer's own frames",
+            ));
         }
         let capacity = header.len()
             + uleb128_size(u64::from(e2e.key_id))

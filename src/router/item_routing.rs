@@ -252,6 +252,27 @@ impl Router {
         }
     }
 
+    /// [`Self::e2e_seal_config_for_type`] for a frame whose source address
+    /// `source` gives: only a frame this router originates is sealed here.
+    /// Another origin's plaintext is forwarded as it came, never sealed by a
+    /// relay (that would vouch for a frame the relay cannot authenticate),
+    /// and a receiver opens only a seal whose sealer is the frame's source.
+    #[inline]
+    fn e2e_seal_config_for_source(
+        &self,
+        ty: DataType,
+        source: impl FnOnce() -> u32,
+    ) -> Option<wire_format::E2eSealConfig> {
+        let seal = self.e2e_seal_config_for_type(ty)?;
+        #[cfg(feature = "cryptography")]
+        if seal.sealer != source() {
+            return None;
+        }
+        #[cfg(not(feature = "cryptography"))]
+        let _ = source;
+        Some(seal)
+    }
+
     /// This router as a sealer: its key, source address, boot epoch and
     /// nonce salt (see `wire_format`'s seal nonce).
     pub(super) fn e2e_seal_config(&self) -> wire_format::E2eSealConfig {
@@ -273,7 +294,8 @@ impl Router {
         reliable: Option<wire_format::ReliableHeader>,
     ) -> TelemetryResult<crate::SharedBytes> {
         {
-            let e2e = self.e2e_seal_config_for_type(pkt.data_type());
+            let e2e = self
+                .e2e_seal_config_for_source(pkt.data_type(), || sender_address_u32(pkt.sender()));
             let reliable = reliable.or_else(|| {
                 is_reliable_type(pkt.data_type()).then_some(wire_format::ReliableHeader {
                     flags: wire_format::RELIABLE_FLAG_UNSEQUENCED,
@@ -301,7 +323,8 @@ impl Router {
         target_senders: &[u64],
     ) -> TelemetryResult<crate::SharedBytes> {
         {
-            let e2e = self.e2e_seal_config_for_type(pkt.data_type());
+            let e2e = self
+                .e2e_seal_config_for_source(pkt.data_type(), || sender_address_u32(pkt.sender()));
             wire_format::pack_routed_packet(pkt, reliable, shape, target_senders, e2e)
                 .map(crate::shared_bytes::convert)
         }
@@ -322,7 +345,13 @@ impl Router {
         // Sealed once, by its origin: never opened and sealed again here (a
         // second seal could reuse the origin's nonce over other bytes). Only
         // the hop's reliable header changes, which is not authenticated.
-        if wire_format::frame_is_sealed(bytes.as_ref()) {
+        // Another origin's plaintext is forwarded as it came, the same way:
+        // a relay never seals a frame it did not originate.
+        if wire_format::frame_is_sealed(bytes.as_ref())
+            || self
+                .e2e_seal_config_for_source(routing.envelope.ty, || routing.envelope.source_address)
+                .is_none()
+        {
             return match reliable_override {
                 Some(Some(hdr)) if routing.reliable != Some(hdr) => {
                     Ok(wire_format::rewrite_reliable_header_owned(

@@ -87,7 +87,10 @@ fn sealed_packets_keep_their_full_nonce_and_time_sync_is_never_sealed() {
                 None,
                 None,
                 &[],
-                Some(crate::wire_format::E2eSealConfig::for_test(0x7153)),
+                Some(crate::wire_format::E2eSealConfig::for_test(
+                    0x7153,
+                    pkt.sender()
+                )),
             )
             .is_err(),
             "{ty:?}"

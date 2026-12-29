@@ -435,7 +435,10 @@ impl Router {
         first: &crate::SharedBytes,
         now: u64,
     ) {
-        let sealed = self.e2e_seal_config_for_type(ty).is_some();
+        // Only the frame itself says whether it is sealed: a relay forwards
+        // another origin's plaintext of a sealed type as it came.
+        let sealed = self.e2e_seal_config_for_type(ty).is_some()
+            && crate::shared_bytes::with_slice(first, wire_format::frame_is_sealed).unwrap_or(true);
         let renumbered = if sealed {
             None
         } else {

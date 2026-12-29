@@ -217,6 +217,7 @@ fn newly_sealed_router_payload_has_raw_inner_and_opaque_downgrade_is_explicit() 
     let packet = data_packet();
     let sealed_node = Router::new_with_clock(
         RouterConfig::default()
+            .with_sender(packet.sender())
             .with_e2e_encryption(RouterE2eEncryptionMode::ForceAll)
             .with_e2e_key_id(0xC0DEC),
         Box::new(|| 100),

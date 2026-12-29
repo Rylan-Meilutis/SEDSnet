@@ -195,7 +195,10 @@ fn hop_encodings_of_one_sealed_frame_never_reuse_a_nonce_under_other_data() {
     let (ty, ep) = sealed_type(ReliableMode::Unordered);
     let mut pkt = Packet::new(ty, &[ep], "E2E_HOP_SRC", 1_000, Arc::from([1u8, 2, 3, 4])).unwrap();
     pkt.set_reliable_origin(Some(wire_format::ReliableOrigin { epoch: 9, seq: 3 }));
-    let seal = Some(wire_format::E2eSealConfig::for_test(ORIGIN_KEY));
+    let seal = Some(wire_format::E2eSealConfig::for_test(
+        ORIGIN_KEY,
+        "E2E_HOP_SRC",
+    ));
     let hop = |flags, seq| ReliableHeader { flags, seq, ack: 0 };
     // The origin encodes the frame once per side and hop sequence.
     let first = wire_format::pack_routed_packet(&pkt, Some(hop(0, 1)), None, &[], seal).unwrap();
@@ -236,7 +239,10 @@ fn a_wire_nonce_of_another_length_is_refused() {
     let _guard = recorder_guard();
     let (ty, ep) = sealed_type(ReliableMode::None);
     let pkt = Packet::new(ty, &[ep], "E2E_HOP_SRC", 1_000, Arc::from([5u8, 6, 7, 8])).unwrap();
-    let seal = Some(wire_format::E2eSealConfig::for_test(ORIGIN_KEY));
+    let seal = Some(wire_format::E2eSealConfig::for_test(
+        ORIGIN_KEY,
+        "E2E_HOP_SRC",
+    ));
     let frame = wire_format::pack_routed_packet(&pkt, None, None, &[], seal).unwrap();
     // The sealed section starts with the key id, the payload length and the
     // nonce length (12): find that run and declare 13.
@@ -570,11 +576,11 @@ fn sealing_is_refused_without_boot_entropy_or_when_the_counter_runs_out() {
     let (ty, ep) = sealed_type(ReliableMode::None);
     let pkt = Packet::new(ty, &[ep], "E2E_REFUSE", 1, Arc::from([1u8, 2, 3, 4])).unwrap();
     // An embedded board given neither a boot counter nor entropy.
-    let mut seal = wire_format::E2eSealConfig::for_test(ORIGIN_KEY);
+    let mut seal = wire_format::E2eSealConfig::for_test(ORIGIN_KEY, "E2E_REFUSE");
     seal.salt &= !crate::router::E2E_SALT_ENTROPY;
     assert!(wire_format::pack_routed_packet(&pkt, None, None, &[], Some(seal)).is_err());
     // The last nonce of a process.
-    let seal = wire_format::E2eSealConfig::for_test(ORIGIN_KEY);
+    let seal = wire_format::E2eSealConfig::for_test(ORIGIN_KEY, "E2E_REFUSE");
     wire_format::set_e2e_seal_count(u32::MAX - 1);
     assert!(wire_format::pack_routed_packet(&pkt, None, None, &[], Some(seal)).is_ok());
     assert!(wire_format::pack_routed_packet(&pkt, None, None, &[], Some(seal)).is_err());
@@ -640,9 +646,11 @@ fn a_relayed_frame_keeps_its_packet_nonce() {
         );
         for f in &forwarded {
             assert_eq!(nonce_of(f), 1_234, "{keyed_origin}/{keyed_relay}");
-            // A keyed relay seals a preferred-sealed type that arrived in
-            // plaintext; it never seals a sealed frame again.
-            assert_eq!(wire_format::frame_is_sealed(f), keyed_origin || keyed_relay);
+            // A relay never seals: a sealed frame stays as its origin sealed
+            // it, and plaintext stays plaintext (a keyed relay sealing
+            // another origin's plaintext would vouch for a frame it cannot
+            // authenticate).
+            assert_eq!(wire_format::frame_is_sealed(f), keyed_origin);
             if keyed_origin {
                 let sealed_part = |f: &[u8]| {
                     let h = crate::wire_format::parse_frame_header(&f[..f.len() - 4]).unwrap();

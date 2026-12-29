@@ -129,6 +129,7 @@ fn unpack_packet_frame(buf: &[u8], managed: bool, verify: bool) -> Result<Packet
                 &data[..header.payload_off],
                 header.reliable_off..header.origin_off,
                 dsz,
+                header.source_address,
             )?;
             &payload_wire_owned
         } else {
