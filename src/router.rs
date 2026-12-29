@@ -142,6 +142,7 @@ mod rx_item;
 mod rx_queue;
 mod tx_dispatch;
 mod tx_retry;
+#[cfg(feature = "cryptography")]
 pub(crate) use replay_window::E2E_SALT_ENTROPY;
 pub use replay_window::{set_boot_entropy, set_boot_epoch};
 
@@ -319,9 +320,11 @@ pub struct Router {
     /// Where this router's end-to-end seal nonces start (48 bits, drawn at
     /// construction), with `E2E_SALT_ENTROPY` set when the boot epoch and
     /// this value came from real entropy (see `replay_window::e2e_salt`).
+    #[cfg(feature = "cryptography")]
     e2e_salt: u64,
     /// `RouterInner::own_source`, readable without the state lock (the
     /// sealer address of the seal nonce).
+    #[cfg(feature = "cryptography")]
     e2e_sealer: AtomicU32,
     /// Last origin sequence stamped (see `wire_format::ReliableOrigin`).
     origin_seq: AtomicU32,

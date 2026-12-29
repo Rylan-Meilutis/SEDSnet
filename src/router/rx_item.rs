@@ -399,8 +399,9 @@ impl Router {
         // window as it was before this check is kept on the stack and put
         // back if handling fails (a forged frame never opens).
         let mut unopened = None;
-        let sealed =
-            matches!(&item.data, RouterItem::Packed(bytes) if wire_format::frame_is_sealed(bytes));
+        // (Only a build with `cryptography` opens sealed frames.)
+        let sealed = cfg!(feature = "cryptography")
+            && matches!(&item.data, RouterItem::Packed(bytes) if wire_format::frame_is_sealed(bytes));
         let duplicate = match self.rx_dedupe_with_origin(
             &item.data,
             remote,

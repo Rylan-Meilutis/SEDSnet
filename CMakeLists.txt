@@ -82,6 +82,7 @@ option(SEDSNET_PQ_DSA_VERIFY "ML-DSA-44 verify only" OFF)
 option(SEDSNET_PQ_SLH_VERIFY "SLH-DSA-SHA2-128s verify (vendored slhdsa-c)" OFF)
 option(SEDSNET_CRYPTO_HW_HASH "SHA-256 through the firmware's HASH peripheral callbacks" OFF)
 option(SEDSNET_CRYPTO_HW_AES "AES-256-GCM through the firmware's AES/SAES/CRYP callbacks" OFF)
+option(SEDSNET_ENABLE_CRYPTOGRAPHY "Embedded: build router end-to-end sealing and opening (host builds always have it)" OFF)
 option(SEDSNET_TRANSIT_REFRESH
     "Embedded: pass a late joiner's network variable refresh through this router (boards that forward between sides; host builds always have it)"
     OFF)
@@ -264,6 +265,9 @@ foreach (pq_option pq_feature IN ZIP_LISTS
 endforeach ()
 if (SEDSNET_TRANSIT_REFRESH)
     list(APPEND RS_ARGS_BOOTSTRAP "--features" "transit-refresh")
+endif ()
+if (SEDSNET_ENABLE_CRYPTOGRAPHY)
+    list(APPEND RS_ARGS_BOOTSTRAP "--features" "cryptography")
 endif ()
 if (SEDSNET_EMBEDDED_BUILD_STD)
     list(APPEND RS_ARGS_BOOTSTRAP "--env" "SEDSNET_EMBEDDED_BUILD_STD=1")

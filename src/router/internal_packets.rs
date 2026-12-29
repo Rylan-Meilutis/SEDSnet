@@ -268,7 +268,8 @@ impl Router {
         // without an origin, or a frame of an earlier run of its source (a
         // duplicate by the previous epoch's window, or below the window and
         // a duplicate by packet ID).
-        let replay = duplicate
+        let replay = TRANSIT_REFRESH
+            && duplicate
             && origin.is_some_and(|origin| {
                 origin.source != state.own_source && state.rx_replay.in_current_run(origin)
             });

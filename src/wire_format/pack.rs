@@ -125,11 +125,15 @@ pub(crate) struct E2eSealConfig {
     pub key_id: u32,
     /// Source address of the router that seals (its own, also when it
     /// seals a frame another router originated).
+    #[cfg(feature = "cryptography")]
     pub sealer: u32,
     /// The sealing router's boot epoch.
+    #[cfg(feature = "cryptography")]
     pub epoch: u16,
     /// Its nonce counter start, with `E2E_SALT_ENTROPY` (see
-    /// `seal_nonce`): without that bit sealing is refused.
+    /// `seal_nonce`): without that bit sealing is refused. (A build without
+    /// `cryptography` keeps only the key id: it never seals.)
+    #[cfg(feature = "cryptography")]
     pub salt: u64,
 }
 
@@ -494,11 +498,14 @@ fn with_packet_frame_parts<T>(
     if pkt.nonce() != 0 {
         write_uleb128(pkt.nonce() as u64, &mut out);
     }
-    let reliable_start = out.written_len();
+    // The reliable header's place, which sealing leaves out of the
+    // associated data (only a build with `cryptography` seals).
+    let crypto = cfg!(feature = "cryptography");
+    let reliable_start = if crypto { out.written_len() } else { 0 };
     if let Some(hdr) = reliable {
         write_reliable_header_encoded(hdr, &mut out);
     }
-    let reliable_span = reliable_start..out.written_len();
+    let reliable_span = reliable_start..if crypto { out.written_len() } else { 0 };
     if origin_field {
         write_origin(origin, &mut out);
     }
@@ -508,6 +515,10 @@ fn with_packet_frame_parts<T>(
         "packet header outgrew its computed size"
     );
     if let Some(e2e) = e2e {
+        if !crypto {
+            // Never plaintext where a seal was asked for.
+            return Err(TelemetryError::Pack("built without cryptography"));
+        }
         let capacity = header.len()
             + uleb128_size(u64::from(e2e.key_id))
             + uleb128_size(payload_wire.len() as u64)

@@ -1113,7 +1113,13 @@ fn relay_overload() {
     ));
 }
 
+/// Without `cryptography` (the default mcu image, as on boards that do not
+/// seal) routers cannot seal: no crypto scenarios.
+#[cfg(not(feature = "cryptography"))]
+fn crypto_paths() {}
+
 /// End-to-end sealed traffic (software AEAD): seal on send, open on receive.
+#[cfg(feature = "cryptography")]
 fn crypto_paths() {
     const KEY: u32 = 0x5EED;
     // Sealing needs a boot epoch that cannot repeat: firmware gives a

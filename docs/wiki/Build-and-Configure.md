@@ -81,6 +81,13 @@ Cargo.toml ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/Cargo.t
   the answer (a replay of a value it already forwarded, which its dedupe would drop) through
   once toward the requester. Boards that forward between sides enable it; a single-side
   board never forwards and saves the code (about 240 bytes of flash).
+- `cryptography` (implied by `std`; opt-in on embedded, CMake `SEDSNET_ENABLE_CRYPTOGRAPHY=ON`):
+  router end-to-end sealing: sealing and opening frames, the seal nonce counter, refusing
+  plaintext where a sealed frame is due, and putting a replay window back when a sealed frame
+  fails to open. Boards that seal or open frames enable it. Without it none of that code links:
+  the router takes plaintext of every type, forwards sealed frames unchanged (relays need no
+  key), and refuses to send `RequireOn` types (`BadArg`, as with `Disabled`). The crypto API
+  itself (keys, providers, the direct seal/open functions, managed credentials) is always built.
 - `fec` (in `default` and `python`; opt-in on `embedded`): packet FEC, Reed-Solomon repairs
   up to 4 per block (see [Packet-FEC](Packet-FEC)). Every side then defaults to
   `FecParams::AUTO`: adaptive repairs sized for the link, off until the measured loss reaches
@@ -354,6 +361,8 @@ Common CMake variables:
   `SEDS_ENABLE_FEC_DECODE` only
 - `SEDSNET_COMPACT_BUNDLE` (ON/OFF, embedded builds): compact-bundle radio framing (host builds
   always have it); defines `SEDS_ENABLE_COMPACT_BUNDLE` for the header
+- `SEDSNET_ENABLE_CRYPTOGRAPHY` (ON/OFF, embedded builds): feature `cryptography`, for boards
+  that seal or open end-to-end frames. Host builds always have it
 - `SEDSNET_TRANSIT_REFRESH` (ON/OFF, embedded builds): feature `transit-refresh`, for boards
   that forward between sides (radio relays, gateways): a late joiner's network variable
   refresh passes through the board when it forwarded the GET without a cached value. Host

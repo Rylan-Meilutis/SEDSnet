@@ -42,6 +42,10 @@ Usage:
   python3 tools/perf-smoke/perf_smoke.py --mcu-features fec-decode-xor
       # receive-only FEC (boards that only rebuild a peer's repairs); no
       # baseline section: scenarios against the default one, image reported
+  python3 tools/perf-smoke/perf_smoke.py --mcu-features cryptography
+      # router end-to-end sealing (boards that seal): its own baseline section
+      # ("mcu[cryptography]") gates its image and the crypto.* scenarios, which
+      # the default image (no cryptography) does not run
   python3 tools/perf-smoke/perf_smoke.py --platform host --update
       # rewrite only the host section (the mcu image depends on the C
       # toolchain; see the workflow)
@@ -117,8 +121,9 @@ def build(platform: str, toolchain: str | None, offline: bool) -> Path:
         sys.path.insert(0, str(REPO))
         from build import apply_embedded_cflags_defaults
         apply_embedded_cflags_defaults(MCU_TARGET, env)
-        # The harness's own `fec`/`fec-xor` features add the FEC scenarios.
-        local = [f for f in MCU_EXTRA_FEATURES if f in ("fec", "fec-xor")]
+        # The harness's own `fec`/`fec-xor`/`cryptography` features add their
+        # scenarios.
+        local = [f for f in MCU_EXTRA_FEATURES if f in ("fec", "fec-xor", "cryptography")]
         features = ",".join(["mcu", *local, *(f"sedsnet/{f}" for f in MCU_EXTRA_FEATURES)])
         cmd += ["--profile", "mcu", "--target", MCU_TARGET, "--features", features]
         out = target_dir / MCU_TARGET / "mcu" / "perf-smoke-mcu"

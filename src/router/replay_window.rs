@@ -469,6 +469,7 @@ const BOOT_EPOCH_FIXED: u32 = 1 << 16;
 const BOOT_ENTROPY_GIVEN: u32 = 1 << 17;
 /// The full 32 bits of every `set_boot_entropy` value, XORed together: mixed
 /// into the start of the end-to-end seal nonces (`e2e_salt`).
+#[cfg(feature = "cryptography")]
 static SEAL_ENTROPY: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// Mix board entropy into the boot epoch of routers created after this call
@@ -490,6 +491,7 @@ pub fn set_boot_entropy(entropy: u32) {
     let folded = (entropy ^ (entropy >> 16)) & 0xFFFF;
     // A fixed epoch (`set_boot_epoch`) is kept as given.
     let relaxed = core::sync::atomic::Ordering::Relaxed;
+    #[cfg(feature = "cryptography")]
     SEAL_ENTROPY.fetch_xor(entropy, relaxed);
     let mut seed = BOOT_ENTROPY.load(relaxed);
     while seed & BOOT_EPOCH_FIXED == 0 {
@@ -521,6 +523,7 @@ pub fn set_boot_epoch(epoch: u16) {
 
 /// Set in `e2e_salt`'s value when the boot epoch and the salt come from
 /// entropy or a boot counter (always on hosted builds).
+#[cfg(feature = "cryptography")]
 pub(crate) const E2E_SALT_ENTROPY: u64 = 1 << 63;
 
 /// Where a router created now starts its end-to-end seal nonce counter: 48
@@ -537,6 +540,7 @@ pub(crate) const E2E_SALT_ENTROPY: u64 = 1 << 63;
 /// at every boot, and the process-wide seal counter, so nonces repeat only
 /// when the same epoch is given again (a boot counter wrapping after 65535
 /// boots, unless `set_boot_entropy` also differs).
+#[cfg(feature = "cryptography")]
 pub(super) fn e2e_salt(now_ms: u64, instance_seq: u64) -> u64 {
     let relaxed = core::sync::atomic::Ordering::Relaxed;
     let boot = BOOT_ENTROPY.load(relaxed);

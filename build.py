@@ -49,7 +49,7 @@ MINIMAL_STD_FEATURE_SETS = (
     "std,batch-zstd,zstd-workspace",
 )
 
-FEATURE_OPTIONS = ("embedded", "python", "timesync", "fair-admission", "ingress-target-filter", "compact-packet-store", "compact-packet-compression", "latest-value-egress", "compact-bundle", "zstd-lean", "path-estimation", "transit-refresh", "fec", "fec-xor", "fec-decode-xor", "honest-codec-caps", "batch-delta", "batch-zstd", "zstd-workspace", "pq-symmetric", "pq-aes-gcm-soft", "pq-kem", "pq-dsa", "pq-dsa-verify", "pq-dsa-reduce-ram", "pq-slh-verify", "crypto-hw-hash", "crypto-hw-aes", "crypto-hw-cryp")
+FEATURE_OPTIONS = ("embedded", "python", "timesync", "fair-admission", "ingress-target-filter", "compact-packet-store", "compact-packet-compression", "latest-value-egress", "compact-bundle", "zstd-lean", "path-estimation", "transit-refresh", "cryptography", "fec", "fec-xor", "fec-decode-xor", "honest-codec-caps", "batch-delta", "batch-zstd", "zstd-workspace", "pq-symmetric", "pq-aes-gcm-soft", "pq-kem", "pq-dsa", "pq-dsa-verify", "pq-dsa-reduce-ram", "pq-slh-verify", "crypto-hw-hash", "crypto-hw-aes", "crypto-hw-cryp")
 
 def qualification_profiles(features: list[str]) -> list[list[str]]:
     """Exercise feature-OFF normal storage and feature-ON compact/fair storage.

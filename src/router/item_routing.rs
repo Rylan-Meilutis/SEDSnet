@@ -166,8 +166,11 @@ impl Router {
         }
     }
 
+    /// Whether this router can seal and open end-to-end frames: never in a
+    /// build without the `cryptography` feature (none of that code links).
     pub(super) fn e2e_crypto_supported(&self) -> bool {
-        self.cfg.e2e_encryption() != RouterE2eEncryptionMode::Disabled
+        cfg!(feature = "cryptography")
+            && self.cfg.e2e_encryption() != RouterE2eEncryptionMode::Disabled
             && crate::crypto::registered_crypto_available()
     }
 
@@ -197,7 +200,9 @@ impl Router {
     /// that should take plaintext `PreferOn` frames from such a source runs
     /// `RequiredOnly`.
     pub(super) fn plaintext_refused(&self, ty: DataType, source: u32) -> bool {
-        if is_internal_control_type(ty) {
+        // A build without `cryptography` cannot open sealed frames: it takes
+        // plaintext of every type, and this check costs nothing there.
+        if !cfg!(feature = "cryptography") || is_internal_control_type(ty) {
             return false;
         }
         let mode = self.cfg.e2e_encryption();
@@ -252,8 +257,11 @@ impl Router {
     pub(super) fn e2e_seal_config(&self) -> wire_format::E2eSealConfig {
         wire_format::E2eSealConfig {
             key_id: self.cfg.e2e_key_id(),
+            #[cfg(feature = "cryptography")]
             sealer: self.e2e_sealer.load(Ordering::Relaxed),
+            #[cfg(feature = "cryptography")]
             epoch: self.origin_epoch,
+            #[cfg(feature = "cryptography")]
             salt: self.e2e_salt,
         }
     }

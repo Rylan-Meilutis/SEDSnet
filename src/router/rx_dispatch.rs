@@ -418,7 +418,10 @@ impl Router {
                 }
 
                 self.note_heard_address(env.source_address, item.src);
-                let sealed = wire_format::frame_is_sealed(bytes.as_ref());
+                // Sealed frames are opened (and plaintext refused) only in a
+                // build with `cryptography`; without it all of this folds away.
+                let sealed =
+                    cfg!(feature = "cryptography") && wire_format::frame_is_sealed(bytes.as_ref());
                 if !sealed
                     && self.plaintext_refused(env.ty, env.source_address)
                     && env.endpoints.iter().copied().any(|ep| {

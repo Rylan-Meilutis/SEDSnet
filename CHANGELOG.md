@@ -53,8 +53,9 @@ extreme remote stamps, and the C header's types, plus security fixes (see
 symbol or calling convention changed (the C ABI is the same). End-to-end
 sealed frames changed format: their associated data and nonce, and the
 built-in software cipher's tags (see "Security"); sealed frames of 11.0
-and 11.1 do not open each other.
-Duplicate suppression now judges stale frames by packet ID instead of
+and 11.1 do not open each other. Embedded routers seal and open frames
+only with the new `cryptography` feature (CMake
+`SEDSNET_ENABLE_CRYPTOGRAPHY=ON`, which boards already set). Duplicate suppression now judges stale frames by packet ID instead of
 dropping them, launch and abort commands included (see "Security"). The
 C header now states the real types of some returns and arguments, which
 C++ code that stored those returns as `SedsResult` must follow (see
@@ -86,6 +87,22 @@ C++ code that stored those returns as `SedsResult` must follow (see
 
 ### Security
 
+- **Build change (embedded):** router end-to-end sealing is feature
+  `cryptography`, implied by `std` (hosted builds and Python are
+  unchanged) and opt-in on embedded through CMake
+  `SEDSNET_ENABLE_CRYPTOGRAPHY=ON` (the option boards already set; 8.0.0
+  had made it a no-op). Everything below that matters only when frames are
+  sealed (sealing, opening, the seal nonce counter and salt, downgrade
+  refusal, the replay-window rollback, the software cipher's framing)
+  builds with it, so an embedded image that never seals links none of it
+  and pays nothing for it: the flight computer's image is smaller than
+  before. Without the feature a router takes plaintext of every type,
+  forwards sealed frames unchanged (relays need no key), and refuses to
+  send `RequireOn` types (`BadArg`, as with `Disabled`); the crypto API
+  itself (keys, providers, direct seal/open, credentials) is always built.
+  The perf smoke's default mcu image has no `cryptography`; the
+  `mcu[cryptography]` profile gates sealing boards and the crypto.*
+  scenarios (also run in CI).
 - A single injected frame can no longer silence a source. Duplicate
   suppression runs before any authentication (a sealed frame is judged
   before it is opened, and plaintext has none), and one frame carrying a

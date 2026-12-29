@@ -18,7 +18,7 @@ crate-type = ["rlib", "staticlib"]
 
 [features]
 default = ["std", "timesync", "compact-bundle", "fec"]
-std = ["serde", "serde/std", "serde_json", "serde_json/std", "path-estimation", "transit-refresh"]
+std = ["serde", "serde/std", "serde_json", "serde_json/std", "path-estimation", "transit-refresh", "cryptography"]
 # Embedded builds advertise zstd payload decoding only after declaring a
 # decoder (`init_zstd_workspace` with one, or `set_zstd_decode_capable`).
 embedded = ["timesync", "serde", "serde_json", "serde_json/alloc", "honest-codec-caps"]
@@ -37,6 +37,14 @@ path-estimation = []
 # embedded, for boards that forward between sides (single-side boards never
 # do, and save the code).
 transit-refresh = []
+# End-to-end sealing by routers: sealing, opening, the seal nonce counter,
+# downgrade refusal and the replay-window rollback for frames that fail to
+# open. Implied by `std`; opt-in on embedded (CMake
+# `SEDSNET_ENABLE_CRYPTOGRAPHY=ON`) for boards that seal or open frames.
+# Without it none of that code links, a router takes plaintext of every type,
+# forwards sealed frames unchanged, and refuses to send `RequireOn` types.
+# The crypto API itself (keys, providers, credentials) is always built.
+cryptography = []
 timesync = []
 # Private handle-managed packet arena; leaves the application allocator unchanged.
 fair-admission = []

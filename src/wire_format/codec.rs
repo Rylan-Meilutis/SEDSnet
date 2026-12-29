@@ -274,10 +274,11 @@ pub(crate) fn verify_frame_crc(buf: &[u8]) -> TelemetryResult<()> {
 }
 
 /// Seals this process has made (every router): the nonce counter.
+#[cfg(feature = "cryptography")]
 static E2E_SEALS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// Test only: continue the seal counter from `count`.
-#[cfg(test)]
+#[cfg(all(test, feature = "cryptography"))]
 pub(crate) fn set_e2e_seal_count(count: u32) {
     E2E_SEALS.store(count, core::sync::atomic::Ordering::Relaxed);
 }
@@ -296,6 +297,12 @@ pub(crate) fn set_e2e_seal_count(count: u32) {
 /// random epochs, 0 with a boot counter, see `set_boot_epoch`). An embedded
 /// build given neither `set_boot_epoch` nor `set_boot_entropy` would draw
 /// the same values at every identical boot, so it refuses to seal.
+#[cfg(not(feature = "cryptography"))]
+fn seal_nonce(_: E2eSealConfig) -> TelemetryResult<[u8; E2E_NONCE_LEN]> {
+    Err(TelemetryError::Pack("built without cryptography"))
+}
+
+#[cfg(feature = "cryptography")]
 fn seal_nonce(seal: E2eSealConfig) -> TelemetryResult<[u8; E2E_NONCE_LEN]> {
     if seal.salt & crate::router::E2E_SALT_ENTROPY == 0 {
         return Err(TelemetryError::Pack(
@@ -368,6 +375,9 @@ pub(super) fn write_encrypted_payload(
     out: &mut Vec<u8>,
     reliable: core::ops::Range<usize>,
 ) -> TelemetryResult<()> {
+    if !cfg!(feature = "cryptography") {
+        return Err(TelemetryError::Pack("built without cryptography"));
+    }
     let key_id = seal.key_id;
     let aad_end = out.len();
     let nonce = seal_nonce(seal)?;
@@ -421,6 +431,9 @@ pub(super) fn read_encrypted_payload(
     reliable: core::ops::Range<usize>,
     plaintext_len: usize,
 ) -> TelemetryResult<Vec<u8>> {
+    if !cfg!(feature = "cryptography") {
+        return Err(TelemetryError::Unpack("built without cryptography"));
+    }
     let key_id = u32::try_from(read_uleb128(r)?)
         .map_err(|_| TelemetryError::Unpack("e2e key id too large"))?;
     let wire_payload_len = usize::try_from(read_uleb128(r)?)

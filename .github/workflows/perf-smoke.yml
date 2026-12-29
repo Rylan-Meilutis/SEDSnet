@@ -51,3 +51,6 @@ jobs:
 
       - name: 'Run the performance smoke'
         run: python3 tools/perf-smoke/perf_smoke.py
+
+      - name: 'Run the performance smoke with router sealing (boards that seal)'
+        run: python3 tools/perf-smoke/perf_smoke.py --mcu-features cryptography
