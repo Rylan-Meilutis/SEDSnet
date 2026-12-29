@@ -216,7 +216,10 @@ C++ code that stored those returns as `SedsResult` must follow (see
     newest frame, starts no window, is judged by packet ID and is counted
     in `old_epoch_frames`. On a restart the window kept besides the new one
     is the newer of the current and the previous epoch's (by newest
-    timestamp), not always the current one;
+    timestamp), not always the current one. A sealing source heard again
+    after its window went to another source, or a boot that draws a
+    remembered epoch again, starts a window in which that remembered run's
+    frames are judged by packet ID, never new;
   - a restart is no longer confirmed by packet ID first (added earlier in
     11.1): it could take the first frame of a board that booted
     identically (same stamp, packet nonce and payload, so the same packet
@@ -230,14 +233,23 @@ C++ code that stored those returns as `SedsResult` must follow (see
     counted in `old_epoch_frames`;
   - **Replay limit, stated plainly:** a recorded sealed frame is
     recognised while its source's current or previous window covers it,
-    while its run is remembered, or while the packet-ID caches remember it.
+    while its run is remembered, or while the packet-ID caches remember it
+    (reliable frames are kept there over the senders' re-send window;
+    best-effort frames accepted by their window are not kept there, so a
+    recorded best-effort frame judged by packet ID is delivered once more).
     Otherwise it is delivered again, and these remain: a frame of a run the
     receiver never heard or no longer remembers (before the receiver
     started, or more than 4 restarts back) starts a window as a new boot
     would; the current run keeps its window when its frames are stamped
     later than the replayed ones (network time), but a source stamping
-    uptime has no such order, and two such frames in a row can then discard
-    its current run's window (as above, before this change). A receiver
+    uptime has no such order, nor does one whose clock stepped back (its
+    recorded frames from before the step can be stamped later than its
+    current run), and two such frames in a row can then discard its current
+    run's window (as above, before this change). Only `RX_REPLAY_PEERS`
+    sealing sources are tracked (12 on embedded, 64 on hosts by default);
+    the list never shrinks, and sealing sources beyond it (counted in
+    `sealed_sources_untracked`) get none of this: any frame moves their
+    window, as for a plaintext source. A receiver
     that restarts has no windows or caches: every recorded sealed frame of
     the source's current run is delivered again once (as in 11.0). The
     application's interlocks must refuse a command that is not valid when

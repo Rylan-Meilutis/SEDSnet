@@ -353,9 +353,10 @@ must not change what a later genuine sealed frame is judged by:
   (a failed onward send cannot make a copy new); a failed local handler un-marks it as above;
 - the first frame that opens from a source starts its window again (what plaintext marked
   before is not kept), and the source is remembered as sealing, apart from its window (up to
-  `RX_REPLAY_PEERS` sources, kept when the window is given to another source; more are counted
-  in `sealed_sources_untracked` and treated as not sealing). From then on its plaintext frames
-  are judged by packet ID alone and move no window;
+  `RX_REPLAY_PEERS` sources, kept when the window is given to another source; the list never
+  shrinks, and more are counted in `sealed_sources_untracked` and treated as plain sources, with
+  none of the protection below). From then on its plaintext frames are judged by packet ID alone
+  and move no window;
 - plaintext of a `RequireOn` type (every type under `ForceAll`) is judged by packet ID alone,
   reaches no local handler or network variable cache, is never receipted (its retries
   neither), is counted in `plaintext_refused` and returns `PermissionDenied`; it is still
@@ -366,7 +367,9 @@ must not change what a later genuine sealed frame is judged by:
   of one stamped no later than that run's newest frame is a recorded frame: it starts no window,
   is judged by packet ID and is counted in `old_epoch_frames`. A later boot that draws such an
   epoch again restarts the window once its frames are stamped later than that run's newest
-  (until then its frames are judged by packet ID and delivered). On a restart the window kept
+  (until then its frames are judged by packet ID and delivered); a window started again in a
+  remembered epoch (that boot, or the source heard again after its window went to another
+  source) judges that remembered run's frames by packet ID, never as new. On a restart the window kept
   besides the new one is the newer of the current and the previous epoch's (by newest
   timestamp), so with network-time stamps frames of earlier boots replayed one after another do
   not push the current run's window out. Delivered reliable frames are kept in the packet-ID
@@ -374,10 +377,12 @@ must not change what a later genuine sealed frame is judged by:
   cache;
 - replay protection for recorded sealed frames reaches only that far: a recorded frame is
   delivered again once its source's windows no longer cover it, its run is not remembered (one
-  the receiver never heard, or more than 4 restarts back) and the ID caches have forgotten it.
+  the receiver never heard, or more than 4 restarts back) and the ID caches have forgotten it
+  (best-effort frames accepted by their window are never in the ID caches: such a frame judged
+  by packet ID is delivered once more).
   Such a frame of an unremembered run starts a window as a new boot would; a source stamping
-  uptime gives no order between runs, so two such frames in a row can discard its current run's
-  window. A receiver that restarts has no windows or caches: every recorded sealed frame of the
+  uptime, or one whose clock stepped back, gives no order between runs, so two such frames in a
+  row can discard its current run's window. A receiver that restarts has no windows or caches: every recorded sealed frame of the
   source's current run is delivered again once;
 - a relay with this build but without cryptography in use (mode `Disabled`, no provider)
   cannot open sealed frames: it judges them by their window, and confirms a duplicate by the
