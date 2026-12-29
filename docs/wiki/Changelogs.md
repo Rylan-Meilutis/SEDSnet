@@ -6,7 +6,9 @@
   answers the publisher's retries from its receipt cache up to
   `reliable_max_retries` times (was a fixed four), once per retry interval.
 - Fix: a late joiner's network variable refresh crosses a router that
-  forwarded the original value without managing the variable.
+  forwarded the original value without managing the variable (feature
+  `transit-refresh`: implied by `std`, CMake `SEDSNET_TRANSIT_REFRESH=ON` on
+  embedded boards that forward between sides).
 - Fix: `seds_pkt_pack_len` is an upper bound that counts the packet nonce;
   `seds_pkt_pack` returns `SEDS_SIZE_MISMATCH` for a short buffer.
 - Fix: embedded builds advertise zstd payload decoding (`0x40`) only after
@@ -15,9 +17,9 @@
   the `_ex` log functions' queue flag is an `int`, enum arguments use their
   integer types, and host CMake builds declare the compact-bundle functions.
   C++ code storing those returns as `SedsResult` needs `int32_t`.
-- Fix: time sync saturates or wraps on extreme remote stamps instead of
-  overflowing; topology normalisation and same-process address seniority
-  no longer depend on order or timing.
+- Fix: time sync wraps explicitly on extreme remote stamps instead of
+  panicking in debug builds; topology normalisation (duplicates merged)
+  and same-process address seniority no longer depend on order or timing.
 - Documented and pinned: local consumption, every-holder delivery, compact
   identity addresses beyond one hop, `SEDS_IO` for a reliable send with no
   route, per-neighbour client stats.

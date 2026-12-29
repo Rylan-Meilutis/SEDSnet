@@ -99,7 +99,12 @@ C++ code that stored those returns as `SedsResult` must follow (see
   frame (below its source's window or from the source's previous boot) or
   the router's own echo, and a fresh value of the type passing the router
   ends the wait. While no such GET waits, the cost is one atomic load per
-  received frame.
+  received frame; while one waits, frames skip the plain-transit shortcut
+  and take the general receive path. New feature `transit-refresh`
+  (implied by `std`; opt-in on embedded with CMake
+  `SEDSNET_TRANSIT_REFRESH=ON`): boards that forward between sides (radio
+  relays, gateways) enable it to get this fix; single-side boards never
+  forward and keep their flash.
 - `seds_pkt_pack_len` returns a size that always holds the frame
   `seds_pkt_pack` writes. It counts the packet nonce (up to two bytes) that
   packing adds when the timestamp is not newer than an earlier packet of the
@@ -129,14 +134,17 @@ C++ code that stored those returns as `SedsResult` must follow (see
 
 - Time sync no longer overflows on extreme remote stamps. The exchange
   and the clock fit combined peer-supplied t2/t3 and the monotonic phase
-  with plain arithmetic, which panicked in debug builds and wrapped in
-  release on corrupt or extreme values (for example a huge peer
-  turnaround). The modular phase now wraps by design and delays, offsets
-  and slew readings saturate. Behaviour changes only for such values.
-- Discovery topology normalisation keeps the same entry for a duplicated
-  sender whatever the input order: ties on the sender ID now break by most
-  endpoints, then time sync sources, then connections, and the richest
-  entry is kept. Before, the survivor depended on arrival order.
+  with plain arithmetic, which panicked in debug builds on corrupt or
+  extreme values (for example a huge peer turnaround). It now wraps
+  explicitly, as release builds always computed it (no code size or speed
+  change there); the exchange's below-minimum deficit stays exact past
+  `i64::MAX`, and a responder turnaround span past `i64::MAX` is rejected
+  instead of wrapping into range.
+- Discovery topology normalisation merges the entries of a duplicated
+  sender (the union of their reachable endpoints, time sync sources and
+  connections), so the result no longer depends on the input order; before,
+  one entry survived, chosen by arrival order and the sort. The duplicate's
+  lists move over without copies.
 - "Older wins" address and hostname arbitration between routers of one
   process follows creation order. The birth stamp keeps its wire form
   (clock ms * 10^6 + instance sequence) but never falls at or below the
