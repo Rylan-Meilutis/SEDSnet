@@ -86,9 +86,10 @@ pub const ORDERED_RX_STREAMS: usize = match option_env!("ORDERED_RX_STREAMS") {
 pub const ORDERED_RX_HISTORY: usize = 4;
 
 /// Sources whose application frames are tracked by an anti-replay window
-/// (see `ReliableOrigin`), each `RX_REPLAY_WINDOW / 8 + 40` bytes, allocated
-/// as sources appear (exactly: no spare capacity). Every router that
-/// originates data is a source. A further source is judged by packet ID (the
+/// (see `ReliableOrigin`), each `RX_REPLAY_WINDOW / 8 + 48` bytes, allocated
+/// as sources appear (exactly: no spare capacity), plus
+/// `RX_REPLAY_WINDOW / 8 + 2` for the previous epoch's window once a source
+/// has changed epoch. Every router that originates data is a source. A further source is judged by packet ID (the
 /// recent-ID caches) until a tracked one has been silent for
 /// `RX_REPLAY_IDLE_MS`. 12 on embedded covers a nine-router vehicle network
 /// with margin; 64 on host.
@@ -110,7 +111,7 @@ pub const RX_REPLAY_PEERS: usize = match option_env!("RX_REPLAY_PEERS") {
 /// (the reliable re-send window, about 6 s; relay, backup-station and multipath copies
 /// lag far less). A copy is recognised until the source has originated
 /// `RX_REPLAY_WINDOW - 64` to `RX_REPLAY_WINDOW` newer frames (the window
-/// moves in 64-frame blocks); older ones are dropped unreceipted. 512
+/// moves in 64-frame blocks); older ones are judged by packet ID. 512
 /// covers 75 frames/s for 6 s (embedded), 4096 covers 680 frames/s (host).
 /// An embedded node that receives or relays a faster source (a 100 frame/s
 /// sensor node) should build with 1024 (64 more bytes per tracked source).

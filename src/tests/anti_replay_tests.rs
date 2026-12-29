@@ -171,7 +171,7 @@ fn every_copy_of_a_frame_is_delivered_once_however_late() {
 }
 
 #[test]
-fn frames_below_the_window_are_dropped_unreceipted() {
+fn frames_below_the_window_are_judged_by_packet_id() {
     let now = Arc::new(AtomicU64::new(1_000));
     let (src, wire) = source("AR_SRC_FLOOR", now.clone());
     let sink = sink(now);
@@ -180,26 +180,31 @@ fn frames_below_the_window_are_dropped_unreceipted() {
     for value in 2..=(WINDOW as u32 + 64) {
         sink.rx(&send(&src, &wire, "AR_SRC_FLOOR", value));
     }
-    // Arriving after the window passed it: never delivered (the sender
-    // would have resolved it long before; see the retry lifetime sizing).
+    // Arriving after the window passed it: stale, so judged by packet ID
+    // (a window any injected frame can move never drops a frame alone).
+    // Never seen, so delivered once; its copy is a duplicate.
     sink.rx(&missed);
-    assert_eq!(sink.delivered(1), 0);
+    assert_eq!(sink.delivered(1), 1);
     assert_eq!(sink.stats().stale, 1);
-    // Nothing was sent for it (no receipt, no forwarding).
     sink.out.lock().unwrap().clear();
     sink.rx(&missed);
-    let sent: Vec<_> = sink
-        .out
-        .lock()
+    assert_eq!(sink.delivered(1), 1);
+    assert_eq!(sink.stats().stale, 2);
+    // The copy is not forwarded anywhere (at most receipted).
+    let ty = crate::wire_format::peek_routing_frame_info(&missed)
         .unwrap()
-        .iter()
-        .map(|f| crate::wire_format::peek_routing_frame_info(f).map(|i| i.envelope.ty))
-        .collect();
+        .envelope
+        .ty;
     assert!(
-        sent.is_empty(),
-        "a stale frame must not be receipted: {sent:?}"
+        !sink
+            .out
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|f| crate::wire_format::peek_routing_frame_info(f)
+                .is_ok_and(|i| i.envelope.ty == ty)),
+        "a stale copy was forwarded"
     );
-    assert_eq!(sink.delivered(1), 0);
 }
 
 #[test]
@@ -227,13 +232,14 @@ fn a_restarted_source_is_delivered_and_its_old_copies_are_not() {
         sink.rx(&send(&after, &wire, "AR_SRC_REBOOT", value));
     }
     assert!((1_001..=1_050).all(|v| sink.delivered(v) == 1));
-    // Late copies from before the restart: stale, not a new boot.
+    // Late copies from before the restart: duplicates by the previous
+    // epoch's window, not a new boot.
     for frame in old.iter().rev().take(20) {
         sink.rx(frame);
     }
     assert!((281..=300).all(|v| sink.delivered(v) == 1));
     let stats = sink.stats();
-    assert_eq!((stats.restarts, stats.stale), (1, 20));
+    assert_eq!((stats.restarts, stats.duplicates, stats.stale), (1, 20, 0));
     // The new boot keeps flowing.
     sink.rx(&send(&after, &wire, "AR_SRC_REBOOT", 2_000));
     assert_eq!(sink.delivered(2_000), 1);

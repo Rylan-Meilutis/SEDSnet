@@ -234,7 +234,7 @@ impl Router {
         item: &RouterRxItem,
         duplicate: bool,
         ty: DataType,
-        origin_source: Option<u32>,
+        origin: Option<super::replay_window::RemoteOrigin>,
     ) -> TelemetryResult<()> {
         let Some(src) = item.src else {
             return Ok(());
@@ -263,11 +263,15 @@ impl Router {
         };
         let now = self.clock.now_ms();
         let mut state = self.state.lock();
-        // Only a genuine replay from elsewhere answers a pass-through grant;
-        // this router's own echo (of this or an earlier boot) never does, nor
-        // a frame without an origin. (Stale frames never get here: the
-        // receive path drops them first.)
-        let own_echo = origin_source.is_none_or(|source| source == state.own_source);
+        // Only a genuine replay from elsewhere answers a pass-through grant:
+        // never this router's own echo (of this or an earlier boot), a frame
+        // without an origin, or a frame of an earlier run of its source (a
+        // duplicate by the previous epoch's window, or below the window and
+        // a duplicate by packet ID).
+        let replay = duplicate
+            && origin.is_some_and(|origin| {
+                origin.source != state.own_source && state.rx_replay.in_current_run(origin)
+            });
         let current = state
             .local_services
             .as_ref()
@@ -322,7 +326,7 @@ impl Router {
                             && ((request.upstream == src && request.value_id == id)
                                 || (TRANSIT_REFRESH
                                     && request.value_id == MANAGED_PASS_THROUGH_GRANT
-                                    && !own_echo))
+                                    && replay))
                     })
                     .map(|request| (side, *request))
             });

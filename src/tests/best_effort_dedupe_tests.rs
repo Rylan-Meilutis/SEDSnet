@@ -290,7 +290,8 @@ fn restarts_new_epoch_and_reused_epoch() {
         old.push(f);
     }
     drop(before);
-    // New boot epoch: delivered at once; old copies stale.
+    // New boot epoch: delivered at once; old copies are duplicates by the
+    // previous epoch's window.
     let (after, wire) = source("BE_SRC_REBOOT", &now);
     let mut run = Vec::new();
     for v in 1_001..=1_100 {
@@ -332,11 +333,15 @@ fn restarts_new_epoch_and_reused_epoch() {
     );
     assert_eq!(sink.stats().epoch_reuses, 1);
     // Late copies of the previous run (sequences now ahead of the window)
-    // are recognised by their older stamps.
+    // are recognised by their older stamps as stale, and stale frames are
+    // judged by packet ID (a moved window never drops a frame alone): a
+    // best-effort copy the ID caches never held is delivered once more,
+    // and only once.
     for f in run.iter().skip(60) {
         sink.rx(1, f);
+        sink.rx(0, f);
     }
-    assert!((1_061..=1_100).all(|v| sink.delivered(v) == 1));
+    assert!((1_061..=1_100).all(|v| sink.delivered(v) == 2));
     // Copies of the reused-epoch frames remain duplicates.
     sink.rx(1, &first);
     assert_eq!(sink.delivered(2_001), 1);

@@ -406,14 +406,17 @@ impl Router {
     /// `remote`: the item's source address, origin and timestamp
     /// (`item_remote_origin`, or the caller's already-parsed header).
     ///
-    /// Whether `item` is new, a duplicate (do not deliver or forward it; a
-    /// reliable one is receipted), or to be dropped without a receipt
-    /// (`Stale`; see `ReplayVerdict`). An application frame with an origin is
-    /// judged by its source's anti-replay window, exactly, whatever its
-    /// reliability class; an echo of this router's own frame (its source and
-    /// boot epoch) is a duplicate. Frames without an origin, and frames whose
-    /// source finds no free window (`Deferred`), are judged by the recent
-    /// packet-ID caches.
+    /// Whether `item` is new or a duplicate (do not deliver or forward it; a
+    /// reliable one is receipted); never `Stale` or `Deferred`. An
+    /// application frame with an origin is judged by its source's
+    /// anti-replay window, exactly, whatever its reliability class; an echo
+    /// of this router's own frame (its source and boot epoch) is a
+    /// duplicate. Frames without an origin, frames whose source finds no
+    /// free window (`Deferred`) and frames the window calls `Stale` are
+    /// judged by the recent packet-ID caches: the window's state is moved by
+    /// unauthenticated frames, so it may say a frame is a copy only when the
+    /// frame's own (epoch, sequence) is marked, never drop one for being
+    /// behind it.
     pub(super) fn rx_dedupe_with_origin(
         &self,
         item: &RouterItem,
@@ -448,11 +451,12 @@ impl Router {
                         }
                         return Ok(ReplayVerdict::New);
                     }
-                    // No window free: fall back to the packet-ID caches
-                    // below (never starve a source, never drop a frame
-                    // unjudged).
-                    ReplayVerdict::Deferred => {}
-                    other => return Ok(other),
+                    // No window free, or stale by a window that any
+                    // unauthenticated frame can move (a forged boot epoch or
+                    // sequence): judged by the packet-ID caches below, so
+                    // no frame is ever dropped on window state alone.
+                    ReplayVerdict::Deferred | ReplayVerdict::Stale => {}
+                    ReplayVerdict::Duplicate => return Ok(ReplayVerdict::Duplicate),
                 }
             }
         }

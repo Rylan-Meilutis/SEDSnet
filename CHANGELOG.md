@@ -48,8 +48,11 @@
 Fixes for end-to-end reliable recovery across transit routers, network
 variable refreshes for late joiners, `seds_pkt_pack_len`/`seds_pkt_pack`,
 the payload compression bit embedded builds advertise, time sync on
-extreme remote stamps, and the C header's types. No frame format, C struct
-layout, symbol or calling convention changed (the C ABI is the same); the
+extreme remote stamps, and the C header's types, plus security fixes (see
+"Security"). No frame format, C struct layout, symbol or calling
+convention changed (the C ABI is the same), but duplicate suppression now
+judges stale frames by packet ID instead of dropping them, launch and
+abort commands included (see "Security"); the
 C header now states the real types of some returns and arguments, which
 C++ code that stored those returns as `SedsResult` must follow (see
 "Header changes"). Rebuild boards and the station together as usual.
@@ -77,6 +80,37 @@ C++ code that stored those returns as `SedsResult` must follow (see
   did `SEDS_ENABLE_FEC`: the host library always exports the compact-bundle
   functions (Cargo default features), but the header hid them unless
   `SEDSNET_COMPACT_BUNDLE=ON`. Embedded builds still need the option.
+
+### Security
+
+- A single injected frame can no longer silence a source. Duplicate
+  suppression runs before any authentication (a sealed frame is judged
+  before it is opened, and plaintext has none), and one frame carrying a
+  victim's source address and a new boot epoch made the receiver treat the
+  victim as restarted: every later genuine frame of the victim, of every
+  application type (urgent commands, heartbeats, telemetry), was dropped as
+  stale without a receipt until the victim rebooted. A forged sequence far
+  ahead, or a forged late timestamp, did the same for up to 32767 of the
+  victim's frames. Now, for plaintext and sealed frames alike:
+  - a receiver keeps the window of a source's previous epoch when the
+    source changes epoch (`RX_REPLAY_WINDOW / 8 + 2` bytes of heap per
+    source that ever changed epoch), so frames of that epoch are judged
+    exactly: new ones are delivered, copies are duplicates. A genuine
+    restart is still accepted at its first frame, with no delay;
+  - a frame the window calls stale (below the floor, from a previous run
+    with the same epoch, or of the previous epoch with no window) is no
+    longer dropped: it is judged by packet ID (the recent-ID caches), as a
+    frame without an origin is, on delivery and on the transit path.
+  **Behaviour change, plaintext command frames included:** a stale frame is
+  delivered (and a reliable one receipted) unless the ID caches still hold
+  it. A copy lagging more than the window, a copy from a board's previous
+  run that reused its epoch, or a recorded plaintext frame replayed after
+  the ID caches forgot it can now be delivered where 11.0 dropped it. This
+  applies to every type, launch and abort commands among them: plaintext
+  has no authentication, and the application's own interlocks (state,
+  arming, permission) must refuse a command that is not valid when it
+  arrives. Late copies from before a restart with a new epoch remain
+  duplicates. The bytes of plaintext frames are unchanged.
 
 ### Fixed
 

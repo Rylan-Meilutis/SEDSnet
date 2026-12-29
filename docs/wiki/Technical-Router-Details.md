@@ -305,16 +305,26 @@ IPsec/DTLS), shared by all of the source's frames:
 - a sequence whose bit is set is a **duplicate**: not delivered or forwarded again. A reliable
   one is receipted as before, so a sender that missed the receipt stops retrying; a best-effort
   one is dropped silently;
-- a sequence below the window floor is **stale**: dropped without delivery and without a
-  receipt. It is either a copy of a frame accepted long ago or a frame the sender has already
-  resolved: the window covers `RX_REPLAY_WINDOW` frames the source originated after it (any
+- a sequence below the window floor is **stale**. It is judged by packet ID (the recent-ID
+  caches), as a frame without an origin is: a copy those caches still hold is a duplicate,
+  anything else is delivered. Stale is never a drop on its own, because the window is judged
+  before any authentication and one injected frame with a victim's source address (a new
+  boot epoch, a sequence far ahead, a late timestamp) can move it; were stale frames dropped,
+  every genuine frame after it would be dropped until the victim rebooted. The price is that a
+  stale copy the ID caches have forgotten (a best-effort copy from before a restart, one
+  lagging more than the window, or a recorded plaintext frame replayed later) is delivered once
+  more. This holds for every type, plaintext commands included: an application must refuse a
+  command that is not valid in its current state (arming, state, permission interlocks). A stale frame is usually a copy of a
+  frame accepted long ago or a frame the sender has already resolved: the window covers `RX_REPLAY_WINDOW` frames the source originated after it (any
   type, destination or class), longer than the reliable retry lifetime (12 retries x 400 ms
   plus margin, about 6 s at the N0; 512 frames is 75 frames/s for 6 s, 4096 is 680
   frames/s; build an embedded node that hears a faster source, such as a 100 frame/s N6,
   with `RX_REPLAY_WINDOW=1024`). Best-effort copies (relays, multipath, N7) lag far less. A sender that has not
   seen a receipt within its retries reports the frame exhausted, as for any lost frame;
-- a new boot epoch means the source restarted: its window starts again from that frame. Frames
-  from the epoch before are stale. Host routers draw the epoch from the OS; embedded boards
+- a new boot epoch means the source restarted: its window starts again from that frame, with
+  no delay. The old window is kept for the epoch before, so that epoch's late copies are still
+  duplicates and its unseen frames new (a frame injected with a forged epoch therefore cannot
+  silence the genuine one); frames of older epochs count as a new boot. Host routers draw the epoch from the OS; embedded boards
   should call `set_boot_epoch` (`seds_set_boot_epoch`) with a boot counter kept in flash or
   backup RAM, or `set_boot_entropy` (`seds_set_boot_entropy`) with a hardware RNG value, before
   creating routers, so an identical reboot does not reuse an epoch. A source that
@@ -323,7 +333,7 @@ IPsec/DTLS), shared by all of the source's frames:
   accepted from the source cannot be a copy; the window restarts at it (`epoch_reuses`), and
   frames stamped at or before the previous run's newest are that run's copies (stale). Until a
   restarted board's clock passes its previous run's newest stamp (a network-time board: once it
-  is synchronised again) its frames are not recognised, so give boards entropy;
+  is synchronised again) its frames are judged by packet ID, so give boards entropy;
 - this router's own frames coming back (a loop, a reflection: its source address and boot
   epoch) are dropped as `echoes`; its own sends are not recorded anywhere;
 - up to `RX_REPLAY_PEERS` sources are tracked (windows allocated as sources appear). A source
@@ -332,9 +342,10 @@ IPsec/DTLS), shared by all of the source's frames:
   frames without an origin are, rather than evicting a window a late copy may still need;
 - a frame whose local handling failed is un-marked, so its re-send is accepted.
 
-Memory: `RX_REPLAY_WINDOW / 8 + 40` bytes per tracked source, allocated exactly as sources
-appear: 104 bytes on embedded (window 512, up to 12 sources), 552 bytes on hosts (window 4096,
-up to 64 sources). All three limits are build-time constants (`RX_REPLAY_PEERS`, `RX_REPLAY_WINDOW`,
+Memory: `RX_REPLAY_WINDOW / 8 + 48` bytes per tracked source, allocated exactly as sources
+appear: 112 bytes on embedded (window 512, up to 12 sources), 560 bytes on hosts (window 4096,
+up to 64 sources); a source that has changed epoch holds a second window (`RX_REPLAY_WINDOW /
+8 + 2` bytes, heap) for its previous epoch. All three limits are build-time constants (`RX_REPLAY_PEERS`, `RX_REPLAY_WINDOW`,
 `RX_REPLAY_IDLE_MS`; `build.py --env`, CMake `SEDSNET_ENV_<KEY>`). `export_runtime_stats()`
 reports `reliable.anti_replay` (own epoch, tracked sources, duplicates, stale, deferred,
 restarts, epoch_reuses, echoes, forgotten) in Rust, the C runtime stats JSON and Python.

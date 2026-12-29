@@ -67,8 +67,10 @@ impl Router {
             }
             Some(remote) => match st.rx_replay.check(remote, now_ms) {
                 super::replay_window::ReplayVerdict::New => Some(false),
-                super::replay_window::ReplayVerdict::Deferred => None,
-                _ => Some(true),
+                // Stale: by packet ID, as in `rx_dedupe_with_origin`.
+                super::replay_window::ReplayVerdict::Deferred
+                | super::replay_window::ReplayVerdict::Stale => None,
+                super::replay_window::ReplayVerdict::Duplicate => Some(true),
             },
             None => None,
         };

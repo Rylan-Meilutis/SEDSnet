@@ -398,9 +398,8 @@ impl Router {
         let duplicate = match self.rx_dedupe_with_origin(&item.data, remote)? {
             super::replay_window::ReplayVerdict::New => false,
             super::replay_window::ReplayVerdict::Duplicate => true,
-            // Below its source's window or from its previous boot: neither
-            // delivered nor receipted (an outstanding sender retries).
-            // (`Deferred` is judged by packet ID and never returned.)
+            // (`Stale` and `Deferred` are judged by packet ID and never
+            // returned.)
             super::replay_window::ReplayVerdict::Stale
             | super::replay_window::ReplayVerdict::Deferred => return Ok(()),
         };
@@ -422,12 +421,7 @@ impl Router {
                         .ty
                 }
             };
-            self.forward_requested_managed_observation(
-                item,
-                duplicate,
-                ty,
-                remote.map(|remote| remote.source),
-            )?;
+            self.forward_requested_managed_observation(item, duplicate, ty, remote)?;
         }
         if duplicate {
             let shared_pending = if item.src.is_some()

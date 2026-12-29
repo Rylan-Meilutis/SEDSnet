@@ -528,6 +528,8 @@ mod anti_replay_tests;
 #[cfg(test)]
 mod best_effort_dedupe_tests;
 #[cfg(test)]
+mod forged_origin_tests;
+#[cfg(test)]
 mod reliable_tests;
 
 #[cfg(all(test, feature = "fec"))]

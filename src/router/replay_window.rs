@@ -7,10 +7,29 @@
 //! the highest sequence it has accepted and a bitmap of the
 //! [`RX_REPLAY_WINDOW`](crate::config::RX_REPLAY_WINDOW) sequences at and below
 //! it (as in IPsec/DTLS anti-replay). A copy whose bit is set is a duplicate,
-//! however late, whichever path, retransmit or replay it came from; a frame
-//! below the window floor, or from the source's previous epoch, is stale and
-//! dropped without a receipt (it is never delivered twice). A new epoch means
-//! the source restarted: its window starts again.
+//! however late, whichever path, retransmit or replay it came from. A frame
+//! below the window floor is stale. A new epoch means the source restarted:
+//! its window starts again, and the old one is kept for the previous epoch
+//! (one more window per source that ever changed epoch); frames of older
+//! epochs are new.
+//!
+//! Stale is not a drop. Frames are judged here before any authentication
+//! (a sealed frame before it is opened, a plaintext one never), so one
+//! injected frame carrying a victim's source address can move its window: a
+//! new epoch, a sequence far ahead or a late timestamp. Were stale frames
+//! dropped, every later genuine frame of the victim would be stale until it
+//! rebooted (a forged epoch now only moves the genuine one to the
+//! previous-epoch window, where its frames are still new). The router
+//! therefore judges a stale frame by its packet ID (the recent-ID caches)
+//! like a frame without an origin: a copy it remembers is a duplicate,
+//! anything else is delivered. Only a frame whose own (epoch, sequence) is
+//! marked is a duplicate by origin. A genuine restart is still recognised at
+//! its first frame, with no delay. The cost, for plaintext and sealed frames
+//! alike: a stale copy the ID caches no longer hold (one lagging more than
+//! the window, a copy from a board's previous run that reused its epoch, or
+//! a recorded plaintext frame replayed later) is delivered a second time, so
+//! the application's own interlocks must refuse a command that is not valid
+//! in its current state.
 //!
 //! A source that restarts with its previous epoch (an embedded board without
 //! boot entropy, see [`set_boot_entropy`]) is recognised by time: every copy
@@ -35,8 +54,8 @@ pub(super) enum ReplayVerdict {
     New,
     /// Already accepted: do not deliver again; receipt it as before.
     Duplicate,
-    /// Below the window floor or from the source's previous epoch: drop it
-    /// without delivery and without a receipt.
+    /// Below the window floor or from the source's previous epoch: the
+    /// caller judges the frame by packet ID (see the module documentation).
     Stale,
     /// Every source slot is in use by a source heard within
     /// `RX_REPLAY_IDLE_MS`: the caller judges the frame by packet ID instead.
@@ -79,6 +98,17 @@ struct ReplayPeer {
     /// `(s / 64) % WORDS`. The word holding `hwm` and the `WORDS - 1` words
     /// before it are live; a sequence in an older block is below the floor.
     bits: [u64; WORDS],
+    /// The window of `prev_epoch`, kept when the source changed epoch
+    /// (allocated at the first change, reused after): its frames are judged
+    /// exactly, so a forged new epoch cannot silence the genuine one and a
+    /// genuine restart's late copies stay duplicates.
+    prev: Option<alloc::boxed::Box<PrevWindow>>,
+}
+
+/// The window of a source's previous epoch.
+struct PrevWindow {
+    hwm: u16,
+    bits: [u64; WORDS],
 }
 
 /// A sequence's 64-frame block; blocks wrap with the sequence (65536 is a
@@ -99,6 +129,7 @@ impl ReplayPeer {
             max_ts: ts,
             old_run_ts: 0,
             bits: [0; WORDS],
+            prev: None,
         };
         peer.mark(origin.seq);
         peer
@@ -116,38 +147,63 @@ impl ReplayPeer {
     }
 
     fn check(&mut self, seq: u16) -> ReplayVerdict {
-        // Serial-number arithmetic (RFC 1982): sequences wrap at 2^16 (0 is
-        // never sent, which only shortens one step of the wrap).
-        if (seq.wrapping_sub(self.hwm) as i16) > 0 {
-            // Clear the blocks the window moves into (at most all of them).
-            let entered = usize::from(block(seq).wrapping_sub(block(self.hwm)) & 0x3FF);
-            let mut b = block(self.hwm);
-            for _ in 0..entered.min(WORDS) {
-                b = b.wrapping_add(1);
-                self.bits[usize::from(b & 0x3FF) % WORDS] = 0;
-            }
-            self.hwm = seq;
-            self.mark(seq);
-            return ReplayVerdict::New;
-        }
-        let behind = usize::from(block(self.hwm).wrapping_sub(block(seq)) & 0x3FF);
-        if behind >= WORDS {
-            return ReplayVerdict::Stale;
-        }
-        let (word, bit) = Self::slot(seq);
-        if self.bits[word] & bit != 0 {
-            return ReplayVerdict::Duplicate;
-        }
-        self.bits[word] |= bit;
-        ReplayVerdict::New
+        window_check(&mut self.hwm, &mut self.bits, seq)
     }
 
     fn forget(&mut self, seq: u16) {
-        let behind = usize::from(block(self.hwm).wrapping_sub(block(seq)) & 0x3FF);
-        if (seq.wrapping_sub(self.hwm) as i16) <= 0 && behind < WORDS {
-            let (word, bit) = Self::slot(seq);
-            self.bits[word] &= !bit;
+        window_forget(self.hwm, &mut self.bits, seq);
+    }
+
+    /// The source restarted with `origin`'s new epoch: a fresh window, and
+    /// the current one kept as the previous epoch's.
+    fn restart(&mut self, origin: ReliableOrigin, ts: u64, now_ms: u64) {
+        let mut prev = self.prev.take().unwrap_or_else(|| {
+            alloc::boxed::Box::new(PrevWindow {
+                hwm: 0,
+                bits: [0; WORDS],
+            })
+        });
+        prev.hwm = self.hwm;
+        prev.bits = self.bits;
+        let prev_epoch = self.epoch;
+        *self = ReplayPeer::start(self.source, origin, ts, prev_epoch, now_ms);
+        self.prev = Some(prev);
+    }
+}
+
+fn window_check(hwm: &mut u16, bits: &mut [u64; WORDS], seq: u16) -> ReplayVerdict {
+    // Serial-number arithmetic (RFC 1982): sequences wrap at 2^16 (0 is
+    // never sent, which only shortens one step of the wrap).
+    if (seq.wrapping_sub(*hwm) as i16) > 0 {
+        // Clear the blocks the window moves into (at most all of them).
+        let entered = usize::from(block(seq).wrapping_sub(block(*hwm)) & 0x3FF);
+        let mut b = block(*hwm);
+        for _ in 0..entered.min(WORDS) {
+            b = b.wrapping_add(1);
+            bits[usize::from(b & 0x3FF) % WORDS] = 0;
         }
+        *hwm = seq;
+        let (word, bit) = ReplayPeer::slot(seq);
+        bits[word] |= bit;
+        return ReplayVerdict::New;
+    }
+    let behind = usize::from(block(*hwm).wrapping_sub(block(seq)) & 0x3FF);
+    if behind >= WORDS {
+        return ReplayVerdict::Stale;
+    }
+    let (word, bit) = ReplayPeer::slot(seq);
+    if bits[word] & bit != 0 {
+        return ReplayVerdict::Duplicate;
+    }
+    bits[word] |= bit;
+    ReplayVerdict::New
+}
+
+fn window_forget(hwm: u16, bits: &mut [u64; WORDS], seq: u16) {
+    let behind = usize::from(block(hwm).wrapping_sub(block(seq)) & 0x3FF);
+    if (seq.wrapping_sub(hwm) as i16) <= 0 && behind < WORDS {
+        let (word, bit) = ReplayPeer::slot(seq);
+        bits[word] &= !bit;
     }
 }
 
@@ -195,17 +251,26 @@ impl ReplayTable {
                 // Newer than anything accepted from the source, so not a
                 // copy: it restarted with the same epoch.
                 let old_run_ts = peer.max_ts;
+                let prev = peer.prev.take();
                 *peer = ReplayPeer::start(source, origin, ts, peer.prev_epoch, now_ms);
+                peer.prev = prev;
                 peer.old_run_ts = old_run_ts;
                 self.stats.restarts += 1;
                 self.stats.epoch_reuses += 1;
                 return ReplayVerdict::New;
             }
             if origin.epoch == peer.prev_epoch {
-                return ReplayVerdict::Stale;
+                // Judged exactly by that epoch's window: late copies of a
+                // restarted source stay duplicates, and a genuine source
+                // keeps being heard after a forged frame moved it to a new
+                // epoch. Stale (no window, or below it) is judged by ID.
+                return match peer.prev.as_deref_mut() {
+                    Some(prev) => window_check(&mut prev.hwm, &mut prev.bits, origin.seq),
+                    None => ReplayVerdict::Stale,
+                };
             }
             // The source restarted (a new boot epoch).
-            *peer = ReplayPeer::start(source, origin, ts, peer.epoch, now_ms);
+            peer.restart(origin, ts, now_ms);
             self.stats.restarts += 1;
             return ReplayVerdict::New;
         }
@@ -235,15 +300,34 @@ impl ReplayTable {
         }
     }
 
+    /// Whether `remote` belongs to its source's current run: the epoch of
+    /// its window, not before a same-epoch restart, and within the window
+    /// (not below its floor). A duplicate outside it is a copy from an
+    /// earlier run, judged by the previous epoch's window or by packet ID.
+    pub(super) fn in_current_run(&self, remote: RemoteOrigin) -> bool {
+        let seq = remote.origin.seq;
+        self.peers
+            .iter()
+            .find(|p| p.source == remote.source)
+            .is_some_and(|p| {
+                remote.origin.epoch == p.epoch
+                    && (p.old_run_ts == 0 || remote.timestamp_ms > p.old_run_ts)
+                    && (seq.wrapping_sub(p.hwm) as i16) <= 0
+                    && usize::from(block(p.hwm).wrapping_sub(block(seq)) & 0x3FF) < WORDS
+            })
+    }
+
     /// Un-mark a frame whose local handling failed, so its re-send is
     /// accepted.
     pub(super) fn forget(&mut self, source: u32, origin: ReliableOrigin) {
-        if let Some(peer) = self
-            .peers
-            .iter_mut()
-            .find(|p| p.source == source && p.epoch == origin.epoch)
-        {
-            peer.forget(origin.seq);
+        if let Some(peer) = self.peers.iter_mut().find(|p| p.source == source) {
+            if peer.epoch == origin.epoch {
+                peer.forget(origin.seq);
+            } else if peer.prev_epoch == origin.epoch
+                && let Some(prev) = peer.prev.as_deref_mut()
+            {
+                window_forget(prev.hwm, &mut prev.bits, origin.seq);
+            }
         }
     }
 }
@@ -462,11 +546,8 @@ mod tests {
     impl ReplayPeer {
         /// `check` without marking.
         fn clone_check(&self, seq: u16) -> ReplayVerdict {
-            let mut copy = ReplayPeer {
-                bits: self.bits,
-                ..*self
-            };
-            copy.check(seq)
+            let (mut hwm, mut bits) = (self.hwm, self.bits);
+            window_check(&mut hwm, &mut bits, seq)
         }
     }
 
@@ -519,10 +600,61 @@ mod tests {
         assert_eq!(t.chk(5, o(200, 1), 0), ReplayVerdict::New);
         assert_eq!(t.chk(5, o(200, 2), 0), ReplayVerdict::New);
         assert_eq!(t.chk(5, o(200, 1), 0), ReplayVerdict::Duplicate);
-        // A late copy from before the reboot is stale, not a new boot.
-        assert_eq!(t.chk(5, o(100, 499), 0), ReplayVerdict::Stale);
+        // A late copy from before the reboot is a duplicate by the previous
+        // epoch's window, not a new boot.
+        assert_eq!(t.chk(5, o(100, 499), 0), ReplayVerdict::Duplicate);
         assert_eq!(t.chk(5, o(200, 3), 0), ReplayVerdict::New);
         assert_eq!(t.stats.restarts, 1);
+        // Two epochs back: no window, a new boot.
+        assert_eq!(t.chk(5, o(300, 1), 0), ReplayVerdict::New);
+        assert_eq!(t.chk(5, o(100, 499), 0), ReplayVerdict::New);
+        assert_eq!(t.stats.restarts, 3);
+    }
+
+    #[test]
+    fn a_forged_epoch_leaves_the_genuine_epoch_heard_exactly() {
+        // One injected frame with the source's address and a new epoch: the
+        // genuine epoch moves to the previous-epoch window, where its later
+        // frames are new and their copies duplicates.
+        let mut t = ReplayTable::default();
+        for seq in 1..=100 {
+            assert_eq!(t.chk(6, o(10, seq), 0), ReplayVerdict::New);
+        }
+        assert_eq!(t.chk(6, o(999, 1), 0), ReplayVerdict::New);
+        for seq in 101..=900 {
+            assert_eq!(t.chk(6, o(10, seq), 0), ReplayVerdict::New, "{seq}");
+            assert_eq!(t.chk(6, o(10, seq), 0), ReplayVerdict::Duplicate);
+        }
+        // A forgotten frame of the previous epoch is accepted again.
+        t.forget(6, o(10, 900));
+        assert_eq!(t.chk(6, o(10, 900), 0), ReplayVerdict::New);
+        // A forged sequence far ahead in that window makes the genuine
+        // frames stale, which the router then judges by packet ID.
+        assert_eq!(t.chk(6, o(10, 30_000), 0), ReplayVerdict::New);
+        assert_eq!(t.chk(6, o(10, 901), 0), ReplayVerdict::Stale);
+    }
+
+    #[test]
+    fn only_the_current_run_of_a_source_counts_as_current() {
+        let mut t = ReplayTable::default();
+        let r = |epoch, seq| RemoteOrigin {
+            source: 7,
+            origin: o(epoch, seq),
+            timestamp_ms: 0,
+        };
+        assert!(!t.in_current_run(r(1, 1)), "no window yet");
+        for seq in 1..=W + 10 {
+            assert_eq!(t.chk(7, o(1, seq), 0), ReplayVerdict::New);
+        }
+        assert!(t.in_current_run(r(1, W + 10)));
+        assert!(t.in_current_run(r(1, 200)));
+        assert!(!t.in_current_run(r(1, 1)), "below the window");
+        assert!(!t.in_current_run(r(1, W + 11)), "ahead of the window");
+        // After a restart, the previous epoch is an earlier run.
+        assert_eq!(t.chk(7, o(2, 1), 0), ReplayVerdict::New);
+        assert_eq!(t.chk(7, o(1, W + 10), 0), ReplayVerdict::Duplicate);
+        assert!(!t.in_current_run(r(1, W + 10)));
+        assert!(t.in_current_run(r(2, 1)));
     }
 
     #[test]
