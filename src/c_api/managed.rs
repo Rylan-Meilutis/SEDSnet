@@ -33,7 +33,7 @@ pub extern "C" fn seds_router_relayed_frame_satisfied(
         return false;
     }
     let router = unsafe { &(*r).inner };
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     router.relayed_frame_satisfied(side_id as usize, slice)
 }
 
@@ -219,7 +219,7 @@ pub extern "C" fn seds_router_set_network_variable_packed(
     if r.is_null() || bytes.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let data = unsafe { slice::from_raw_parts(bytes, len) };
+    let data = unsafe { c_slice(bytes, len) };
     match unpack_packet(data).and_then(|pkt| {
         pkt.validate()?;
         let router = unsafe { &(*r).inner };
@@ -239,7 +239,7 @@ pub extern "C" fn seds_router_seed_managed_variable_packed(
     if r.is_null() || bytes.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let data = unsafe { slice::from_raw_parts(bytes, len) };
+    let data = unsafe { c_slice(bytes, len) };
     match unpack_packet(data).and_then(|pkt| {
         pkt.validate()?;
         let router = unsafe { &(*r).inner };

@@ -98,7 +98,7 @@ fn bytes_arg<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     if ptr.is_null() || len == 0 {
         None
     } else {
-        Some(unsafe { slice::from_raw_parts(ptr, len) })
+        Some(unsafe { c_slice(ptr, len) })
     }
 }
 
@@ -615,7 +615,7 @@ mod tests {
         FRAMES
             .lock()
             .unwrap()
-            .push(unsafe { slice::from_raw_parts(bytes, len) }.to_vec());
+            .push(unsafe { c_slice(bytes, len) }.to_vec());
         0
     }
 
@@ -748,7 +748,7 @@ mod isr_tests {
     extern "C" fn capture(bytes: *const u8, len: usize, _user: *mut c_void) -> i32 {
         WIRE.lock()
             .unwrap()
-            .push(unsafe { slice::from_raw_parts(bytes, len) }.to_vec());
+            .push(unsafe { c_slice(bytes, len) }.to_vec());
         0
     }
 

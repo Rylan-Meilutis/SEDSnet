@@ -132,7 +132,7 @@ fn seds_router_new_impl(opts: SedsRouterNewOptions) -> *mut SedsRouter {
     let mut v: Vec<EndpointHandler> = Vec::new();
     if opts.n_handlers > 0 && !opts.handlers.is_null() {
         v.reserve(opts.n_handlers.saturating_mul(2));
-        let slice = unsafe { slice::from_raw_parts(opts.handlers, opts.n_handlers) };
+        let slice = unsafe { c_slice(opts.handlers, opts.n_handlers) };
         for desc in slice {
             let endpoint = DataEndpoint(desc.endpoint);
             if endpoint_is_router_internal(endpoint) {
@@ -240,7 +240,7 @@ pub extern "C" fn seds_router_set_sender_id(
     let sender_id = if sender_len == 0 {
         ""
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(sender), sender_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(sender), sender_len) };
         match from_utf8(bytes) {
             Ok(s) => s,
             Err(_) => return status_from_err(TelemetryError::BadArg),
@@ -265,7 +265,7 @@ pub extern "C" fn seds_router_set_preferred_discovery_master(
     let hostname = if hostname_len == 0 {
         None
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(hostname), hostname_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(hostname), hostname_len) };
         match from_utf8(bytes) {
             Ok(value) => Some(value),
             Err(_) => return status_from_err(TelemetryError::BadArg),
@@ -333,8 +333,8 @@ pub extern "C" fn seds_router_sender_matches_station(
     {
         return false;
     }
-    let sender = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(sender), sender_len) };
-    let station = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(station), station_len) };
+    let sender = unsafe { c_slice(c_char_ptr_as_u8(sender), sender_len) };
+    let station = unsafe { c_slice(c_char_ptr_as_u8(station), station_len) };
     let (Ok(sender), Ok(station)) = (from_utf8(sender), from_utf8(station)) else {
         return false;
     };
@@ -362,9 +362,8 @@ pub extern "C" fn seds_router_sender_matches_hostname(
     {
         return false;
     }
-    let sender = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(sender), sender_len) };
-    let hostname =
-        unsafe { slice::from_raw_parts(c_char_ptr_as_u8(expected_hostname), hostname_len) };
+    let sender = unsafe { c_slice(c_char_ptr_as_u8(sender), sender_len) };
+    let hostname = unsafe { c_slice(c_char_ptr_as_u8(expected_hostname), hostname_len) };
     let (Ok(sender), Ok(hostname)) = (from_utf8(sender), from_utf8(hostname)) else {
         return false;
     };
@@ -384,7 +383,7 @@ pub extern "C" fn seds_router_resolve_hostname_address(
     let hostname = if hostname_len == 0 {
         ""
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(hostname), hostname_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(hostname), hostname_len) };
         match from_utf8(bytes) {
             Ok(s) => s,
             Err(_) => return status_from_err(TelemetryError::BadArg),

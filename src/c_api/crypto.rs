@@ -29,7 +29,7 @@ pub extern "C" fn seds_crypto_register_software_key(
     if key_len == 0 || key.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let key = unsafe { slice::from_raw_parts(key, key_len) };
+    let key = unsafe { c_slice(key, key_len) };
     ok_or_status(register_software_key(key_id, key))
 }
 
@@ -86,8 +86,8 @@ pub extern "C" fn seds_crypto_issue_managed_credential(
     if (root_key_len > 0 && root_key.is_null()) || out.is_null() || out_len.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let root_key = unsafe { slice::from_raw_parts(root_key, root_key_len) };
-    let out = unsafe { slice::from_raw_parts_mut(out, out_cap) };
+    let root_key = unsafe { c_slice(root_key, root_key_len) };
+    let out = unsafe { c_slice_mut(out, out_cap) };
     let credential = ManagedCredential {
         subject_id,
         key_id,
@@ -121,8 +121,8 @@ pub extern "C" fn seds_crypto_verify_managed_credential(
     {
         return status_from_err(TelemetryError::BadArg);
     }
-    let root_key = unsafe { slice::from_raw_parts(root_key, root_key_len) };
-    let credential = unsafe { slice::from_raw_parts(credential, credential_len) };
+    let root_key = unsafe { c_slice(root_key, root_key_len) };
+    let credential = unsafe { c_slice(credential, credential_len) };
     match verify_managed_credential(root_key, credential, now_ms) {
         Ok(info) => unsafe {
             *out_info = SedsManagedCredentialInfo {
@@ -165,11 +165,11 @@ pub extern "C" fn seds_crypto_seal(
     {
         return status_from_err(TelemetryError::BadArg);
     }
-    let nonce = unsafe { slice::from_raw_parts(nonce, nonce_len) };
-    let aad = unsafe { slice::from_raw_parts(aad, aad_len) };
-    let plaintext = unsafe { slice::from_raw_parts(plaintext, plaintext_len) };
-    let ciphertext_out = unsafe { slice::from_raw_parts_mut(ciphertext_out, ciphertext_cap) };
-    let tag_out = unsafe { slice::from_raw_parts_mut(tag_out, tag_cap) };
+    let nonce = unsafe { c_slice(nonce, nonce_len) };
+    let aad = unsafe { c_slice(aad, aad_len) };
+    let plaintext = unsafe { c_slice(plaintext, plaintext_len) };
+    let ciphertext_out = unsafe { c_slice_mut(ciphertext_out, ciphertext_cap) };
+    let tag_out = unsafe { c_slice_mut(tag_out, tag_cap) };
     match seal_with_registered_crypto(key_id, nonce, aad, plaintext, ciphertext_out, tag_out) {
         Ok((ciphertext_len, tag_len)) => unsafe {
             *ciphertext_len_out = ciphertext_len;
@@ -204,11 +204,11 @@ pub extern "C" fn seds_crypto_open(
     {
         return status_from_err(TelemetryError::BadArg);
     }
-    let nonce = unsafe { slice::from_raw_parts(nonce, nonce_len) };
-    let aad = unsafe { slice::from_raw_parts(aad, aad_len) };
-    let ciphertext = unsafe { slice::from_raw_parts(ciphertext, ciphertext_len) };
-    let tag = unsafe { slice::from_raw_parts(tag, tag_len) };
-    let plaintext_out = unsafe { slice::from_raw_parts_mut(plaintext_out, plaintext_cap) };
+    let nonce = unsafe { c_slice(nonce, nonce_len) };
+    let aad = unsafe { c_slice(aad, aad_len) };
+    let ciphertext = unsafe { c_slice(ciphertext, ciphertext_len) };
+    let tag = unsafe { c_slice(tag, tag_len) };
+    let plaintext_out = unsafe { c_slice_mut(plaintext_out, plaintext_cap) };
     match open_with_registered_crypto(key_id, nonce, aad, ciphertext, tag, plaintext_out) {
         Ok(plaintext_len) => unsafe {
             *plaintext_len_out = plaintext_len;

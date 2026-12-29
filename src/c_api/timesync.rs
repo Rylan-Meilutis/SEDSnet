@@ -341,7 +341,7 @@ pub extern "C" fn seds_router_note_frame_sent(
         return status_from_err(TelemetryError::BadArg);
     }
     let router = unsafe { &(*r).inner };
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     router.note_frame_sent(side_id as usize, slice, sent_us.saturating_mul(1_000));
     status_from_result_code(SedsResult::SedsOk)
 }
@@ -361,7 +361,7 @@ pub extern "C" fn seds_router_receive_packed_from_side_at(
         return status_from_err(TelemetryError::BadArg);
     }
     let router = unsafe { &(*r).inner };
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     ok_or_status(router.rx_packed_from_side_at(
         slice,
         side_id as usize,

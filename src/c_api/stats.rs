@@ -38,7 +38,7 @@ pub extern "C" fn seds_router_export_client_stats_len(
     let sender_id = if sender_len == 0 {
         ""
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(sender), sender_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(sender), sender_len) };
         match from_utf8(bytes) {
             Ok(s) => s,
             Err(_) => return status_from_err(TelemetryError::BadArg),
@@ -65,7 +65,7 @@ pub extern "C" fn seds_router_export_client_stats(
     let sender_id = if sender_len == 0 {
         ""
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(sender), sender_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(sender), sender_len) };
         match from_utf8(bytes) {
             Ok(s) => s,
             Err(_) => return status_from_err(TelemetryError::BadArg),
@@ -130,7 +130,7 @@ pub extern "C" fn seds_router_copy_reliable_pending(
     } else {
         // SAFETY: pointer/length/alignment are checked above; caller guarantees
         // the documented writable allocation and exclusive access to it.
-        unsafe { core::slice::from_raw_parts_mut(rows, capacity) }
+        unsafe { c_slice_mut(rows, capacity) }
     };
     let router = unsafe { &(*r).inner };
     router
@@ -253,7 +253,7 @@ pub extern "C" fn seds_relay_export_client_stats_len(
     let sender_id = if sender_len == 0 {
         ""
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(sender), sender_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(sender), sender_len) };
         match from_utf8(bytes) {
             Ok(s) => s,
             Err(_) => return status_from_err(TelemetryError::BadArg),
@@ -280,7 +280,7 @@ pub extern "C" fn seds_relay_export_client_stats(
     let sender_id = if sender_len == 0 {
         ""
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(sender), sender_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(sender), sender_len) };
         match from_utf8(bytes) {
             Ok(s) => s,
             Err(_) => return status_from_err(TelemetryError::BadArg),

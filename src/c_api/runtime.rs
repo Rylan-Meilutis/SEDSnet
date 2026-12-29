@@ -192,7 +192,7 @@ pub extern "C" fn seds_set_runtime_device_identifier(
     if sender_len == 0 || sender.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(sender), sender_len) };
+    let bytes = unsafe { c_slice(c_char_ptr_as_u8(sender), sender_len) };
     let sender_id = match from_utf8(bytes) {
         Ok(s) => s,
         Err(_) => return status_from_err(TelemetryError::BadArg),

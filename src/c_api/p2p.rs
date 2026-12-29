@@ -63,7 +63,7 @@ pub extern "C" fn seds_router_send_p2p_to_hostname(
     let hostname = if hostname_len == 0 {
         ""
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(hostname), hostname_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(hostname), hostname_len) };
         match from_utf8(bytes) {
             Ok(s) => s,
             Err(_) => return status_from_err(TelemetryError::BadArg),
@@ -72,7 +72,7 @@ pub extern "C" fn seds_router_send_p2p_to_hostname(
     let payload = if payload_len == 0 {
         &[]
     } else {
-        unsafe { slice::from_raw_parts(payload, payload_len) }
+        unsafe { c_slice(payload, payload_len) }
     };
     let router = unsafe { &(*r).inner };
     ok_or_status(router.send_p2p_to_hostname(hostname, dst_port, src_port, payload))
@@ -93,7 +93,7 @@ pub extern "C" fn seds_router_send_p2p_to_address(
     let payload = if payload_len == 0 {
         &[]
     } else {
-        unsafe { slice::from_raw_parts(payload, payload_len) }
+        unsafe { c_slice(payload, payload_len) }
     };
     let router = unsafe { &(*r).inner };
     ok_or_status(router.send_p2p_to_address(address, dst_port, src_port, payload))
@@ -167,7 +167,7 @@ pub extern "C" fn seds_router_open_p2p_stream_to_hostname(
     let hostname = if hostname_len == 0 {
         ""
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(hostname), hostname_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(hostname), hostname_len) };
         match from_utf8(bytes) {
             Ok(s) => s,
             Err(_) => return status_from_err(TelemetryError::BadArg),
@@ -217,7 +217,7 @@ pub extern "C" fn seds_router_send_p2p_stream(
     let payload = if payload_len == 0 {
         &[]
     } else {
-        unsafe { slice::from_raw_parts(payload, payload_len) }
+        unsafe { c_slice(payload, payload_len) }
     };
     let router = unsafe { &(*r).inner };
     ok_or_status(router.send_p2p_stream(stream_id, payload))

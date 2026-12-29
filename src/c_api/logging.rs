@@ -98,7 +98,7 @@ pub extern "C" fn seds_router_log_bytes_ex(
     let src = if len == 0 {
         &[]
     } else {
-        unsafe { slice::from_raw_parts(data, len) }
+        unsafe { c_slice(data, len) }
     };
     let ts = opt_ts(timestamp_ms_opt);
 
@@ -137,7 +137,7 @@ pub extern "C" fn seds_router_log_f32_ex(
         Ok(t) => t,
         Err(_) => return status_from_err(TelemetryError::InvalidType),
     };
-    let slice = unsafe { slice::from_raw_parts(vals, n_vals) };
+    let slice = unsafe { c_slice(vals, n_vals) };
     ok_or_status(call_log_or_queue::<f32>(
         r,
         ty,
@@ -166,7 +166,7 @@ pub extern "C" fn seds_router_log_string_ex(
         Err(_) => return status_from_err(TelemetryError::InvalidType),
     };
 
-    let src = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(bytes), len) };
+    let src = unsafe { c_slice(c_char_ptr_as_u8(bytes), len) };
     let ts = opt_ts(timestamp_ms_opt);
 
     if let Some(required) = fixed_payload_size_if_static(ty) {
@@ -259,7 +259,7 @@ pub extern "C" fn seds_router_log_typed_ex(
             let src = if src_bytes_len == 0 {
                 &[]
             } else {
-                unsafe { slice::from_raw_parts(data as *const u8, src_bytes_len) }
+                unsafe { c_slice(data as *const u8, src_bytes_len) }
             };
 
             let mut padded = vec![0u8; required_bytes];

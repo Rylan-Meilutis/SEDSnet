@@ -72,7 +72,7 @@ pub extern "C" fn seds_relay_set_sender_id(
     let sender_id = if sender_len == 0 {
         ""
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(sender), sender_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(sender), sender_len) };
         match from_utf8(bytes) {
             Ok(s) => s,
             Err(_) => return status_from_err(TelemetryError::BadArg),
@@ -217,7 +217,7 @@ fn seds_relay_add_side_packed_impl(
     let side_name = if name.is_null() || name_len == 0 {
         String::new()
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
         match from_utf8(bytes) {
             Ok(s) => String::from(s),
             Err(_) => String::new(),
@@ -288,7 +288,7 @@ pub extern "C" fn seds_relay_add_side_packet(
     let side_name = if name.is_null() || name_len == 0 {
         String::new()
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
         match from_utf8(bytes) {
             Ok(s) => String::from(s),
             Err(_) => String::new(),
@@ -588,7 +588,7 @@ pub extern "C" fn seds_relay_rx_packed_from_side(
     }
 
     let relay = unsafe { &(*r).inner };
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
 
     ok_or_status(relay.rx_packed_from_side(side_id as usize, slice))
 }

@@ -10,7 +10,7 @@ pub(super) fn str_arg<'a>(ptr_in: *const c_char, len: usize) -> Result<&'a str, 
     if ptr_in.is_null() {
         return Err(status_from_err(TelemetryError::BadArg));
     }
-    let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(ptr_in), len) };
+    let bytes = unsafe { c_slice(c_char_ptr_as_u8(ptr_in), len) };
     from_utf8(bytes).map_err(|_| status_from_err(TelemetryError::BadArg))
 }
 

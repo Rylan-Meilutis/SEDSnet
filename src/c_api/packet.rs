@@ -406,7 +406,7 @@ pub extern "C" fn seds_pkt_unpack_owned(bytes: *const u8, len: usize) -> *mut Se
     if len > 0 && bytes.is_null() {
         return ptr::null_mut();
     }
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
 
     let tpkt = match unpack_packet(slice) {
         Ok(p) => p,
@@ -471,7 +471,7 @@ pub extern "C" fn seds_pkt_validate_packed(bytes: *const u8, len: usize) -> i32 
     if len > 0 && bytes.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     match unpack_packet(slice) {
         Ok(p) => match p.validate() {
             Ok(()) => status_from_result_code(SedsResult::SedsOk),
@@ -489,7 +489,7 @@ pub extern "C" fn seds_pkt_unpack_header_owned(
     if len > 0 && bytes.is_null() {
         return ptr::null_mut();
     }
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
 
     let env = match peek_envelope(slice) {
         Ok(e) => e,

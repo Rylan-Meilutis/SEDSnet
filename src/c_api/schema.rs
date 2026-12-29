@@ -43,7 +43,7 @@ pub extern "C" fn seds_endpoint_identity(
     if name.is_null() || name_len == 0 || out.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+    let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
     let Ok(name) = from_utf8(bytes) else {
         return status_from_err(TelemetryError::InvalidUtf8);
     };
@@ -57,7 +57,7 @@ pub extern "C" fn seds_dtype_identity(name: *const c_char, name_len: usize, out:
     if name.is_null() || name_len == 0 || out.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+    let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
     let Ok(name) = from_utf8(bytes) else {
         return status_from_err(TelemetryError::InvalidUtf8);
     };
@@ -77,7 +77,7 @@ pub extern "C" fn seds_endpoint_register(
     if name.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+    let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
     let Ok(name) = from_utf8(bytes) else {
         return status_from_err(TelemetryError::Unpack("endpoint name"));
     };
@@ -96,15 +96,14 @@ pub extern "C" fn seds_endpoint_register_ex(
     if name.is_null() || (description.is_null() && description_len != 0) {
         return status_from_err(TelemetryError::BadArg);
     }
-    let name_bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+    let name_bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
     let Ok(name) = from_utf8(name_bytes) else {
         return status_from_err(TelemetryError::Unpack("endpoint name"));
     };
     let description = if description_len == 0 {
         ""
     } else {
-        let bytes =
-            unsafe { slice::from_raw_parts(c_char_ptr_as_u8(description), description_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(description), description_len) };
         let Ok(description) = from_utf8(bytes) else {
             return status_from_err(TelemetryError::Unpack("endpoint description"));
         };
@@ -175,15 +174,14 @@ pub extern "C" fn seds_dtype_register_ex(
     {
         return status_from_err(TelemetryError::BadArg);
     }
-    let name_bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+    let name_bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
     let Ok(name) = from_utf8(name_bytes) else {
         return status_from_err(TelemetryError::Unpack("data type name"));
     };
     let description = if description_len == 0 {
         ""
     } else {
-        let bytes =
-            unsafe { slice::from_raw_parts(c_char_ptr_as_u8(description), description_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(description), description_len) };
         let Ok(description) = from_utf8(bytes) else {
             return status_from_err(TelemetryError::Unpack("data type description"));
         };
@@ -209,7 +207,7 @@ pub extern "C" fn seds_dtype_register_ex(
     let endpoint_ids = if num_endpoints == 0 {
         &[][..]
     } else {
-        unsafe { slice::from_raw_parts(endpoints, num_endpoints) }
+        unsafe { c_slice(endpoints, num_endpoints) }
     };
     let eps: Vec<DataEndpoint> = endpoint_ids.iter().copied().map(DataEndpoint).collect();
     ok_or_status(
@@ -240,7 +238,7 @@ pub extern "C" fn seds_schema_register_json_bytes(json: *const u8, json_len: usi
     if json.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let bytes = unsafe { slice::from_raw_parts(json, json_len) };
+    let bytes = unsafe { c_slice(json, json_len) };
     ok_or_status(register_schema_json_bytes(bytes))
 }
 
@@ -249,7 +247,7 @@ pub extern "C" fn seds_schema_register_json_file(path: *const c_char, path_len: 
     if path.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(path), path_len) };
+    let bytes = unsafe { c_slice(c_char_ptr_as_u8(path), path_len) };
     let Ok(path) = from_utf8(bytes) else {
         return status_from_err(TelemetryError::Unpack("schema json path"));
     };
@@ -309,7 +307,7 @@ pub extern "C" fn seds_endpoint_get_info_by_name(
     if name.is_null() || out.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+    let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
     let Ok(name) = from_utf8(bytes) else {
         return status_from_err(TelemetryError::Unpack("endpoint name"));
     };
@@ -427,7 +425,7 @@ pub extern "C" fn seds_dtype_get_info_by_name(
     if name.is_null() || out.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+    let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
     let Ok(name) = from_utf8(bytes) else {
         return status_from_err(TelemetryError::Unpack("data type name"));
     };
@@ -467,7 +465,7 @@ pub extern "C" fn seds_endpoint_remove_by_name(name: *const c_char, name_len: us
     if name.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+    let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
     let Ok(name) = from_utf8(bytes) else {
         return status_from_err(TelemetryError::Unpack("endpoint name"));
     };
@@ -484,7 +482,7 @@ pub extern "C" fn seds_dtype_remove_by_name(name: *const c_char, name_len: usize
     if name.is_null() {
         return status_from_err(TelemetryError::BadArg);
     }
-    let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+    let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
     let Ok(name) = from_utf8(bytes) else {
         return status_from_err(TelemetryError::Unpack("data type name"));
     };

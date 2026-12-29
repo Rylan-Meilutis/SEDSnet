@@ -18,7 +18,7 @@ pub(super) fn view_to_packet_with(view: &SedsPacketView, nonce: Option<u16>) -> 
     let ty = DataType::try_from_u32(view.ty).ok_or(())?;
 
     // Endpoints (u32 → DataEndpoint)
-    let eps_u32 = unsafe { slice::from_raw_parts(view.endpoints, view.num_endpoints) };
+    let eps_u32 = unsafe { c_slice(view.endpoints, view.num_endpoints) };
     let mut eps = Vec::with_capacity(eps_u32.len());
     for &e in eps_u32 {
         let ep = DataEndpoint::try_from_u32(e).ok_or(())?;
@@ -29,12 +29,12 @@ pub(super) fn view_to_packet_with(view: &SedsPacketView, nonce: Option<u16>) -> 
     let sender_owned: &str = if view.sender.is_null() || view.sender_len == 0 {
         ""
     } else {
-        let sb = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(view.sender), view.sender_len) };
+        let sb = unsafe { c_slice(c_char_ptr_as_u8(view.sender), view.sender_len) };
         from_utf8(sb).map_err(|_| ())?
     };
 
     // Payload bytes
-    let bytes = unsafe { slice::from_raw_parts(view.payload, view.payload_len) };
+    let bytes = unsafe { c_slice(view.payload, view.payload_len) };
 
     // Optional: keep the C view honest
     if view.data_size != view.payload_len {

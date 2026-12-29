@@ -62,6 +62,36 @@ use crate::crypto::{
 };
 use crate::relay::{Relay, RelayConfig, RelaySideId, RelaySideOptions};
 
+/// `slice::from_raw_parts` for a caller's `(pointer, length)` argument. An
+/// empty buffer may be passed as NULL, which `from_raw_parts` does not allow
+/// even for length 0; it becomes an empty slice here.
+///
+/// # Safety
+/// For `len > 0`, the `from_raw_parts` contract.
+#[inline(always)]
+unsafe fn c_slice<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
+    if len == 0 {
+        &[]
+    } else {
+        // SAFETY: the caller's contract for a non-empty buffer.
+        unsafe { slice::from_raw_parts(ptr, len) }
+    }
+}
+
+/// `slice::from_raw_parts_mut` with [`c_slice`]'s rule for empty buffers.
+///
+/// # Safety
+/// For `len > 0`, the `from_raw_parts_mut` contract.
+#[inline(always)]
+unsafe fn c_slice_mut<'a, T>(ptr: *mut T, len: usize) -> &'a mut [T] {
+    if len == 0 {
+        &mut []
+    } else {
+        // SAFETY: the caller's contract for a non-empty buffer.
+        unsafe { slice::from_raw_parts_mut(ptr, len) }
+    }
+}
+
 #[cfg(any(feature = "batch-delta", feature = "zstd-workspace"))]
 mod batch;
 #[cfg(feature = "compact-bundle")]

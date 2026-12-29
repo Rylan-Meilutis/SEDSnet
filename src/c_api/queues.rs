@@ -12,7 +12,7 @@ pub extern "C" fn seds_router_receive_packed(
         return status_from_err(TelemetryError::BadArg);
     }
     let router = unsafe { &(*r).inner };
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     ok_or_status(router.rx_packed(slice))
 }
 
@@ -71,7 +71,7 @@ pub extern "C" fn seds_router_transmit_packed_message_queue(
         return status_from_err(TelemetryError::BadArg);
     }
     let router = unsafe { &(*r).inner };
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     let data = Arc::from(slice);
     ok_or_status(router.tx_packed_queue(data))
 }
@@ -86,7 +86,7 @@ pub extern "C" fn seds_router_transmit_packed_message(
         return status_from_err(TelemetryError::BadArg);
     }
     let router = unsafe { &(*r).inner };
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     let data = Arc::from(slice);
     ok_or_status(router.tx_packed(data))
 }
@@ -119,7 +119,7 @@ pub extern "C" fn seds_router_rx_packed_packet_to_queue(
         return status_from_err(TelemetryError::BadArg);
     }
     let router = unsafe { &(*r).inner };
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     ok_or_status(router.rx_packed_queue(slice))
 }
 
@@ -252,7 +252,7 @@ pub extern "C" fn seds_router_receive_packed_from_side(
         return status_from_err(TelemetryError::BadArg);
     }
     let router = unsafe { &(*r).inner };
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     ok_or_status(router.rx_packed_from_side(slice, side_id as usize))
 }
 
@@ -284,7 +284,7 @@ pub extern "C" fn seds_router_rx_packed_packet_to_queue_from_side(
         return status_from_err(TelemetryError::BadArg);
     }
     let router = unsafe { &(*r).inner };
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     ok_or_status(router.rx_packed_queue_from_side(slice, side_id as usize))
 }
 
@@ -317,7 +317,7 @@ pub extern "C" fn seds_router_rx_packed_packet_to_queue_isr(
     if r.is_null() || bytes.is_null() || len == 0 {
         return status_from_err(TelemetryError::BadArg);
     }
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     ok_or_status(unsafe { &(*r).inner }.rx_packed_queue_isr(slice))
 }
 
@@ -332,6 +332,6 @@ pub extern "C" fn seds_router_rx_packed_packet_to_queue_from_side_isr(
     if r.is_null() || bytes.is_null() || len == 0 {
         return status_from_err(TelemetryError::BadArg);
     }
-    let slice = unsafe { slice::from_raw_parts(bytes, len) };
+    let slice = unsafe { c_slice(bytes, len) };
     ok_or_status(unsafe { &(*r).inner }.rx_packed_queue_from_side_isr(slice, side_id as usize))
 }

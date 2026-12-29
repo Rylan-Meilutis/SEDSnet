@@ -112,7 +112,7 @@ pub extern "C" fn seds_router_add_side_packed_profile_with_priority(
     let side_name = if name.is_null() || name_len == 0 {
         String::new()
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
         match from_utf8(bytes) {
             Ok(s) => String::from(s),
             Err(_) => String::new(),
@@ -159,7 +159,7 @@ fn seds_router_add_side_packed_impl(
     let side_name = if name.is_null() || name_len == 0 {
         String::new()
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
         match from_utf8(bytes) {
             Ok(s) => String::from(s),
             Err(_) => String::new(),
@@ -231,7 +231,7 @@ pub extern "C" fn seds_router_add_side_packet(
     let side_name = if name.is_null() || name_len == 0 {
         String::new()
     } else {
-        let bytes = unsafe { slice::from_raw_parts(c_char_ptr_as_u8(name), name_len) };
+        let bytes = unsafe { c_slice(c_char_ptr_as_u8(name), name_len) };
         match from_utf8(bytes) {
             Ok(s) => String::from(s),
             Err(_) => String::new(),

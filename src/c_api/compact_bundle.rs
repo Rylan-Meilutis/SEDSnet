@@ -36,7 +36,7 @@ pub extern "C" fn seds_compact_bundle_frame_ok(frame: *const u8, len: usize) -> 
         return 0;
     }
     i32::from(crate::wire_bundle::frame_bundleable(unsafe {
-        slice::from_raw_parts(frame, len)
+        c_slice(frame, len)
     }))
 }
 
@@ -64,11 +64,10 @@ pub extern "C" fn seds_compact_bundle_pack(
     {
         return status_from_err(TelemetryError::BadArg);
     }
-    let offsets = unsafe { slice::from_raw_parts(offsets, count) };
-    let lengths = unsafe { slice::from_raw_parts(lengths, count) };
-    let frame = |i: usize| unsafe {
-        slice::from_raw_parts(base.add(usize::from(offsets[i])), usize::from(lengths[i]))
-    };
+    let offsets = unsafe { c_slice(offsets, count) };
+    let lengths = unsafe { c_slice(lengths, count) };
+    let frame =
+        |i: usize| unsafe { c_slice(base.add(usize::from(offsets[i])), usize::from(lengths[i])) };
     let Ok(bundle) = crate::wire_bundle::pack_bundle_with(count, &frame) else {
         return status_from_err(TelemetryError::BadArg);
     };
@@ -109,13 +108,11 @@ pub extern "C" fn seds_compact_bundle_pack_budget(
     {
         return status_from_err(TelemetryError::BadArg);
     }
-    let offsets = unsafe { slice::from_raw_parts(offsets, count) };
-    let lengths = unsafe { slice::from_raw_parts(lengths, count) };
+    let offsets = unsafe { c_slice(offsets, count) };
+    let lengths = unsafe { c_slice(lengths, count) };
     let mut writer = crate::wire_bundle::BundleWriter::new(budget.min(cap), record_crc);
     for i in 0..count {
-        let frame = unsafe {
-            slice::from_raw_parts(base.add(usize::from(offsets[i])), usize::from(lengths[i]))
-        };
+        let frame = unsafe { c_slice(base.add(usize::from(offsets[i])), usize::from(lengths[i])) };
         match writer.try_push(frame) {
             Ok(true) => {}
             Ok(false) => break,
@@ -154,7 +151,7 @@ pub extern "C" fn seds_compact_bundle_unpack(
     if bundle.is_null() || len == 0 {
         return status_from_err(TelemetryError::BadArg);
     }
-    let bytes = unsafe { slice::from_raw_parts(bundle, len) };
+    let bytes = unsafe { c_slice(bundle, len) };
     let user_addr = user as usize;
     let mut deliver = |frame: &[u8]| -> TelemetryResult<()> {
         let code = each(frame.as_ptr(), frame.len(), user_addr as *mut c_void);
@@ -175,7 +172,7 @@ pub extern "C" fn seds_frame_priority(frame: *const u8, len: usize) -> i32 {
     if frame.is_null() || len == 0 {
         return status_from_err(TelemetryError::BadArg);
     }
-    match crate::wire_bundle::frame_priority(unsafe { slice::from_raw_parts(frame, len) }) {
+    match crate::wire_bundle::frame_priority(unsafe { c_slice(frame, len) }) {
         Some(priority) => i32::from(priority),
         None => status_from_err(TelemetryError::InvalidType),
     }

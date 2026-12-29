@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::ffi::CStr;
 use std::sync::Mutex;
 
+mod buffer_args;
 mod config;
 mod discovery_routes;
 mod logging_topology;
