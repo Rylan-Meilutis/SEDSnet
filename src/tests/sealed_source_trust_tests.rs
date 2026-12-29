@@ -837,3 +837,82 @@ fn a_schema_with_a_sealed_only_type_is_recognised_at_compile_time() {
     const _: () = assert!(!any_requires_sealing(OPEN) && any_requires_sealing(SEALED));
     assert!(!any_requires_sealing(&[]));
 }
+
+// ---------------------------------------------------------------------------
+// N5: a frame whose local handler failed is delivered when it comes again.
+// ---------------------------------------------------------------------------
+
+/// Reliable, preferred off (plaintext).
+fn plain_reliable_type() -> DataType {
+    typed(
+        3_935,
+        "TRUST_PLAIN_RELIABLE",
+        ReliableMode::Unordered,
+        E2eEncryptionPolicy::PreferOff,
+    )
+}
+
+/// An endpoint whose handler fails while `failing` is set.
+fn failing_end(name: &str, hits: &Hits, failing: &Arc<std::sync::atomic::AtomicBool>) -> End {
+    let (_, ep) = sealed_type(ReliableMode::None);
+    let hits = hits.clone();
+    let failing = failing.clone();
+    let cfg = RouterConfig::new(vec![EndpointHandler::new_packet_handler(ep, move |pkt| {
+        if failing.load(Ordering::SeqCst) {
+            return Err(TelemetryError::Io("handler busy"));
+        }
+        hits.lock().unwrap().push(pkt.payload().to_vec());
+        Ok(())
+    })])
+    .with_sender(name)
+    .with_e2e_encryption(RouterE2eEncryptionMode::Preferred)
+    .with_e2e_key_id(ORIGIN_KEY);
+    End::with(cfg, Box::new(|| 0))
+}
+
+fn resend_after_a_failed_handler(sealed: bool) {
+    let _guard = recorder_guard();
+    let hits = hits();
+    let failing = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let end = failing_end(
+        if sealed {
+            "TRUST_N5S_END"
+        } else {
+            "TRUST_N5P_END"
+        },
+        &hits,
+        &failing,
+    );
+    let frame = if sealed {
+        let (origin, wire) = sealer("TRUST_N5S_ORIGIN");
+        let f = send(&origin, &wire, required_reliable_type(), 5);
+        assert!(wire_format::frame_is_sealed(&f));
+        f
+    } else {
+        plaintext_at(
+            plain_reliable_type(),
+            "TRUST_N5P_ORIGIN",
+            ReliableOrigin { epoch: 3, seq: 1 },
+            0,
+            5,
+        )
+    };
+    let _ = end.rx(&frame);
+    assert!(hits.lock().unwrap().is_empty());
+    // Not receipted: the sender keeps it and sends it again.
+    assert_eq!(end.receipts(), 0, "a frame not delivered was receipted");
+    failing.store(false, Ordering::SeqCst);
+    let _ = end.rx(&frame);
+    assert_eq!(values(&hits), [5], "the frame sent again was not delivered");
+    assert!(end.receipts() > 0, "the delivered frame was not receipted");
+}
+
+#[test]
+fn a_plaintext_frame_whose_handler_failed_is_delivered_when_sent_again() {
+    resend_after_a_failed_handler(false);
+}
+
+#[test]
+fn a_sealed_frame_whose_handler_failed_is_delivered_when_sent_again() {
+    resend_after_a_failed_handler(true);
+}
