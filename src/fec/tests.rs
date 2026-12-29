@@ -511,3 +511,39 @@ fn recent_loss_estimate_rises_within_a_few_blocks() {
     assert!(long < FEC_ADAPT_ON_PERMILLE, "{long}");
     assert!(recent >= 100, "{recent}");
 }
+
+/// A split repair's announced body length is a wire field: one above the
+/// largest body a sender builds (32 tags, a length and a 64 KiB symbol) is
+/// ignored before anything is reserved for it (a 12-byte piece could
+/// reserve 256 MiB, an abort on a board).
+#[test]
+fn split_repair_total_is_bounded_before_reserving() {
+    let piece = |total: u32| {
+        let mut p = vec![FEC_REPAIR_PIECE_MARKER, 1, 4, 0x10, 0];
+        let mut t = total;
+        loop {
+            let b = (t & 0x7F) as u8;
+            t >>= 7;
+            p.push(if t == 0 { b } else { b | 0x80 });
+            if t == 0 {
+                break;
+            }
+        }
+        p.extend_from_slice(&[1, 2, 3]);
+        let crc = crc32(&p);
+        p.extend_from_slice(&crc.to_le_bytes());
+        p
+    };
+    let mut dec = FecDecoder::new(FEC_DEFAULT_WINDOW);
+    dec.accept_repair(&piece(0x0FFF_FFFF), |_| panic!("nothing to rebuild"));
+    assert!(dec.pieces.is_none(), "an impossible body length is dropped");
+    let largest = usize::from(FEC_MAX_K) * TAG_BYTES + LEN_BYTES + usize::from(u16::MAX);
+    dec.accept_repair(&piece(largest as u32 + 1), |_| panic!("nothing to rebuild"));
+    assert!(dec.pieces.is_none());
+    dec.accept_repair(&piece(largest as u32), |_| panic!("nothing to rebuild"));
+    assert!(
+        dec.pieces
+            .as_ref()
+            .is_some_and(|p| p.body.capacity() <= largest)
+    );
+}

@@ -959,11 +959,15 @@ impl FecDecoder {
             let Some(total) = get_uleb(bytes, &mut off) else {
                 return;
             };
-            self.pieces = Some(Pieces {
-                head,
-                total,
-                body: Vec::with_capacity(total),
-            });
+            // The largest body a sender splits: the tags of a full block,
+            // the length and the symbol of a frame `protect` accepts.
+            const MAX_BODY: usize = FEC_MAX_K as usize * TAG_BYTES + LEN_BYTES + u16::MAX as usize;
+            let mut body = Vec::new();
+            if total > MAX_BODY || body.try_reserve_exact(total).is_err() {
+                self.pieces = None;
+                return;
+            }
+            self.pieces = Some(Pieces { head, total, body });
         }
         let Some(p) = self.pieces.as_mut() else {
             return;
