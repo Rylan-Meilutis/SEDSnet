@@ -388,6 +388,48 @@ C++ code that stored those returns as `SedsResult` must follow (see
   Hosted builds only (a board runs one router; embedded images keep their
   static RAM). Across processes nothing changes.
 
+### Fixed (stability audit)
+
+Malformed or hostile input that a peer, a damaged link or a C caller can
+produce. Well-formed frames are unchanged; no frame format, C struct or
+symbol changed.
+
+- A compressed payload's logical size (a wire field) is checked against
+  what its zstd input can decode to (128 KiB per 3-byte block header)
+  before the output is allocated: a 25-byte frame could ask for gigabytes,
+  and a size above `isize::MAX` panicked.
+- A sealed payload's stated plaintext length above its ciphertext is
+  malformed and allocates nothing (it was allocated before the key or tag
+  was checked).
+- An inline static shape whose byte size overflows (count times element
+  size) is a size mismatch: checked builds panicked, release builds wrapped
+  and accepted a short payload under the corrupt shape.
+- A split FEC repair's announced body length above the largest body a
+  sender builds drops the piece; the decoder reserved up to 256 MiB for a
+  12-byte piece, on any side, with or without FEC configured.
+- C ABI: every entry point accepts NULL for an empty buffer (length 0); it
+  called `slice::from_raw_parts(NULL, 0)`, undefined behaviour, including
+  for the NULL payload of the header view the library itself hands out.
+- C ABI: `seds_fec_decoder_accept_repair` hands rebuilt frames to `out`
+  after the decoder is released, so `out` may record them with
+  `seds_fec_decoder_accept_source` on the same decoder (aliasing undefined
+  behaviour before).
+- C ABI: `seds_router_set_sender_id` and `seds_relay_set_sender_id` borrow
+  the handle shared like every other entry point; renaming a handle that
+  another thread or an ISR was using created an aliasing `&mut`.
+- A peer that moves to a new address releases its old one in the address
+  book, which kept naming the peer (and stayed allocated) forever.
+- A received schema catalog is charged only for what it adds: the merge
+  refused any catalog once the registry plus the whole catalog passed the
+  budget, even when every entry was already known, so the sender stayed
+  without a schema and was asked for its catalog again and again.
+
+### Added
+
+- cargo-fuzz targets in `fuzz/` (decoders, discovery payloads, the C entry
+  points that take frame buffers, and router/relay RX end to end) and
+  `tests/fuzz_regressions.rs`, which replays the committed minimized inputs.
+
 ### Documented (intended behaviour, now pinned by tests)
 
 - A router whose own handlers serve every endpoint of a type keeps that
