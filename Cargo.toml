@@ -80,7 +80,7 @@ pq-symmetric = [
     "hmac/zeroize",
     "sha2/zeroize",
 ]
-# Software AES-256-GCM (hosts without aws-lc, tests); boards use crypto-hw-aes.
+# Software AES-256-GCM (hosts, tests); boards use crypto-hw-aes.
 pq-aes-gcm-soft = ["pq-symmetric", "dep:aes-gcm"]
 # ML-KEM-768 (vendored mlkem-native, C).
 pq-kem = ["pq-symmetric"]
@@ -97,10 +97,6 @@ pq-slh-verify = ["pq-symmetric"]
 crypto-hw-hash = ["pq-symmetric"]
 crypto-hw-aes = ["pq-symmetric"]
 crypto-hw-cryp = ["crypto-hw-aes"]
-# Host back end on aws-lc-rs (Q8). Opt-in and never in a default or published
-# bundle: AWS-LC carries Apache-2.0-only code next to SEDSnet's GPL-2.0-only
-# licence (see vendor/pq/README.md).
-crypto-aws-lc = ["std", "pq-symmetric", "dep:aws-lc-rs"]
 
 [package.metadata.maturin]
 bindings = "pyo3"
@@ -195,14 +191,19 @@ hmac = { version = "0.13.0", default-features = false, optional = true }
 chacha20poly1305 = { version = "0.11.0", default-features = false, optional = true }
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes"], optional = true }
 zeroize = { version = "1.9.2", default-features = false, optional = true }
-aws-lc-rs = { version = "1.20.0", optional = true, features = ["unstable"] }
 
 [build-dependencies]
 cc = "1.16.0"
 serde_json = "1.0.154"
 
 [dev-dependencies]
+# Tests only: an independent implementation the PQ tests cross-check against.
+# Never a normal dependency: AWS-LC's Apache-2.0-only and OpenSSL-licensed
+# parts cannot ship in a GPL-2.0-only build (vendor/pq/README.md).
+aws-lc-rs = { version = "1.20.0", features = ["unstable"] }
 criterion = "0.8.2"
+# The host entropy example in src/pq/rng.rs (a host application's own dependency).
+getrandom = "0.4.4"
 ml-dsa = "0.1.3"
 ml-kem = "0.3.8"
 strum = { version = "0.28", features = ["derive"] }

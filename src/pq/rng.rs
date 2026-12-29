@@ -56,8 +56,39 @@
 //!   instead.
 //!
 //! The DRBG reseeds at first use and after every [`RESEED_INTERVAL`]
-//! requests. Hosts built with `crypto-aws-lc` use the operating system's
-//! generator through aws-lc when no TRNG is registered.
+//! requests.
+//!
+//! # Hosts
+//!
+//! There is no built-in operating-system fallback: a host seeds the DRBG
+//! exactly like a board, by registering an entropy source at start-up,
+//! before anything asks for random bytes. Until one is registered every
+//! request (and so every key generation, encapsulation or hedged signature)
+//! fails with [`RngError::NoSource`]; nothing is ever produced from a
+//! missing source. On a std host the operating system's generator is the
+//! source, for example through the `getrandom` crate (a dependency of the
+//! host application, not of SEDSnet):
+//!
+//! ```
+//! use sedsnet::pq::rng::{self, TrngStatus};
+//!
+//! fn os_entropy(out: &mut [u8]) -> TrngStatus {
+//!     match getrandom::fill(out) {
+//!         Ok(()) => TrngStatus::Ok,
+//!         Err(_) => TrngStatus::Failed,
+//!     }
+//! }
+//!
+//! // Once, at start-up.
+//! rng::register_trng(os_entropy, None);
+//!
+//! let mut nonce = [0u8; 32];
+//! rng::fill(&mut nonce).expect("OS entropy source registered");
+//! ```
+//!
+//! The operating system's generator is already conditioned, so it passes
+//! the health tests; a per-host personalisation ([`set_personalization`])
+//! is optional there.
 
 use crate::lock::RouterMutex;
 use hmac::{Hmac, KeyInit, Mac};
@@ -100,7 +131,9 @@ pub enum TrngStatus {
 /// Why no random bytes were produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RngError {
-    /// No TRNG is registered (and no operating-system source is built in).
+    /// No entropy source is registered. Boards and hosts alike must call
+    /// [`register_trng`] (or `seds_pq_register_trng`) first; there is no
+    /// built-in fallback.
     NoSource,
     /// Every attempt reported an error flag or failure.
     SourceFailed,
@@ -563,11 +596,6 @@ pub fn fill(out: &mut [u8]) -> Result<(), RngError> {
         return Err(RngError::TooLarge);
     }
     let mut st = STATE.lock();
-    #[cfg(feature = "crypto-aws-lc")]
-    if matches!(st.source, Source::None) {
-        drop(st);
-        return aws_lc_rs::rand::fill(out).map_err(|_| RngError::SourceFailed);
-    }
     if !st.drbg.seeded || st.drbg.since_reseed >= RESEED_INTERVAL {
         let (relocked, result) = reseed_unlocked(st);
         st = relocked;

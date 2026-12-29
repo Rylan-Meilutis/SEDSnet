@@ -6,6 +6,7 @@
 //! and SLH-DSA vectors are extracted from NIST CAVP / ACVP files into
 //! `src/pq/vectors/` (each file names its source).
 
+mod aws_lc;
 mod rng;
 mod rng_health;
 mod symmetric;
@@ -21,6 +22,8 @@ mod hw;
     feature = "pq-slh-verify"
 ))]
 mod schemes;
+
+pub(super) use aws_lc::AwsLcBackend;
 
 use std::sync::{Mutex, MutexGuard};
 

@@ -1,7 +1,7 @@
 //! ML-KEM-768, ML-DSA-44 and SLH-DSA-SHA2-128s against the NIST ACVP
 //! vectors, plus round trips and interoperability with independent
-//! implementations (RustCrypto `ml-kem` / `ml-dsa`, and aws-lc with
-//! `crypto-aws-lc`).
+//! implementations (RustCrypto `ml-kem` / `ml-dsa`, and aws-lc-rs, a
+//! dev-dependency).
 
 #![allow(unused_imports)]
 
@@ -353,8 +353,8 @@ mod slh {
     }
 }
 
-#[cfg(feature = "crypto-aws-lc")]
 mod aws_lc_interop {
+    use super::super::AwsLcBackend;
     use super::*;
 
     #[cfg(feature = "pq-kem")]

@@ -18,7 +18,6 @@ by default: a build that enables none of them links none of this code.
 | `pq-slh-verify` | `SEDSNET_PQ_SLH_VERIFY` | SLH-DSA-SHA2-128s (FIPS 205) verification, vendored slhdsa-c |
 | `crypto-hw-hash` | `SEDSNET_CRYPTO_HW_HASH` | SHA-256 / HMAC through the firmware's HASH peripheral callbacks |
 | `crypto-hw-aes`, `crypto-hw-cryp` | `SEDSNET_CRYPTO_HW_AES` | AES-256-GCM through the firmware's AES / SAES / CRYP callbacks |
-| `crypto-aws-lc` | (none) | Host back end on aws-lc-rs. **Opt-in, not for published builds**: see the licence note in `vendor/pq/README.md` |
 
 The CMake options also define `SEDS_ENABLE_PQ` (and `SEDS_ENABLE_CRYPTO_HW_HASH`,
 `SEDS_ENABLE_CRYPTO_HW_AES`) for the C header.
@@ -42,9 +41,13 @@ let tag = backend.aead_seal(AeadAlg::ChaCha20Poly1305, &key, &[0; 12], b"aad", &
 ```
 
 The traits are `SymmetricBackend`, `KemBackend` and `SignatureBackend`
-(together `CryptoBackend`). `BoardBackend` works on every target; with
-`crypto-aws-lc`, `AwsLcBackend` is the host alternative. An operation the
-build does not include returns `PqError::Unsupported`.
+(together `CryptoBackend`). `BoardBackend` works on every target, boards and
+hosts alike. An operation the build does not include returns
+`PqError::Unsupported`.
+
+There is no aws-lc back end in the library: AWS-LC's Apache-2.0-only and
+OpenSSL-licensed parts cannot ship in a GPL-2.0-only build, so aws-lc-rs is a
+dev-dependency used only by the tests (licence note in `vendor/pq/README.md`).
 
 ## The RNG
 
@@ -83,8 +86,36 @@ If no good seed is obtained the request fails, the output buffer is zeroed and
 the DRBG state is wiped, so stale state is never used after a failed reseed.
 `rng::stats()` returns the counters (seed and clock errors, health failures,
 re-inits, reseeds, failed requests). Without a registered TRNG, `fill` returns
-`RngError::NoSource` (with `crypto-aws-lc`, the operating system's generator is
-used instead).
+`RngError::NoSource` on every target, std hosts included: there is no
+built-in operating-system fallback, so a host that forgets to register a
+source fails its first key generation clearly instead of running on some
+other generator.
+
+### Seeding on a std host
+
+A host registers the operating system's generator as its entropy source once
+at start-up, before anything asks for random bytes. With the `getrandom` crate
+(a dependency of the host application, not of SEDSnet):
+
+```rust
+use sedsnet::pq::rng::{self, TrngStatus};
+
+fn os_entropy(out: &mut [u8]) -> TrngStatus {
+    match getrandom::fill(out) {
+        Ok(()) => TrngStatus::Ok,
+        Err(_) => TrngStatus::Failed,
+    }
+}
+
+fn main() {
+    rng::register_trng(os_entropy, None);
+    // ... start the router, generate keys, etc.
+}
+```
+
+The output still goes through the health tests and the HMAC-DRBG. A C host
+does the same with `seds_pq_register_trng` and a callback that reads
+`getrandom(2)` / `getentropy` / `BCryptGenRandom`.
 
 The vendored C libraries take their randomness from the same DRBG; key
 generation, encapsulation and signing fail with `PqError::Rng` when it fails.
@@ -123,7 +154,7 @@ Python wheels do not include these features in stage 1.
   GCM specification, NIST CAVP HMAC-DRBG and NIST ACVP ML-KEM / ML-DSA /
   SLH-DSA vectors in `src/pq/vectors/`), the TRNG error paths, the hardware
   callback dispatch and interoperability with RustCrypto `ml-kem` / `ml-dsa`
-  (and aws-lc with `crypto-aws-lc`).
+  and aws-lc-rs (a dev-dependency; no feature needed).
 - `tools/pq-measure/` measures code size, stack and instruction counts of the
   vendored libraries on Cortex-M4, M33 and M7 under QEMU; results are in
   `docs/design/pq-stage1-measurements.md`.

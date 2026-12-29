@@ -88,7 +88,7 @@ path: whichever lands second rebases (1.1).
 
 - `CryptoBackend` trait (AEAD, hash/HMAC, RNG with health status, optional
   KEM and signatures) with back ends: software (RustCrypto AEAD, HKDF,
-  `sha2` compact), host (`aws-lc-rs`), boards (mlkem-native,
+  `sha2` compact), boards and hosts (mlkem-native,
   mldsa-native, ST HAL HASH/AES/CRYP/RNG with the TRNG error handling of
   4.3).
 - No wire change; the 11.x cipher stays until stage 4 replaces it.
@@ -345,7 +345,7 @@ peripherals) and the stage-1 measurements still to come.
 | hub | G491 | relay-only until room is freed | none (keyless relay) | about 1.8 KB RAM to free | audit, trim list |
 | N6 | U585 | master-eligible | all, `crypto-hw-aes`, `crypto-hw-hash` | fits | - |
 | H7 | H735 | master-eligible | all, `crypto-hw-cryp` | fits | - |
-| N0, N7 | hosts | authority, critical senders, recovery holders | all (`aws-lc-rs`) | - | - |
+| N0, N7 | hosts | authority, critical senders, recovery holders | all (vendored C; `aws-lc-rs` only in tests) | - | - |
 
 OTA bootloader space (about 18.5 KB, more with the SLH-DSA verifier for
 root-signed key rotation) is unknown for every board until each

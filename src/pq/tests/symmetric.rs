@@ -161,7 +161,6 @@ fn chacha_kats<B: SymmetricBackend>(b: &B) {
     );
 }
 
-#[cfg(any(feature = "pq-aes-gcm-soft", feature = "crypto-aws-lc"))]
 fn gcm_kats<B: SymmetricBackend>(b: &B) {
     // McGrew and Viega, "The Galois/Counter Mode of Operation", test cases
     // 13, 14 and 16 (AES-256).
@@ -234,10 +233,9 @@ fn board_without_aes_reports_unsupported() {
     );
 }
 
-#[cfg(feature = "crypto-aws-lc")]
 #[test]
 fn aws_lc_symmetric_matches_published_vectors() {
-    let b = crate::pq::AwsLcBackend::new();
+    let b = super::AwsLcBackend::new();
     sha256_kats(&b);
     hmac_kats(&b);
     hkdf_kats(&b);

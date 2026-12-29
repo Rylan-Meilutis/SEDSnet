@@ -82,7 +82,6 @@ fn delta(before: RngStats, after: RngStats) -> RngStats {
     }
 }
 
-#[cfg(not(feature = "crypto-aws-lc"))]
 #[test]
 fn no_source_fails_and_writes_nothing() {
     let _g = global();
@@ -90,6 +89,44 @@ fn no_source_fails_and_writes_nothing() {
     let mut out = [0xaau8; 32];
     assert_eq!(rng::fill(&mut out), Err(RngError::NoSource));
     assert_eq!(out, [0; 32]);
+}
+
+/// A std build has no operating-system fallback: without a registered
+/// source the back end's randomness fails clearly instead of quietly using
+/// some other generator.
+#[test]
+fn std_build_without_a_source_fails_instead_of_falling_back() {
+    use crate::pq::{BoardBackend, PqError, SymmetricBackend};
+    let _g = global();
+    rng::clear_trng();
+    let mut out = [0x55u8; 48];
+    assert_eq!(
+        BoardBackend::new().random(&mut out),
+        Err(PqError::Rng(RngError::NoSource))
+    );
+    assert_eq!(out, [0; 48]);
+}
+
+/// The host seeding pattern documented in `rng.rs`: the operating system's
+/// generator registered as the entropy source.
+#[test]
+fn host_os_entropy_source_seeds_the_drbg() {
+    fn os_entropy(out: &mut [u8]) -> TrngStatus {
+        match getrandom::fill(out) {
+            Ok(()) => TrngStatus::Ok,
+            Err(_) => TrngStatus::Failed,
+        }
+    }
+    let _g = global();
+    rng::register_trng(os_entropy, None);
+    let before = rng::stats();
+    let (mut a, mut b) = ([0u8; 32], [0u8; 32]);
+    rng::fill(&mut a).unwrap();
+    rng::fill(&mut b).unwrap();
+    assert_ne!(a, b);
+    let d = delta(before, rng::stats());
+    assert_eq!((d.reseeds, d.health_failures, d.failed_requests), (1, 0, 0));
+    rng::clear_trng();
 }
 
 #[test]

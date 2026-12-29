@@ -1,6 +1,7 @@
-//! The host back end on aws-lc-rs (`crypto-aws-lc`, design Q8).
+//! A reference back end on aws-lc-rs, for tests only.
 //!
-//! aws-lc-rs provides SHA-256, HMAC, both AEADs, the operating-system RNG,
+//! It exists so the test suite can cross-check `BoardBackend` against an
+//! independent implementation. aws-lc-rs provides SHA-256, HMAC, both AEADs, the operating-system RNG,
 //! ML-KEM-768 and ML-DSA-44. It does not expose SLH-DSA, so verification of
 //! the provisioning root's signatures uses the vendored slhdsa-c here too
 //! (`pq-slh-verify`). Of the deterministic entry points only ML-DSA-44 key
@@ -12,22 +13,23 @@
 //! checked against the verify, decapsulation and keyGen vectors and by
 //! interoperating with it.
 //!
-//! Licence note: AWS-LC contains Apache-2.0-only code. SEDSnet is
-//! GPL-2.0-only, so this feature is never part of a default or published
-//! build (see vendor/pq/README.md).
+//! Licence note: AWS-LC contains Apache-2.0-only code and code under the
+//! OpenSSL licence, which GPL-2.0-only SEDSnet cannot ship with. aws-lc-rs
+//! is therefore only a dev-dependency: this module is compiled into the unit
+//! tests and never into the library (see vendor/pq/README.md).
 //!
-//! [`BoardBackend`]: super::BoardBackend
+//! [`BoardBackend`]: crate::pq::BoardBackend
 
-use super::{
+use crate::pq::{
     AEAD_KEY_BYTES, AEAD_NONCE_BYTES, AEAD_TAG_BYTES, AeadAlg, KemBackend, MLDSA44_PK_BYTES,
     MLDSA44_SIG_BYTES, MLDSA44_SK_BYTES, MLKEM_SS_BYTES, MLKEM768_CT_BYTES, MLKEM768_DK_BYTES,
     MLKEM768_EK_BYTES, PqError, SignatureBackend, SymmetricBackend,
 };
 #[cfg(feature = "pq-slh-verify")]
-use super::{SLHDSA128S_PK_BYTES, SLHDSA128S_SIG_BYTES};
+use crate::pq::{SLHDSA128S_PK_BYTES, SLHDSA128S_SIG_BYTES};
 use aws_lc_rs::{aead, digest, hmac, kem, signature};
 
-/// The aws-lc-rs host back end.
+/// The aws-lc-rs reference back end (tests only).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AwsLcBackend;
 
@@ -109,14 +111,14 @@ impl SymmetricBackend for AwsLcBackend {
         ) {
             Ok(_) => Ok(()),
             Err(_) => {
-                super::kdf::wipe(buf);
+                crate::pq::kdf::wipe(buf);
                 Err(PqError::AuthFailed)
             }
         }
     }
 
     fn random(&self, out: &mut [u8]) -> Result<(), PqError> {
-        aws_lc_rs::rand::fill(out).map_err(|_| PqError::Rng(super::rng::RngError::SourceFailed))
+        aws_lc_rs::rand::fill(out).map_err(|_| PqError::Rng(crate::pq::rng::RngError::SourceFailed))
     }
 }
 
@@ -127,7 +129,7 @@ impl KemBackend for AwsLcBackend {
         dk: &mut [u8; MLKEM768_DK_BYTES],
     ) -> Result<(), PqError> {
         let key = kem::DecapsulationKey::generate(&kem::ML_KEM_768)
-            .map_err(|_| PqError::Rng(super::rng::RngError::SourceFailed))?;
+            .map_err(|_| PqError::Rng(crate::pq::rng::RngError::SourceFailed))?;
         let public = key.encapsulation_key().map_err(|_| PqError::BadInput)?;
         ek.copy_from_slice(public.key_bytes().map_err(|_| PqError::BadInput)?.as_ref());
         dk.copy_from_slice(key.key_bytes().map_err(|_| PqError::BadInput)?.as_ref());
@@ -228,6 +230,6 @@ impl SignatureBackend for AwsLcBackend {
         ctx: &[u8],
         sig: &[u8; SLHDSA128S_SIG_BYTES],
     ) -> Result<(), PqError> {
-        super::native::slhdsa128s_verify(pk, msg, ctx, sig)
+        crate::pq::native::slhdsa128s_verify(pk, msg, ctx, sig)
     }
 }

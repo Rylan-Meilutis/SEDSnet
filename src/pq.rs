@@ -9,19 +9,23 @@
 //! | Feature | Provides |
 //! |---|---|
 //! | `pq-symmetric` | SHA-256, HMAC-SHA-256, HKDF-SHA-256, ChaCha20-Poly1305, the health-checked RNG |
-//! | `pq-aes-gcm-soft` | software AES-256-GCM (hosts without aws-lc, tests) |
+//! | `pq-aes-gcm-soft` | software AES-256-GCM (hosts, tests) |
 //! | `pq-kem` | ML-KEM-768 (vendored mlkem-native) |
 //! | `pq-dsa` / `pq-dsa-verify` | ML-DSA-44 sign and verify / verify only (vendored mldsa-native) |
 //! | `pq-slh-verify` | SLH-DSA-SHA2-128s verify (vendored slhdsa-c) |
 //! | `crypto-hw-hash`, `crypto-hw-aes` (`crypto-hw-cryp`) | SHA-256 / AES-256-GCM through firmware callbacks to the HASH, AES, SAES or CRYP peripheral |
-//! | `crypto-aws-lc` | the host back end on aws-lc-rs |
 //!
-//! Two back ends implement [`CryptoBackend`]:
-//! - [`BoardBackend`]: RustCrypto for the symmetric primitives (or the
-//!   firmware's hardware callbacks where registered), the vendored C
-//!   libraries for ML-KEM, ML-DSA and SLH-DSA, and the RNG of [`rng`].
-//! - `AwsLcBackend` (`crypto-aws-lc`, hosts): aws-lc-rs for everything it
-//!   offers; SLH-DSA verification still comes from the vendored C.
+//! [`BoardBackend`] implements [`CryptoBackend`] on boards and hosts alike:
+//! RustCrypto for the symmetric primitives (or the firmware's hardware
+//! callbacks where registered), the vendored C libraries for ML-KEM, ML-DSA
+//! and SLH-DSA, and the RNG of [`rng`]. Hosts seed that RNG the same way
+//! boards do, by registering an entropy source (see [`rng`] for a std
+//! example); there is no built-in operating-system fallback.
+//!
+//! The unit tests also cross-check it against aws-lc-rs. aws-lc-rs is a
+//! dev-dependency only: AWS-LC's Apache-2.0-only and OpenSSL-licensed parts
+//! cannot ship in a GPL-2.0-only build, so it is never linked into the
+//! library.
 //!
 //! No primitive is written here: SHA-2, HMAC, the AEADs and the
 //! post-quantum schemes come from the libraries above, and HKDF ([`kdf`])
@@ -44,11 +48,6 @@ pub mod hw;
     feature = "pq-slh-verify"
 ))]
 mod native;
-
-#[cfg(feature = "crypto-aws-lc")]
-mod aws_lc;
-#[cfg(feature = "crypto-aws-lc")]
-pub use aws_lc::AwsLcBackend;
 
 #[cfg(all(test, feature = "std"))]
 mod tests;

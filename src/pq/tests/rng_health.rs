@@ -58,7 +58,6 @@ fn trng_callbacks_run_without_the_rng_lock() {
     );
 }
 
-#[cfg(not(feature = "crypto-aws-lc"))]
 fn replacing_fill(out: &mut [u8]) -> TrngStatus {
     fresh(out);
     // The source is replaced while this draw is in progress (another task
@@ -67,7 +66,6 @@ fn replacing_fill(out: &mut [u8]) -> TrngStatus {
     TrngStatus::Ok
 }
 
-#[cfg(not(feature = "crypto-aws-lc"))]
 #[test]
 fn a_seed_from_a_source_replaced_meanwhile_is_discarded() {
     let _g = global();

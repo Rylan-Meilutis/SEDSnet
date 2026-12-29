@@ -130,9 +130,9 @@ own).
   decapsulation (10, five of them implicit rejection), ML-DSA-44 keyGen
   (5), sigGen (8, deterministic and hedged), sigVer (15, 12 failing),
   SLH-DSA-SHA2-128s sigVer (14, 12 failing). Every back end: `BoardBackend`
-  (45 tests with all board features), and with `crypto-aws-lc` the same
-  plus `AwsLcBackend` (45 in that feature set, including aws-lc's ML-DSA
-  keyGen against the ACVP vectors). Interoperability with RustCrypto `ml-kem` 0.3.8
+  (45 tests with all board features), and an aws-lc-rs reference back end
+  compiled into the tests only (including aws-lc's ML-DSA keyGen against
+  the ACVP vectors; aws-lc-rs is a dev-dependency since msg571/579). Interoperability with RustCrypto `ml-kem` 0.3.8
   and `ml-dsa` 0.1.3 (byte-identical keys, ciphertexts and deterministic
   signatures) and with aws-lc (each verifies or decapsulates the other's).
 - TRNG error paths: seed error, clock error, peripheral failure, stuck
@@ -236,6 +236,7 @@ plan's 50 us target, to be confirmed in stage 4.
 - Host constant-time checks with valgrind (not installed), see above.
 - Cycle counts on hardware: none (no hardware is used); the time columns
   are estimates from instruction counts.
-- `crypto-aws-lc` licence: AWS-LC contains Apache-2.0-only code and SEDSnet
-  is GPL-2.0-only; the feature is opt-in and never in a published build
-  until decided (vendor/pq/README.md).
+- aws-lc licence: decided (msg571/579). AWS-LC contains Apache-2.0-only and
+  OpenSSL-licensed code that cannot ship with GPL-2.0-only SEDSnet, so the
+  `crypto-aws-lc` feature was removed and aws-lc-rs is a dev-dependency for
+  test cross-checks only (vendor/pq/README.md).

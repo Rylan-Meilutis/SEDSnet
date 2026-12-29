@@ -19,13 +19,16 @@ SPDX line at the top of every file; full texts in each directory's
 GPL-2.0, so SEDSnet uses the code under the **MIT** option. The upstream
 licence files and file headers are kept unchanged, as MIT requires.
 
-The optional host back end `crypto-aws-lc` (aws-lc-rs, not vendored here)
-is different: AWS-LC includes code that is under Apache-2.0 only, and the
-`aws-lc-sys` crate also carries code inherited from OpenSSL and SSLeay under
-the original OpenSSL and SSLeay licences (their advertising clauses are
-generally held to be GPL-incompatible too). That feature is therefore opt-in, is in no default feature set and must not be
-enabled in a published SEDSnet binary or bundle until the licence question is
-decided. Everything a board or the published crate needs works without it.
+aws-lc-rs (not vendored here) is different: AWS-LC includes code that is
+under Apache-2.0 only, and the `aws-lc-sys` crate also carries code inherited
+from OpenSSL and SSLeay under the original OpenSSL and SSLeay licences (their
+advertising clauses are generally held to be GPL-incompatible too). It cannot
+ship in a GPL-2.0-only build, so SEDSnet uses it **for tests only**: it is a
+dev-dependency, the unit tests cross-check the board back end against it, and
+no Cargo feature, CMake option or Python build links it into the library.
+`cargo tree -e normal` shows no aws-lc crate for any feature set. Hosts seed
+the RNG by registering an entropy source, like boards
+(`docs/wiki/Usage-PQ-Crypto.md`); there is no operating-system fallback.
 
 ## What was copied
 

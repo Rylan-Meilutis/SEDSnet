@@ -331,8 +331,12 @@ signatures are accepted only from keys the root-signed roster names.
 Status as read on 2026-12-28; re-check at implementation, including RustSec
 advisories for every crate.
 
-**Decided (Q8, msg542): mlkem-native and mldsa-native on boards,
-`aws-lc-rs` on hosts.** pqm4 figures below stay as benchmark references
+**Decided (Q8, msg542; amended msg571/579): mlkem-native and mldsa-native
+on boards and hosts; `aws-lc-rs` for tests only.** AWS-LC's Apache-2.0-only
+and OpenSSL-licensed parts are incompatible with GPL-2.0-only in a shipped
+build, so `aws-lc-rs` is a dev-dependency that cross-checks the back end in
+tests and is never linked into the library; hosts use the same vendored C
+and seed the RNG by registering an operating-system entropy source. pqm4 figures below stay as benchmark references
 for planning; the chosen libraries' cycle counts, stack and code size are
 measured on each target in the first implementation stage. RustCrypto
 `ml-kem`/`ml-dsa` serve only as an independent implementation in interop
@@ -349,7 +353,7 @@ tests; `libcrux` is not used. The table is kept for the record.
 | PQClean `clean` | SLH-DSA verify on eligible boards | CC0 / public domain | C | reference, KAT-tested |
 | RustCrypto `chacha20poly1305` 0.11, `aes-gcm` 0.11, `hkdf` 0.13, `sha2` 0.11 (compact), `subtle` | hosts and boards | Apache-2.0 OR MIT | yes | NCC Group audit (2020) of earlier AEAD versions. The software `aes` crate uses constant-time fixslicing and `polyval`/GHASH a constant-time software multiply; on boards with hardware AES the peripheral is used instead. |
 | ST HAL CRYP/AES/HASH/RNG drivers | hardware back ends | BSD-3-Clause | C | vendor. TRNG use must check the seed/clock error flags (`SECS`/`CECS`), discard output on error, re-initialise, and feed a DRBG with a continuous health test. |
-| `x25519-dalek` / `curve25519-dalek` | host hybrid if not aws-lc-rs | BSD-3-Clause | yes | Quarkslab audit (2019) |
+| `x25519-dalek` / `curve25519-dalek` | host hybrid (aws-lc-rs is tests only) | BSD-3-Clause | yes | Quarkslab audit (2019) |
 
 ## 5. Key hierarchy
 
@@ -2551,8 +2555,9 @@ the library; this suite re-runs them under 12.0 framing.
    (3, 15.5).
 7. **Store loss: decided** (msg542): a per-board recovery secret, no
    offline escrow (10.7).
-8. **Libraries: decided** (msg542): mlkem-native / mldsa-native on boards,
-   `aws-lc-rs` on hosts (4.3).
+8. **Libraries: decided** (msg542, amended msg571/579): mlkem-native /
+   mldsa-native on boards and hosts; `aws-lc-rs` for tests only (licence:
+   not shippable with GPL-2.0-only) (4.3).
 9. **Radio budgets: decided** (msg542): handled by the separate radio
    redesign (driver schedules frames; SEDSnet owns order, priority and
    batching through a size-aware pull API) (14.6).
@@ -2701,7 +2706,7 @@ Rylan's decisions (msg542), same revision:
 | **Q4** `P` 30 s, `R` 15 min, `R_max` 4R; refresh in every partition and through the critical window with RAM-only state | 10.3 (pause, deferral cost, in-window wraps and receipt key withdrawn), 10.4, 10.6 (counter rules), 8.4/8.5/11 (`KA_WRAP` back to 62 B, airtime rows restored), 11 (loss list), 17, 18. Still needed under Q4: the two-sided widened cold-start window and its narrowing (resets in the window still find a stale flash floor); the RTC anchor becomes optional (Q10) |
 | **Q5** N4 may be master for now; eligibility by class (hosts/Pi, U5, H7) | 9.7, 18 |
 | **Q7** Per-board recovery secret, no escrow | 10.7 (rewritten: storage, `REJOIN_RS`/`RECOVER`, two-step rotation, revocation, in-flight holders, threat fit), 10.3, 11, 15.4 unchanged (no escrow), 17, 18 |
-| **Q8** mlkem-native / mldsa-native on boards, aws-lc-rs on hosts | 4.3, 9.7, 18 |
+| **Q8** mlkem-native / mldsa-native on boards and hosts; aws-lc-rs for tests only (msg571/579, licence) | 4.3, 9.7, 18 |
 | **Q9** Radio budgets moved to the radio redesign | 14.6, 18 |
 | **Q10** No VBAT; rely on case 2; RTC start-up optional | 10.1 (case 0 optional, case 2 wording), 10.6 (mirror optional, VBAT bullet, RTC start-up rule), 18 |
 

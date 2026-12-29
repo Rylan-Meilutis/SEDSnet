@@ -9,13 +9,17 @@
   every feature off by default, 0 B when unused). New module `sedsnet::pq`
   with the `SymmetricBackend`, `KemBackend` and `SignatureBackend` traits,
   `BoardBackend` (RustCrypto SHA-256 / HMAC / ChaCha20-Poly1305, optional
-  software AES-256-GCM, optional HASH / AES peripheral callbacks) and, opt-in,
-  `AwsLcBackend`. Features `pq-symmetric`, `pq-aes-gcm-soft`, `pq-kem`
+  software AES-256-GCM, optional HASH / AES peripheral callbacks). Features `pq-symmetric`, `pq-aes-gcm-soft`, `pq-kem`
   (ML-KEM-768, vendored mlkem-native v2.1.0), `pq-dsa` / `pq-dsa-verify` /
   `pq-dsa-reduce-ram` (ML-DSA-44, vendored mldsa-native v2.1.0),
   `pq-slh-verify` (SLH-DSA-SHA2-128s, vendored slhdsa-c), `crypto-hw-hash`,
-  `crypto-hw-aes` / `crypto-hw-cryp` and `crypto-aws-lc`; matching CMake
-  options `SEDSNET_PQ_*` / `SEDSNET_CRYPTO_HW_*`.
+  `crypto-hw-aes` / `crypto-hw-cryp`; matching CMake options
+  `SEDSNET_PQ_*` / `SEDSNET_CRYPTO_HW_*`. aws-lc-rs is a dev-dependency used
+  only to cross-check the back end in tests; no feature links it into the
+  library (AWS-LC's Apache-2.0-only and OpenSSL-licensed parts cannot ship in
+  a GPL-2.0-only build). The stage-1 `crypto-aws-lc` feature, its
+  `AwsLcBackend` and its operating-system RNG fallback are removed before
+  any release.
 - Health-checked RNG (`sedsnet::pq::rng`, C `seds_pq_register_trng`,
   `seds_pq_random`, `seds_pq_set_personalization`): TRNG seed and clock
   error flags and health tests (repetition across draws, adaptive
@@ -26,6 +30,10 @@
   personalisation (device UID, boot counter) separates the streams of two
   boots or devices. The TRNG must deliver at least 4 bits of min-entropy per
   byte (64 bytes per seed); the health tests catch gross failures only.
+  There is no operating-system fallback on any target: hosts register an
+  entropy source at start-up like boards (Usage-PQ-Crypto shows a
+  `getrandom`-backed one), and without one every request fails with
+  `RngError::NoSource`.
 - The vendored slhdsa-c's global symbols are renamed to `seds_slh_*` at
   build time (`vendor/pq/seds_slhdsa_symbols.txt`), so a firmware function
   such as `sha2_256` cannot replace the verifier's hash at link time;
