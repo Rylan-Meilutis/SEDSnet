@@ -518,6 +518,7 @@ impl Router {
                 let mut st = self.state.lock();
                 st.local_sender_hash = Self::sender_hash(hostname.as_ref());
                 st.own_source = crate::packet::sender_address_u32(hostname.as_ref());
+                self.e2e_sealer.store(st.own_source, Ordering::Relaxed);
             }
             *self.sender.lock() = hostname;
             return;

@@ -273,17 +273,52 @@ pub(crate) fn verify_frame_crc(buf: &[u8]) -> TelemetryResult<()> {
     verify_crc32(buf).map(|_| ())
 }
 
-#[inline]
-fn e2e_nonce_for_packet(pkt: &Packet) -> [u8; E2E_NONCE_LEN] {
-    // Type and source address, the 48-bit timestamp and the packet nonce: a
-    // process never repeats (timestamp, nonce) for one type, and the source
-    // address keeps senders that share a group key apart.
+/// Seals this process has made (every router): the nonce counter.
+static E2E_SEALS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Test only: continue the seal counter from `count`.
+#[cfg(test)]
+pub(crate) fn set_e2e_seal_count(count: u32) {
+    E2E_SEALS.store(count, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// A fresh nonce for one seal: the sealing router's source address (4 bytes
+/// LE), its boot epoch (2) and a 48-bit counter (6) that starts at the
+/// router's salt and advances once per seal in this process.
+///
+/// Never repeated under one key, whatever the clock does: within a process
+/// the counter never repeats (sealing is refused after 2^32 - 1 seals, 49
+/// days at 1000 seals/s); routers have distinct source addresses; a reboot
+/// draws another epoch and salt. Time is not an input, so backward clock
+/// steps, unsynchronised clocks and application-chosen timestamps cannot
+/// repeat a nonce. A reboot reuses one only if it draws the same epoch and
+/// a salt within the previous run's seal count (about count / 2^63 with
+/// random epochs, 0 with a boot counter, see `set_boot_epoch`). An embedded
+/// build given neither `set_boot_epoch` nor `set_boot_entropy` would draw
+/// the same values at every identical boot, so it refuses to seal.
+fn seal_nonce(seal: E2eSealConfig) -> TelemetryResult<[u8; E2E_NONCE_LEN]> {
+    if seal.salt & crate::router::E2E_SALT_ENTROPY == 0 {
+        return Err(TelemetryError::Pack(
+            "e2e sealing needs set_boot_epoch or set_boot_entropy first",
+        ));
+    }
+    let relaxed = core::sync::atomic::Ordering::Relaxed;
+    let mut count = E2E_SEALS.load(relaxed);
+    loop {
+        let next = count
+            .checked_add(1)
+            .ok_or(TelemetryError::Pack("e2e nonce counter exhausted"))?;
+        match E2E_SEALS.compare_exchange_weak(count, next, relaxed, relaxed) {
+            Ok(_) => break,
+            Err(now) => count = now,
+        }
+    }
+    let counter = seal.salt.wrapping_add(u64::from(count)) & 0xFFFF_FFFF_FFFF;
     let mut nonce = [0u8; E2E_NONCE_LEN];
-    let source = sender_address_u32(pkt.sender());
-    nonce[..4].copy_from_slice(&(pkt.data_type().as_u32() ^ source.rotate_left(16)).to_le_bytes());
-    nonce[4..10].copy_from_slice(&(pkt.timestamp() & 0x0000_FFFF_FFFF_FFFF).to_le_bytes()[..6]);
-    nonce[10..].copy_from_slice(&pkt.nonce().to_le_bytes());
-    nonce
+    nonce[..4].copy_from_slice(&seal.sealer.to_le_bytes());
+    nonce[4..6].copy_from_slice(&seal.epoch.to_le_bytes());
+    nonce[6..].copy_from_slice(&counter.to_le_bytes()[..6]);
+    Ok(nonce)
 }
 
 // The tag length is written as a single ULEB128 byte.
@@ -328,14 +363,14 @@ pub(super) fn with_e2e_aad<T>(
 /// `out` holds the frame header, whose reliable header (if any) spans
 /// `reliable`.
 pub(super) fn write_encrypted_payload(
-    pkt: &Packet,
-    key_id: u32,
+    seal: E2eSealConfig,
     plaintext_wire_payload: &[u8],
     out: &mut Vec<u8>,
     reliable: core::ops::Range<usize>,
 ) -> TelemetryResult<()> {
+    let key_id = seal.key_id;
     let aad_end = out.len();
-    let nonce = e2e_nonce_for_packet(pkt);
+    let nonce = seal_nonce(seal)?;
     let mut fields = [0u8; 3 * 10];
     let mut writer = HeaderWriter::new(&mut fields, 0);
     write_uleb128(u64::from(key_id), &mut writer);

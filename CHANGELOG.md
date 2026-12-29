@@ -49,10 +49,12 @@ Fixes for end-to-end reliable recovery across transit routers, network
 variable refreshes for late joiners, `seds_pkt_pack_len`/`seds_pkt_pack`,
 the payload compression bit embedded builds advertise, time sync on
 extreme remote stamps, and the C header's types, plus security fixes (see
-"Security"). No frame format, C struct layout, symbol or calling
-convention changed (the C ABI is the same), but duplicate suppression now
-judges stale frames by packet ID instead of dropping them, launch and
-abort commands included (see "Security"); the
+"Security"). Plaintext frames keep their format, and no C struct layout,
+symbol or calling convention changed (the C ABI is the same). End-to-end
+sealed frames changed format: their associated data and nonce (see
+"Security"); sealed frames of 11.0 and 11.1 do not open each other.
+Duplicate suppression now judges stale frames by packet ID instead of
+dropping them, launch and abort commands included (see "Security"). The
 C header now states the real types of some returns and arguments, which
 C++ code that stored those returns as `SedsResult` must follow (see
 "Header changes"). Rebuild boards and the station together as usual.
@@ -136,6 +138,22 @@ C++ code that stored those returns as `SedsResult` must follow (see
   types through a relay). Fixed by the change above; reliable and
   best-effort sealed frames are now tested through one and two keyless
   relays, with loss and retransmission, and through keyed relays.
+- **Wire change (sealed frames only):** seal nonces no longer repeat across
+  reboots or backward clock steps. The nonce was the type, source address,
+  timestamp and packet nonce, so a board whose clock restarted at boot, a
+  clock stepped back, or an application stamping two packets alike sealed
+  different plaintext under one nonce. The nonce is now the sealing
+  router's source address, its boot epoch and a 48-bit counter that starts
+  at a per-boot random salt and advances once per seal; time is not an
+  input. Sealing is refused after 2^32 - 1 seals in one process, and on
+  embedded builds that called neither `set_boot_epoch` nor
+  `set_boot_entropy` before creating the router (their epoch and salt
+  would repeat at every identical boot): call one of them before sealing.
+  With `set_boot_epoch` (a boot counter) the salt follows from the epoch,
+  so sealed frames stay reproducible for test vectors; the cross-binding
+  vectors' sealed frames are regenerated.
+  Packet nonces (the frame's packet-nonce field) are unchanged and never
+  rewritten by relays. Each router holds 12 more bytes of RAM.
 
 ### Fixed
 

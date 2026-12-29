@@ -123,6 +123,27 @@ pub(crate) fn pack_packet_with_wire_contract(
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct E2eSealConfig {
     pub key_id: u32,
+    /// Source address of the router that seals (its own, also when it
+    /// seals a frame another router originated).
+    pub sealer: u32,
+    /// The sealing router's boot epoch.
+    pub epoch: u16,
+    /// Its nonce counter start, with `E2E_SALT_ENTROPY` (see
+    /// `seal_nonce`): without that bit sealing is refused.
+    pub salt: u64,
+}
+
+#[cfg(test)]
+impl E2eSealConfig {
+    /// A sealer with a fixed identity, for tests that seal without a router.
+    pub(crate) fn for_test(key_id: u32) -> Self {
+        Self {
+            key_id,
+            sealer: 0x5EA1_0001,
+            epoch: 7,
+            salt: crate::router::E2E_SALT_ENTROPY | 0x1234_5678,
+        }
+    }
 }
 
 fn pack_packet_inner_with_contract(
@@ -498,7 +519,7 @@ fn with_packet_frame_parts<T>(
             + CRC32_BYTES;
         let mut frame = Vec::with_capacity(capacity);
         frame.extend_from_slice(header);
-        write_encrypted_payload(pkt, e2e.key_id, &payload_wire, &mut frame, reliable_span)?;
+        write_encrypted_payload(e2e, &payload_wire, &mut frame, reliable_span)?;
         return consume(&frame, &[]);
     }
     consume(header, &payload_wire)

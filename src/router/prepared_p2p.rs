@@ -154,9 +154,7 @@ impl Router {
         if require_crypto && !self.e2e_crypto_supported() {
             return Err(TelemetryError::BadArg);
         }
-        let seal = require_crypto.then_some(wire_format::E2eSealConfig {
-            key_id: self.cfg.e2e_key_id(),
-        });
+        let seal = require_crypto.then(|| self.e2e_seal_config());
         let bytes = wire_format::pack_routed_packet(
             &packet,
             reliable,

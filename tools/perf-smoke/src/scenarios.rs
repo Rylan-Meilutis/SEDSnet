@@ -1116,6 +1116,9 @@ fn relay_overload() {
 /// End-to-end sealed traffic (software AEAD): seal on send, open on receive.
 fn crypto_paths() {
     const KEY: u32 = 0x5EED;
+    // Sealing needs a boot epoch that cannot repeat: firmware gives a
+    // hardware RNG value or a boot counter before creating routers.
+    sedsnet::router::set_boot_entropy(0x5EED_1234);
     sedsnet::crypto::register_software_key(KEY, b"0123456789abcdef0123456789abcdef").unwrap();
     let sealed = |r: RouterConfig| {
         r.with_e2e_encryption(sedsnet::router::RouterE2eEncryptionMode::ForceAll)

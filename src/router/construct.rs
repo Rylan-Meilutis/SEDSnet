@@ -46,6 +46,7 @@ impl Router {
         let local_sender_hash = Self::sender_hash(hostname.as_ref());
         let own_source = crate::packet::sender_address_u32(hostname.as_ref());
         let origin_epoch = replay_window::boot_epoch(clock.now_ms(), instance_seq);
+        let e2e_salt = replay_window::e2e_salt(clock.now_ms(), instance_seq);
         Self {
             #[cfg(feature = "std")]
             retry_trackers: RouterMutex::new(Vec::new()),
@@ -190,6 +191,8 @@ impl Router {
             batch_types: core::sync::atomic::AtomicU32::new(0),
             managed_pass_through: AtomicBool::new(false),
             origin_epoch,
+            e2e_salt,
+            e2e_sealer: AtomicU32::new(own_source),
             origin_seq: AtomicU32::new(0),
         }
     }

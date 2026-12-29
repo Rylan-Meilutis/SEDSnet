@@ -195,7 +195,7 @@ fn hop_encodings_of_one_sealed_frame_never_reuse_a_nonce_under_other_data() {
     let (ty, ep) = sealed_type(ReliableMode::Unordered);
     let mut pkt = Packet::new(ty, &[ep], "E2E_HOP_SRC", 1_000, Arc::from([1u8, 2, 3, 4])).unwrap();
     pkt.set_reliable_origin(Some(wire_format::ReliableOrigin { epoch: 9, seq: 3 }));
-    let seal = Some(wire_format::E2eSealConfig { key_id: ORIGIN_KEY });
+    let seal = Some(wire_format::E2eSealConfig::for_test(ORIGIN_KEY));
     let hop = |flags, seq| ReliableHeader { flags, seq, ack: 0 };
     // The origin encodes the frame once per side and hop sequence.
     let first = wire_format::pack_routed_packet(&pkt, Some(hop(0, 1)), None, &[], seal).unwrap();
@@ -236,7 +236,7 @@ fn a_wire_nonce_of_another_length_is_refused() {
     let _guard = recorder_guard();
     let (ty, ep) = sealed_type(ReliableMode::None);
     let pkt = Packet::new(ty, &[ep], "E2E_HOP_SRC", 1_000, Arc::from([5u8, 6, 7, 8])).unwrap();
-    let seal = Some(wire_format::E2eSealConfig { key_id: ORIGIN_KEY });
+    let seal = Some(wire_format::E2eSealConfig::for_test(ORIGIN_KEY));
     let frame = wire_format::pack_routed_packet(&pkt, None, None, &[], seal).unwrap();
     // The sealed section starts with the key id, the payload length and the
     // nonce length (12): find that run and declare 13.
@@ -499,5 +499,157 @@ fn a_keyed_relay_forwards_sealed_frames_without_sealing_again() {
             "{tag}: a keyed relay sealed a frame its origin had sealed"
         );
         assert!(seal_count(ORIGIN_KEY) > 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Seal nonces across reboots and clock steps.
+// ---------------------------------------------------------------------------
+
+fn sealing_router(name: &str) -> Router {
+    Router::new_with_clock(origin_cfg(name), Box::new(|| 0))
+}
+
+/// The nonce of every seal since the last `recorder_guard`, in order.
+fn sealed_nonces() -> Vec<Vec<u8>> {
+    seals().iter().map(|s| s.1.clone()).collect()
+}
+
+fn assert_distinct(what: &str, nonces: &[Vec<u8>]) {
+    for (i, n) in nonces.iter().enumerate() {
+        assert!(
+            !nonces[..i].contains(n),
+            "{what}: nonce {n:02x?} sealed twice"
+        );
+    }
+}
+
+#[test]
+fn a_rebooted_node_with_the_same_clock_never_repeats_a_seal_nonce() {
+    // An embedded board's clock restarts from zero at every boot, so its
+    // packets reuse timestamps (and packet nonces) of its previous run.
+    let _guard = recorder_guard();
+    let (ty, ep) = sealed_type(ReliableMode::None);
+    for boot in 0..3u8 {
+        let node = sealing_router("E2E_REBOOT_NODE");
+        for i in 0..4u8 {
+            let pkt = Packet::new(ty, &[ep], "E2E_REBOOT_NODE", 5, Arc::from([boot, i, 0, 0]))
+                .unwrap()
+                .with_nonce(42);
+            node.pack_packet_for_router(&pkt, None).unwrap();
+        }
+    }
+    let nonces = sealed_nonces();
+    assert_eq!(nonces.len(), 12);
+    assert_distinct("reboots", &nonces);
+}
+
+#[test]
+fn a_backward_clock_step_never_repeats_a_seal_nonce() {
+    // Time sync steps the clock back, or the application stamps two packets
+    // alike: same type, sender, timestamp and packet nonce.
+    let _guard = recorder_guard();
+    let (ty, ep) = sealed_type(ReliableMode::None);
+    let node = sealing_router("E2E_STEP_NODE");
+    for ts in [2_000u64, 1_000, 2_000, 1_000] {
+        for i in 0..3u8 {
+            let pkt = Packet::new(ty, &[ep], "E2E_STEP_NODE", ts, Arc::from([i, 9, 9, 9]))
+                .unwrap()
+                .with_nonce(7);
+            node.pack_packet_for_router(&pkt, None).unwrap();
+        }
+    }
+    let nonces = sealed_nonces();
+    assert_eq!(nonces.len(), 12);
+    assert_distinct("clock steps", &nonces);
+}
+
+#[test]
+fn sealing_is_refused_without_boot_entropy_or_when_the_counter_runs_out() {
+    let _guard = recorder_guard();
+    let (ty, ep) = sealed_type(ReliableMode::None);
+    let pkt = Packet::new(ty, &[ep], "E2E_REFUSE", 1, Arc::from([1u8, 2, 3, 4])).unwrap();
+    // An embedded board given neither a boot counter nor entropy.
+    let mut seal = wire_format::E2eSealConfig::for_test(ORIGIN_KEY);
+    seal.salt &= !crate::router::E2E_SALT_ENTROPY;
+    assert!(wire_format::pack_routed_packet(&pkt, None, None, &[], Some(seal)).is_err());
+    // The last nonce of a process.
+    let seal = wire_format::E2eSealConfig::for_test(ORIGIN_KEY);
+    wire_format::set_e2e_seal_count(u32::MAX - 1);
+    assert!(wire_format::pack_routed_packet(&pkt, None, None, &[], Some(seal)).is_ok());
+    assert!(wire_format::pack_routed_packet(&pkt, None, None, &[], Some(seal)).is_err());
+    wire_format::set_e2e_seal_count(0);
+    assert!(seals().len() == 1, "no seal without a fresh nonce");
+}
+
+#[test]
+fn a_relayed_frame_keeps_its_packet_nonce() {
+    // The packet nonce field belongs to the frame's origin; relays (keyed,
+    // keyless, sealed or plaintext frames) never assign or rewrite it.
+    let _guard = recorder_guard();
+    let (ty, ep) = sealed_type(ReliableMode::Unordered);
+    for (keyed_origin, keyed_relay) in [(true, true), (true, false), (false, true), (false, false)]
+    {
+        let origin = Router::new_with_clock(
+            origin_cfg("E2E_PN_ORIGIN").with_e2e_encryption(if keyed_origin {
+                RouterE2eEncryptionMode::Preferred
+            } else {
+                RouterE2eEncryptionMode::RequiredOnly
+            }),
+            Box::new(|| 0),
+        );
+        let relay = Router::new_with_clock(relay_cfg("E2E_PN_RELAY", keyed_relay), Box::new(|| 0));
+        let input =
+            relay.add_side_packed_with_options("in", |_| Ok(()), RouterSideOptions::default());
+        let out = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let tap = out.clone();
+        let to_end = relay.add_side_packed_with_options(
+            "out",
+            move |b: &[u8]| {
+                tap.lock().unwrap().push(b.to_vec());
+                Ok(())
+            },
+            RouterSideOptions::default(),
+        );
+        let announce = crate::discovery::build_discovery_announce("E2E_PN_END", 0, &[ep]).unwrap();
+        relay.rx_from_side(&announce, to_end).unwrap();
+        relay.process_all_queues().unwrap();
+        let mut pkt = Packet::new(ty, &[ep], "E2E_PN_ORIGIN", 4_000, Arc::from([1u8, 2, 3, 4]))
+            .unwrap()
+            .with_nonce(1_234);
+        pkt.set_reliable_origin(Some(wire_format::ReliableOrigin { epoch: 3, seq: 9 }));
+        let frame = origin.pack_packet_for_router(&pkt, None).unwrap();
+        assert_eq!(wire_format::frame_is_sealed(&frame), keyed_origin);
+        relay.rx_packed_from_side(&frame, input).unwrap();
+        relay.process_all_queues().unwrap();
+        let nonce_of = |f: &[u8]| {
+            crate::wire_format::parse_frame_header(&f[..f.len() - 4])
+                .unwrap()
+                .nonce
+        };
+        let forwarded: Vec<Vec<u8>> = out
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| wire_format::peek_routing_frame_info(f).is_ok_and(|i| i.envelope.ty == ty))
+            .cloned()
+            .collect();
+        assert!(
+            !forwarded.is_empty(),
+            "{keyed_origin}/{keyed_relay}: not forwarded"
+        );
+        for f in &forwarded {
+            assert_eq!(nonce_of(f), 1_234, "{keyed_origin}/{keyed_relay}");
+            // A keyed relay seals a preferred-sealed type that arrived in
+            // plaintext; it never seals a sealed frame again.
+            assert_eq!(wire_format::frame_is_sealed(f), keyed_origin || keyed_relay);
+            if keyed_origin {
+                let sealed_part = |f: &[u8]| {
+                    let h = crate::wire_format::parse_frame_header(&f[..f.len() - 4]).unwrap();
+                    f[h.payload_off..f.len() - 4].to_vec()
+                };
+                assert_eq!(sealed_part(f), sealed_part(&frame), "sealed again");
+            }
+        }
     }
 }

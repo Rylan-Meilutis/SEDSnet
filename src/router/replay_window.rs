@@ -338,6 +338,11 @@ impl ReplayTable {
 /// epoch when `BOOT_EPOCH_FIXED` is set (one word of RAM for both).
 static BOOT_ENTROPY: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 const BOOT_EPOCH_FIXED: u32 = 1 << 16;
+/// Set by `set_boot_entropy`: entropy was given (it may fold to 0).
+const BOOT_ENTROPY_GIVEN: u32 = 1 << 17;
+/// The full 32 bits of every `set_boot_entropy` value, XORed together: mixed
+/// into the start of the end-to-end seal nonces (`e2e_salt`).
+static SEAL_ENTROPY: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// Mix board entropy into the boot epoch of routers created after this call
 /// (a hardware RNG value, ADC noise, or a boot counter kept in flash).
@@ -350,14 +355,19 @@ const BOOT_EPOCH_FIXED: u32 = 1 << 16;
 /// construction; call it before creating routers so a reboot gets a new epoch
 /// (otherwise a board restarting identically might reuse its epoch, and its
 /// frames are dropped as copies until their timestamps pass the newest of
-/// its previous run, see the module documentation).
+/// its previous run, see the module documentation). An embedded build that
+/// calls neither this nor [`set_boot_epoch`] before creating a router
+/// refuses to seal end-to-end frames: its seal nonces could repeat at every
+/// identical boot.
 pub fn set_boot_entropy(entropy: u32) {
     let folded = (entropy ^ (entropy >> 16)) & 0xFFFF;
     // A fixed epoch (`set_boot_epoch`) is kept as given.
     let relaxed = core::sync::atomic::Ordering::Relaxed;
+    SEAL_ENTROPY.fetch_xor(entropy, relaxed);
     let mut seed = BOOT_ENTROPY.load(relaxed);
     while seed & BOOT_EPOCH_FIXED == 0 {
-        match BOOT_ENTROPY.compare_exchange_weak(seed, seed ^ folded, relaxed, relaxed) {
+        let next = (seed ^ folded) | BOOT_ENTROPY_GIVEN;
+        match BOOT_ENTROPY.compare_exchange_weak(seed, next, relaxed, relaxed) {
             Ok(_) => break,
             Err(now) => seed = now,
         }
@@ -382,21 +392,47 @@ pub fn set_boot_epoch(epoch: u16) {
     BOOT_ENTROPY.store(seed, core::sync::atomic::Ordering::Relaxed);
 }
 
-/// A nonzero boot epoch for a router created now.
-pub(super) fn boot_epoch(now_ms: u64, instance_seq: u64) -> u16 {
-    let entropy = BOOT_ENTROPY.load(core::sync::atomic::Ordering::Relaxed);
-    if entropy & BOOT_EPOCH_FIXED != 0 {
-        return entropy as u16;
+/// Set in `e2e_salt`'s value when the boot epoch and the salt come from
+/// entropy or a boot counter (always on hosted builds).
+pub(crate) const E2E_SALT_ENTROPY: u64 = 1 << 63;
+
+/// Where a router created now starts its end-to-end seal nonce counter: 48
+/// bits from the same sources as the boot epoch (on hosted builds the OS
+/// random hasher seed; on embedded builds `set_boot_entropy`, the clock and
+/// the boot counter given to `set_boot_epoch`), plus `E2E_SALT_ENTROPY` when
+/// those sources make a reboot draw another epoch or salt. An embedded build
+/// given neither entropy nor a boot counter would draw the same values at
+/// every identical boot, so it does not seal (see `wire_format`'s nonce).
+///
+/// With a fixed epoch (`set_boot_epoch`) the salt is a function of that
+/// epoch and the `set_boot_entropy` values only, so frames are reproducible
+/// (test vectors): the nonce holds the epoch, which a boot counter changes
+/// at every boot, and the process-wide seal counter, so nonces repeat only
+/// when the same epoch is given again (a boot counter wrapping after 65535
+/// boots, unless `set_boot_entropy` also differs).
+pub(super) fn e2e_salt(now_ms: u64, instance_seq: u64) -> u64 {
+    let relaxed = core::sync::atomic::Ordering::Relaxed;
+    let boot = BOOT_ENTROPY.load(relaxed);
+    let given = u64::from(SEAL_ENTROPY.load(relaxed)) << 32 | u64::from(boot);
+    if boot & BOOT_EPOCH_FIXED != 0 {
+        return (mix(given ^ 0x5EA1_5A17) >> 16) | E2E_SALT_ENTROPY;
     }
-    fn mix(mut z: u64) -> u64 {
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
+    let seed = given ^ mix(now_ms ^ (instance_seq << 40) ^ 0x5EA1_5A17);
+    let sourced = cfg!(feature = "std") || boot & BOOT_ENTROPY_GIVEN != 0;
+    (draw(seed) >> 16) | if sourced { E2E_SALT_ENTROPY } else { 0 }
+}
+
+fn mix(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// `seed` mixed with this boot's other sources: the stack address, and on
+/// hosted builds the OS random hasher seed and the wall clock.
+fn draw(seed: u64) -> u64 {
     let local = 0u8;
-    let seed = u64::from(entropy)
-        ^ mix(now_ms ^ (instance_seq << 40))
-        ^ mix(core::ptr::addr_of!(local) as usize as u64);
+    let seed = seed ^ mix(core::ptr::addr_of!(local) as usize as u64);
     #[cfg(feature = "std")]
     let seed = {
         use core::hash::{BuildHasher, Hasher};
@@ -407,7 +443,16 @@ pub(super) fn boot_epoch(now_ms: u64, instance_seq: u64) -> u16 {
         }
         seed ^ hasher.finish()
     };
-    let epoch = (mix(seed) >> 48) as u16;
+    mix(seed)
+}
+
+/// A nonzero boot epoch for a router created now.
+pub(super) fn boot_epoch(now_ms: u64, instance_seq: u64) -> u16 {
+    let entropy = BOOT_ENTROPY.load(core::sync::atomic::Ordering::Relaxed);
+    if entropy & BOOT_EPOCH_FIXED != 0 {
+        return entropy as u16;
+    }
+    let epoch = (draw(u64::from(entropy) ^ mix(now_ms ^ (instance_seq << 40))) >> 48) as u16;
     if epoch == 0 { 1 } else { epoch }
 }
 

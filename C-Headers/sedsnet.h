@@ -751,7 +751,9 @@ typedef struct SedsTimeSyncStatus {
  * boards should call this before creating routers with a hardware RNG value,
  * ADC noise or a boot counter kept in flash, so a reboot always gets a new
  * epoch (a restart with the previous epoch is only recognised once the
- * board's frame timestamps pass its previous run's newest).
+ * board's frame timestamps pass its previous run's newest). An embedded build
+ * that calls neither this nor seds_set_boot_epoch refuses to seal E2E frames
+ * (their nonces could repeat at every identical boot).
  */
 void seds_set_boot_entropy(uint32_t entropy);
 

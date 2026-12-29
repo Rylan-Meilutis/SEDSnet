@@ -217,16 +217,25 @@ impl Router {
         ty: DataType,
     ) -> Option<wire_format::E2eSealConfig> {
         if self.should_require_e2e_for_type(ty) && self.e2e_crypto_supported() {
-            Some(wire_format::E2eSealConfig {
-                key_id: self.cfg.e2e_key_id(),
-            })
+            Some(self.e2e_seal_config())
         } else {
             None
         }
     }
 
+    /// This router as a sealer: its key, source address, boot epoch and
+    /// nonce salt (see `wire_format`'s seal nonce).
+    pub(super) fn e2e_seal_config(&self) -> wire_format::E2eSealConfig {
+        wire_format::E2eSealConfig {
+            key_id: self.cfg.e2e_key_id(),
+            sealer: self.e2e_sealer.load(Ordering::Relaxed),
+            epoch: self.origin_epoch,
+            salt: self.e2e_salt,
+        }
+    }
+
     #[inline]
-    pub(super) fn pack_packet_for_router(
+    pub(crate) fn pack_packet_for_router(
         &self,
         pkt: &Packet,
         reliable: Option<wire_format::ReliableHeader>,

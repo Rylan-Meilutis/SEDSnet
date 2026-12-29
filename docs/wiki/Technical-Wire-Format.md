@@ -167,8 +167,27 @@ the next value of a process-wide sequence 1..=16383 (two ULEB128 bytes at most; 
 the same nonce only 16383 packets apart). Time sync packets keep their own 128..=16383 counter.
 SEDSnet 6 gave every packet a pseudo-random nonce (three bytes on the wire).
 
-The E2E AEAD nonce is the type XOR the rotated source address, the 48-bit timestamp and the packet
-nonce: senders that share a group key no longer depend on random nonces to stay apart.
+## E2E sealing
+
+A sealed payload (flag `0x10`) is `[VARINT(nonce length) = 12][12-byte AEAD nonce][ciphertext]
+[16-byte tag]`. Receivers refuse any other nonce length before the provider sees the frame.
+
+The AEAD nonce is the sealing router's 32-bit source address (LE), its 16-bit boot epoch (LE) and a
+48-bit counter (LE) that starts at a random per-boot salt and advances once per seal. Time and the
+packet nonce are not inputs, so clock steps, reboots with the same clock and identical stamps never
+repeat a nonce, and senders sharing a group key stay apart by source address. Sealing is refused
+after 2^32 - 1 seals in one process, and on embedded builds that called neither `set_boot_epoch`
+nor `set_boot_entropy` before the router was created.
+
+The associated data is the frame's header (everything before the payload) without the reliable
+header: the reliable header's flags, sequence and ACK are per-hop transport state that the origin
+writes per side and that every relay rewrites. The frame flags byte, which says whether a reliable
+header is present, stays authenticated, as do the type, source, endpoints, timestamp, packet nonce
+and origin. A frame is sealed once, by its origin; relays (keyed or not) forward it with only the
+hop header rewritten, and never assign or rewrite its packet nonce.
+
+SEDSnet 11.0 derived the AEAD nonce from the type, source, timestamp and packet nonce, and
+authenticated the reliable header; relays with the key opened and sealed frames again.
 
 ## Reliable header
 
@@ -208,7 +227,7 @@ The origin (`wire_format::ReliableOrigin`, also named `FrameOrigin`) identifies 
 it was first sent: the originating router's boot epoch and its origin sequence number, one
 counter per router across every type, destination and reliability class. The originating router
 stamps it once (`tx`, `log`, `tx_packed` of its own unsealed frames); hop sequencing,
-retransmits, end-to-end replays, relays, re-sealing, bundles, side-transport templates, FEC
+retransmits, end-to-end replays, relays, bundles, side-transport templates, FEC
 recovery and multipath copies keep it unchanged, and it is not part of the packet ID. Receivers
 use it for exact duplicate suppression of best-effort and reliable frames alike (see Router
 Details, "Duplicate suppression"). It costs 4 bytes per frame (fixed width, so the many header
