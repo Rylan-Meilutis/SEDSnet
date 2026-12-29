@@ -11,6 +11,8 @@ impl Router {
 
     /// Create a new Router with the specified router configuration and clock.
     pub fn new_with_clock(cfg: RouterConfig, clock: Box<dyn Clock + Send + Sync>) -> Self {
+        #[cfg(all(not(feature = "std"), not(feature = "cryptography")))]
+        crate::config::check_compiled_schema_sealing();
         #[cfg(feature = "timesync")]
         let timesync_cfg = cfg.timesync_config();
         #[cfg(feature = "timesync")]

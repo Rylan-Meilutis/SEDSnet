@@ -205,6 +205,10 @@ pub fn register_data_type_id_with_description_and_e2e_encryption(
     e2e_encryption: E2eEncryptionPolicy,
 ) -> TelemetryResult<DataType> {
     schema_identity::resolve_type(name, Some(id.0)).map_err(|_| TelemetryError::BadArg)?;
+    #[cfg(not(feature = "cryptography"))]
+    if e2e_encryption == E2eEncryptionPolicy::RequireOn {
+        super::warn_sealed_only_without_cryptography();
+    }
     let def = OwnedDataTypeDefinition {
         id,
         name: name.into(),

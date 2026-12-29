@@ -102,6 +102,44 @@ pub struct DataTypeDefinition {
 #[cfg(not(feature = "std"))]
 include!(concat!(env!("OUT_DIR"), "/embedded_schema.rs"));
 
+/// Whether any of `defs` is a sealed-only (`RequireOn`) type.
+#[cfg_attr(feature = "cryptography", allow(dead_code))]
+pub(crate) const fn any_requires_sealing(defs: &[DataTypeDefinition]) -> bool {
+    let mut i = 0;
+    while i < defs.len() {
+        if matches!(defs[i].e2e_encryption, E2eEncryptionPolicy::RequireOn) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// A build without `cryptography` can neither seal nor open: sending a
+/// sealed-only type fails, and its plaintext is accepted unauthenticated.
+/// Said once through `seds_error_msg` at start-up (a router's creation, or
+/// a runtime registration of such a type).
+#[cfg(not(feature = "cryptography"))]
+pub(crate) fn warn_sealed_only_without_cryptography() {
+    #[cfg(all(not(feature = "std"), target_os = "none"))]
+    {
+        const MSG: &str = "sedsnet: sealed-only (RequireOn) types in a build without the \
+            cryptography feature: they cannot be sent, and their plaintext is accepted \
+            unauthenticated";
+        unsafe { crate::seds_error_msg(MSG.as_ptr(), MSG.len()) }
+    }
+}
+
+/// [`warn_sealed_only_without_cryptography`] if the compiled schema has a
+/// sealed-only type (decided at compile time: no code otherwise).
+#[cfg(all(not(feature = "std"), not(feature = "cryptography")))]
+pub(crate) fn check_compiled_schema_sealing() {
+    const SEALED_ONLY: bool = any_requires_sealing(EMBEDDED_SCHEMA_TYPES);
+    if SEALED_ONLY {
+        warn_sealed_only_without_cryptography();
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RuntimeSchemaSnapshot {
     pub endpoints: Vec<EndpointDefinition>,
