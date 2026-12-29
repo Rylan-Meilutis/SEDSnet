@@ -10,12 +10,22 @@ pub(super) fn sort_dedup_strings(items: &mut Vec<String>) {
 
 /// Normalizes a topology-board list in place so it can be compared, exported, or encoded.
 ///
-/// Boards end up sorted by sender ID, one per sender ID. When the list holds
-/// two entries for one sender ID, the survivor is the greatest of them in the
-/// order (reachable endpoints, reachable time sync sources, connections),
-/// each compared lexicographically after its own normalization: a total
-/// order, so the result never depends on the input order or on the sort.
+/// Boards end up sorted by sender ID, one per sender ID. Entries the list
+/// holds for one sender ID are merged into one (the union of their reachable
+/// endpoints, time sync sources and connections, sorted and deduplicated
+/// below), so the result never depends on the input order.
 pub fn normalize_topology_boards(boards: &mut Vec<TopologyBoardNode>) {
+    crate::small_sort::sort_by(boards, |a, b| a.sender_id.cmp(&b.sender_id));
+    boards.dedup_by(|later, kept| {
+        later.sender_id == kept.sender_id && {
+            kept.reachable_endpoints
+                .append(&mut later.reachable_endpoints);
+            kept.reachable_timesync_sources
+                .append(&mut later.reachable_timesync_sources);
+            kept.connections.append(&mut later.connections);
+            true
+        }
+    });
     for board in boards.iter_mut() {
         board
             .reachable_endpoints
@@ -26,22 +36,6 @@ pub fn normalize_topology_boards(boards: &mut Vec<TopologyBoardNode>) {
         board.connections.retain(|peer| peer != &board.sender_id);
         sort_dedup_strings(&mut board.connections);
     }
-    crate::small_sort::sort_by(boards, |a, b| {
-        a.sender_id.cmp(&b.sender_id).then_with(|| {
-            // Greatest first within a sender ID; `dedup_by` keeps the first.
-            (
-                &b.reachable_endpoints,
-                &b.reachable_timesync_sources,
-                &b.connections,
-            )
-                .cmp(&(
-                    &a.reachable_endpoints,
-                    &a.reachable_timesync_sources,
-                    &a.connections,
-                ))
-        })
-    });
-    boards.dedup_by(|a, b| a.sender_id == b.sender_id);
 }
 
 pub fn topology_links_from_boards(boards: &[TopologyBoardNode]) -> Vec<TopologyLink> {

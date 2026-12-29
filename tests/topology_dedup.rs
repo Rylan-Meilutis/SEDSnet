@@ -1,6 +1,6 @@
 #![cfg(feature = "std")]
-//! Topology normalisation keeps one board per sender ID, chosen by an
-//! explicit rule rather than by the sort's internals.
+//! Topology normalisation keeps one board per sender ID: the union of its
+//! entries, whatever their order.
 
 use sedsnet::config::DataEndpoint;
 use sedsnet::discovery::{TopologyBoardNode, normalize_topology_boards};
@@ -15,9 +15,10 @@ fn board(sender: &str, endpoints: &[u32], connections: &[&str]) -> TopologyBoard
 }
 
 #[test]
-fn a_duplicate_sender_keeps_the_same_entry_whatever_the_input_order() {
-    let small = board("NODE_DUP", &[40], &["NODE_A"]);
+fn a_duplicate_sender_is_merged_whatever_the_input_order() {
+    let small = board("NODE_DUP", &[40, 43], &["NODE_A", "NODE_C"]);
     let large = board("NODE_DUP", &[40, 41], &["NODE_A", "NODE_B"]);
+    let merged = board("NODE_DUP", &[40, 41, 43], &["NODE_A", "NODE_B", "NODE_C"]);
     let other = board("NODE_OTHER", &[42], &[]);
     let orders = [
         vec![small.clone(), large.clone(), other.clone()],
@@ -27,7 +28,6 @@ fn a_duplicate_sender_keeps_the_same_entry_whatever_the_input_order() {
     ];
     for mut boards in orders {
         normalize_topology_boards(&mut boards);
-        // The greatest entry (endpoints, then sources, then connections) wins.
-        assert_eq!(boards, vec![large.clone(), other.clone()]);
+        assert_eq!(boards, vec![merged.clone(), other.clone()]);
     }
 }
