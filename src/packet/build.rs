@@ -26,7 +26,13 @@ impl Packet {
     ) -> TelemetryResult<()> {
         match element {
             MessageElement::Static(need, dt, _) => {
-                let need = need * data_type_size(dt);
+                // The count can come from a frame's inline shape.
+                let Some(need) = need.checked_mul(data_type_size(dt)) else {
+                    return Err(TelemetryError::SizeMismatch {
+                        expected: usize::MAX,
+                        got: payload.len(),
+                    });
+                };
                 if payload.len() != need {
                     return Err(TelemetryError::SizeMismatch {
                         expected: need,

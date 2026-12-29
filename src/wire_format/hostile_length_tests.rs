@@ -46,3 +46,35 @@ fn sealed_plaintext_length_is_bounded_by_the_ciphertext() {
     let mut r = ByteReader::new(&frame);
     assert!(read_encrypted_payload(&mut r, &[], usize::MAX).is_err());
 }
+
+/// An inline static shape whose count times the element size overflows is
+/// a size mismatch, not an overflow (a panic in checked builds, a wrapped
+/// size that accepted a short payload otherwise).
+#[test]
+fn inline_static_shape_count_overflow_is_refused() {
+    let ep = message_meta(DataType::TimeSyncAnnounce).endpoints_ref()[0];
+    for (count, dt) in [
+        (usize::MAX / 8 + 2, crate::MessageDataType::Float64),
+        (usize::MAX, crate::MessageDataType::UInt16),
+        (usize::MAX / 16 + 1, crate::MessageDataType::UInt128),
+    ] {
+        let shape = MessageElement::Static(count, dt, crate::MessageClass::Data);
+        assert!(
+            Packet::validate_payload_against_element(shape, &[0u8; 16]).is_err(),
+            "{count} x {dt:?}"
+        );
+        assert!(
+            Packet::new_with_wire_contract(
+                DataType::TimeSyncAnnounce,
+                &[ep],
+                "N0",
+                1,
+                1,
+                Arc::from([0u8; 16]),
+                Some(shape),
+                Arc::from([]),
+            )
+            .is_err()
+        );
+    }
+}
