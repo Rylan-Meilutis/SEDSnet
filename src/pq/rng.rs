@@ -13,9 +13,16 @@
 //!     (the first word of a draw is compared with the last word of the
 //!     previous one);
 //!   - an adaptive proportion test in the style of NIST SP 800-90B 4.4.2
-//!     over the 64 bytes of one draw;
-//!   - a stale-buffer test: a draw equal to the previous seed (compared by
-//!     SHA-256 hash) fails.
+//!     over the 64 bytes of one draw (a window of 64 samples, much smaller
+//!     than the standard's 512 for non-binary sources, tuned so a source
+//!     with at least 2 bits per byte passes);
+//!   - a stale-buffer test: a draw equal to the previous seed fails. Only a
+//!     16-byte tag of the previous seed is kept, HMAC-SHA-256 under a
+//!     per-boot key drawn from the DRBG, not the seed or a plain hash of it.
+//!
+//!   These tests catch gross failures (a stuck, repeating, heavily biased or
+//!   stale source); they do not measure entropy. The entropy itself is an
+//!   assumption about the part, stated below.
 //!
 //!   The repetition and stale-buffer tests use the previous draw within one
 //!   boot. A source that returns the same bytes on every boot is caught by
@@ -24,15 +31,25 @@
 //!   boots still differ.
 //! - Seed entropy: each (re)seed draws [`SEED_BYTES`] = 64 raw TRNG bytes for
 //!   a 256-bit security strength (SP 800-90A wants 256 bits of entropy input
-//!   plus a 128-bit nonce, 48 bytes at full entropy). The STM32 RNGs of the
-//!   G4 and H7 are not specified as full entropy per output bit, so the
-//!   extra 16 bytes are margin; 64 bytes give 256 bits of min-entropy as
-//!   long as the source delivers at least 4 bits per byte. Parts with an
-//!   SP 800-90B-validated source (U5, H5) have more than that.
+//!   plus a 128-bit nonce, 48 bytes at full entropy). **The source must
+//!   deliver at least 4 bits of min-entropy per byte**; 64 bytes then carry
+//!   256 bits. The STM32 RNGs of the G4 and H7 are not specified as full
+//!   entropy per output bit but are well above that; parts with an
+//!   SP 800-90B-validated source (U5, H5) are near full entropy. The health
+//!   tests are tuned more loosely (2 bits per byte) so that a good source
+//!   never trips them: a source between 2 and 4 bits per byte passes them
+//!   and is not detected, which is why the 4-bit requirement is a stated
+//!   assumption about the part, not something the tests enforce.
 //! - The TRNG callbacks run without any SEDSnet lock held: a slow TRNG
 //!   stalls only the caller that needs a seed, never the router. The
 //!   callbacks must not call into SEDSnet (a fill callback that asked
-//!   SEDSnet for random bytes would recurse).
+//!   SEDSnet for random bytes would recurse). Because they run unlocked, a
+//!   callback of the old source may still be running in another caller when
+//!   [`register_trng`], [`register_c_trng`] or [`clear_trng`] returns (its
+//!   seed is then discarded). Firmware must not free or reuse the old
+//!   `user` context until it knows no draw is in progress (for example by
+//!   replacing the source only at start-up, or from the only task that asks
+//!   for random bytes).
 //! - When no attempt succeeds the DRBG stays (or becomes) unseeded and every
 //!   request fails with [`RngError`] until a later seed succeeds. Nothing is
 //!   ever generated from an unseeded or failed state; key generation fails
@@ -56,10 +73,12 @@ pub const RESEED_INTERVAL: u32 = 1024;
 pub const SEED_BYTES: usize = 64;
 /// Longest per-device personalisation string ([`set_personalization`]).
 pub const MAX_PERSONALIZATION: usize = 64;
-/// Adaptive proportion cutoff for one 64-byte draw: SP 800-90B 4.4.2,
-/// `C = 1 + CRITBINOM(64, 2^-H, 1 - 2^-20)` with an assumed min-entropy of
-/// H = 2 bits per byte (far below what the STM32 sources deliver), so a good
-/// source fails with probability below 2^-20 per draw.
+/// Adaptive proportion cutoff for one 64-byte draw, in the style of
+/// SP 800-90B 4.4.2 with a 64-sample window:
+/// `C = 1 + CRITBINOM(64, 2^-H, 1 - 2^-20)` with H = 2 bits per byte, so a
+/// source with at least 2 bits per byte fails with probability below 2^-20
+/// per draw. It catches gross bias only; the seed's 256-bit claim rests on
+/// the source delivering at least 4 bits per byte (module documentation).
 const APT_CUTOFF: usize = 35;
 /// Largest single request (SP 800-90A limit for HMAC-DRBG is 2^19 bits).
 const MAX_REQUEST: usize = 65_536;
@@ -255,19 +274,31 @@ struct State {
     personalization_len: usize,
 }
 
-/// What the health tests remember of the previous successful draw.
+/// What the health tests remember of the previous successful draw: its
+/// last word and a 16-byte tag (HMAC-SHA-256 under `key`, truncated), not
+/// the seed. `key` is drawn from the DRBG after the first instantiation of
+/// each source and lives until the source changes.
 #[derive(Clone, Copy)]
 struct Carry {
     last_word: Option<[u8; 4]>,
-    last_seed_hash: Option<[u8; 32]>,
+    key: Option<[u8; 32]>,
+    last_tag: Option<[u8; 16]>,
 }
 
 impl Carry {
     const fn new() -> Self {
         Self {
             last_word: None,
-            last_seed_hash: None,
+            key: None,
+            last_tag: None,
         }
+    }
+
+    fn wipe(&mut self) {
+        if let Some(key) = &mut self.key {
+            key.zeroize();
+        }
+        *self = Self::new();
     }
 }
 
@@ -296,7 +327,7 @@ impl State {
     /// invalidate seeds being drawn.
     fn reset(&mut self) {
         self.drbg.wipe();
-        self.health = Carry::new();
+        self.health.wipe();
         self.epoch = self.epoch.wrapping_add(1);
     }
 }
@@ -315,7 +346,8 @@ impl RngStats {
 
 /// Registers the firmware's TRNG (Rust). Replaces any earlier source and
 /// forces a reseed before the next output. The callbacks must not call into
-/// SEDSnet.
+/// SEDSnet; the old source's callbacks may still be running in another
+/// caller when this returns.
 pub fn register_trng(fill: TrngFill, reinit: Option<TrngReinit>) {
     let mut st = STATE.lock();
     st.source = Source::Rust(fill, reinit);
@@ -327,7 +359,9 @@ pub fn register_trng(fill: TrngFill, reinit: Option<TrngReinit>) {
 /// # Safety
 /// The callbacks must be callable from any context SEDSnet runs in, must
 /// write at most `len` bytes and must not call into SEDSnet; `user` is
-/// passed back unchanged.
+/// passed back unchanged. A callback of the previous source may still be
+/// running in another caller when this returns: free or reuse the previous
+/// `user` context only once no draw is in progress.
 pub unsafe fn register_c_trng(
     fill: CTrngFill,
     reinit: Option<CTrngReinit>,
@@ -338,7 +372,9 @@ pub unsafe fn register_c_trng(
     st.reset();
 }
 
-/// Removes the TRNG and wipes the DRBG.
+/// Removes the TRNG and wipes the DRBG. A callback of the old source may
+/// still be running in another caller when this returns (module
+/// documentation); do not free its context until no draw is in progress.
 pub fn clear_trng() {
     let mut st = STATE.lock();
     st.source = Source::None;
@@ -389,16 +425,23 @@ fn passes_proportion_test(bytes: &[u8]) -> bool {
     bytes.iter().filter(|&&b| b == first).count() < APT_CUTOFF
 }
 
-fn seed_hash(seed: &[u8]) -> [u8; 32] {
-    use sha2::Digest;
-    Sha256::digest(seed).into()
+/// The stale-buffer tag of a seed: HMAC-SHA-256 under the carry key,
+/// truncated to 16 bytes.
+fn seed_tag(key: &[u8; 32], seed: &[u8]) -> [u8; 16] {
+    let mut full = Drbg::hmac(key, &[seed]);
+    let mut tag = [0u8; 16];
+    tag.copy_from_slice(&full[..16]);
+    full.zeroize();
+    tag
 }
 
 /// All health tests of one draw against the carry of the previous one.
 fn passes_health_tests(seed: &[u8; SEED_BYTES], carry: &Carry) -> bool {
-    passes_repetition_test(seed, carry.last_word)
-        && passes_proportion_test(seed)
-        && carry.last_seed_hash != Some(seed_hash(seed))
+    let stale = match (&carry.key, &carry.last_tag) {
+        (Some(key), Some(last)) => seed_tag(key, seed) == *last,
+        _ => false,
+    };
+    passes_repetition_test(seed, carry.last_word) && passes_proportion_test(seed) && !stale
 }
 
 /// Draws one health-checked seed into `seed`. Runs without the module lock:
@@ -452,13 +495,14 @@ fn reseed_unlocked<'a>(
     Result<(), RngError>,
 ) {
     let source = st.source;
-    let carry = st.health;
+    let mut carry = st.health;
     let epoch = st.epoch;
     drop(st);
 
     let mut seed = [0u8; SEED_BYTES];
     let mut stats = ZERO_STATS;
     let drawn = draw_seed(&source, &carry, &mut stats, &mut seed);
+    carry.wipe();
 
     let mut st = STATE.lock();
     st.stats.add(&stats);
@@ -488,11 +532,15 @@ fn reseed_unlocked<'a>(
                     pers[15..15 + n].copy_from_slice(&st.personalization[..n]);
                     st.drbg.instantiate(&seed, &pers[..15 + n]);
                 }
+                if st.health.key.is_none() {
+                    let mut key = [0u8; 32];
+                    st.drbg.generate(&mut key, b"");
+                    st.health.key = Some(key);
+                    key.zeroize();
+                }
                 let (tail, _) = seed.as_chunks::<4>();
-                st.health = Carry {
-                    last_word: tail.last().copied(),
-                    last_seed_hash: Some(seed_hash(&seed)),
-                };
+                st.health.last_word = tail.last().copied();
+                st.health.last_tag = st.health.key.as_ref().map(|key| seed_tag(key, &seed));
                 st.stats.reseeds += 1;
             }
             Err(_) => st.drbg.wipe(),

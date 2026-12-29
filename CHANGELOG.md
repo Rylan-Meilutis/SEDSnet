@@ -24,7 +24,8 @@
   zeroes the output and wipes the DRBG. TRNG, HASH and AES callbacks run
   with no SEDSnet lock held and must not call into SEDSnet. A per-device
   personalisation (device UID, boot counter) separates the streams of two
-  boots or devices.
+  boots or devices. The TRNG must deliver at least 4 bits of min-entropy per
+  byte (64 bytes per seed); the health tests catch gross failures only.
 - The vendored slhdsa-c's global symbols are renamed to `seds_slh_*` at
   build time (`vendor/pq/seds_slhdsa_symbols.txt`), so a firmware function
   such as `sha2_256` cannot replace the verifier's hash at link time;

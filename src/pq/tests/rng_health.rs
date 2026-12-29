@@ -206,3 +206,25 @@ fn personalisation_separates_streams_from_equal_trng_bytes() {
     assert_eq!(rng::set_personalization(&too_long), Err(RngError::TooLarge));
     rng::set_personalization(b"").unwrap();
 }
+
+unsafe extern "C" {
+    fn seds_pq_set_personalization(data: *const u8, len: usize) -> i32;
+}
+
+#[test]
+fn c_personalisation_checks_the_length_before_reading() {
+    let _g = global();
+    let one = [0x11u8; 1];
+    let max = [0x22u8; MAX_PERSONALIZATION + 1];
+    // SAFETY: the length is refused before any byte is read; the other
+    // calls pass buffers of the stated length.
+    unsafe {
+        assert_ne!(seds_pq_set_personalization(one.as_ptr(), 1 << 20), 0);
+        assert_ne!(seds_pq_set_personalization(max.as_ptr(), max.len()), 0);
+        assert_eq!(
+            seds_pq_set_personalization(max.as_ptr(), MAX_PERSONALIZATION),
+            0
+        );
+        assert_eq!(seds_pq_set_personalization(core::ptr::null(), 0), 0);
+    }
+}

@@ -2359,10 +2359,16 @@ bool seds_crypto_provider_registered(void);
  * and returns 0 on success. SEDSnet never uses TRNG bytes directly: it
  * discards a failed fill, calls `reinit`, retries up to 3 times, applies
  * health tests (repetition across draws, adaptive proportion, a repeated
- * seed) and seeds an HMAC-DRBG (SHA-256) from 64 raw bytes per seed.
+ * seed) and seeds an HMAC-DRBG (SHA-256) from 64 raw bytes per seed. The
+ * TRNG must deliver at least 4 bits of min-entropy per byte (64 bytes then
+ * carry 256 bits); the health tests only catch gross failures (stuck,
+ * repeating, heavily biased or stale output), not a source below that.
  *
  * All crypto callbacks (TRNG, HASH, AES) run without any SEDSnet lock held
- * and must not call into SEDSnet. */
+ * and must not call into SEDSnet. A TRNG callback of the old source may still
+ * be running in another caller when seds_pq_register_trng or
+ * seds_pq_clear_trng returns (its bytes are then discarded): do not free or
+ * reuse the old `user` context until no draw can be in progress. */
 #if defined(SEDS_ENABLE_PQ) && SEDS_ENABLE_PQ
 typedef int32_t (* SedsPqTrngFillFn)(uint8_t * out, size_t len, void * user);
 typedef int32_t (* SedsPqTrngReinitFn)(void * user);

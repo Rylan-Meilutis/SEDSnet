@@ -50,21 +50,29 @@ build does not include returns `PqError::Unsupported`.
 
 SEDSnet never uses TRNG output directly. `rng::fill`:
 
-1. draws a 64-byte seed from the registered TRNG (256 bits of min-entropy as
-   long as the source gives at least 4 bits per byte; the G4 and H7 RNGs are
-   not specified as full entropy per bit, so 64 bytes is more than the 48 a
-   full-entropy source would need);
+1. draws a 64-byte seed from the registered TRNG. The TRNG must deliver at
+   least 4 bits of min-entropy per byte, so the 64 bytes carry 256 bits (a
+   full-entropy source would need 48). The G4 and H7 RNGs are not specified
+   as full entropy per bit but are well above 4 bits per byte;
 2. discards any draw the TRNG flags (seed error, clock error, failure) or that
    fails a health test, calls the re-init callback and tries again, at most 3
    times. The health tests: a repetition test on 32-bit words carried across
-   draws, an adaptive proportion test (SP 800-90B 4.4.2 style) over the 64
-   bytes, and a check that the draw is not the previous seed again (a stale
-   buffer);
+   draws, an adaptive proportion test in the style of SP 800-90B 4.4.2 (a
+   64-byte window, tuned to pass any source with at least 2 bits per byte),
+   and a check that the draw is not the previous seed again (a stale buffer;
+   only a 16-byte keyed tag of the previous seed is kept). They catch gross
+   failures only; the 4-bit requirement above is an assumption about the
+   part that they do not enforce;
 3. seeds an HMAC-DRBG (SHA-256, SP 800-90A), which produces the output and is
    reseeded every 1,024 requests.
 
 The TRNG callbacks run with no SEDSnet lock held, so a slow TRNG delays only
-the caller that needs a seed. They must not call into SEDSnet.
+the caller that needs a seed. They must not call into SEDSnet. Because they run
+unlocked, a callback of the old source may still be running in another caller
+when `register_trng` / `clear_trng` (C: `seds_pq_register_trng` /
+`seds_pq_clear_trng`) returns; do not free or reuse its `user` context until no
+draw can be in progress (replace the source only at start-up, or from the one
+task that asks for random bytes).
 
 The health tests compare draws within one boot. Firmware should also call
 `rng::set_personalization` (C: `seds_pq_set_personalization`) at start-up with

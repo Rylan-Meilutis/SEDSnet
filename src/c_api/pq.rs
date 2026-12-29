@@ -56,6 +56,9 @@ pub extern "C" fn seds_pq_set_personalization(data: *const u8, len: usize) -> i3
     if data.is_null() && len != 0 {
         return status_from_err(TelemetryError::BadArg);
     }
+    if len > crate::pq::rng::MAX_PERSONALIZATION {
+        return status_from_err(TelemetryError::PacketTooLarge("pq personalization"));
+    }
     let data = if len == 0 {
         &[][..]
     } else {
