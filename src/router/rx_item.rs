@@ -395,7 +395,17 @@ impl Router {
             }
             _ => self.item_remote_origin(&item.data),
         };
-        let duplicate = match self.rx_dedupe_with_origin(&item.data, remote)? {
+        // A sealed frame moves its source's window only if it opens: the
+        // window as it was before this check is kept on the stack and put
+        // back if handling fails (a forged frame never opens).
+        let mut unopened = None;
+        let sealed =
+            matches!(&item.data, RouterItem::Packed(bytes) if wire_format::frame_is_sealed(bytes));
+        let duplicate = match self.rx_dedupe_with_origin(
+            &item.data,
+            remote,
+            sealed.then_some(&mut unopened),
+        )? {
             super::replay_window::ReplayVerdict::New => false,
             super::replay_window::ReplayVerdict::Duplicate => true,
             // (`Stale` and `Deferred` are judged by packet ID and never
@@ -553,7 +563,14 @@ impl Router {
             return Ok(());
         }
 
-        self.dispatch_rx_data(item, called_from_queue, _local_admission_guard.as_ref())?;
+        if let Err(error) =
+            self.dispatch_rx_data(item, called_from_queue, _local_admission_guard.as_ref())
+        {
+            if let Some(snap) = unopened {
+                self.state.lock().rx_replay.restore(snap);
+            }
+            return Err(error);
+        }
         if let Some(guard) = _local_admission_guard.as_ref() {
             guard.end_commit();
         }

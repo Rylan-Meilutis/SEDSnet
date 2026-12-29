@@ -213,11 +213,115 @@ fn window_forget(hwm: u16, bits: &mut [u64; WORDS], seq: u16) {
 pub(super) struct ReplayTable {
     peers: Vec<ReplayPeer>,
     pub(super) stats: crate::diagnostics::AntiReplayStats,
+    /// Checks made: a snapshot is restored only if no check followed it.
+    checks: u32,
+    /// The window state saved by the last `snapshot` (allocated at the
+    /// first sealed frame and reused): kept here rather than in the
+    /// snapshot so the receive path's stack frame does not grow by a
+    /// window for every frame.
+    saved: Option<alloc::boxed::Box<Saved>>,
+}
+
+struct Saved {
+    source: u32,
+    /// The source's state, `None` when it had no window.
+    peer: Option<SavedPeer>,
+}
+
+/// A source's window state before one check (`ReplayTable::snapshot`):
+/// put back with `ReplayTable::restore` when the frame then fails
+/// authentication, so only frames that open move a window. The state itself
+/// stays in the table; this names the check it precedes.
+pub(super) struct ReplaySnapshot {
+    source: u32,
+    checks: u32,
+}
+
+struct SavedPeer {
+    epoch: u16,
+    prev_epoch: u16,
+    hwm: u16,
+    last_ms: u64,
+    max_ts: u64,
+    old_run_ts: u64,
+    bits: [u64; WORDS],
+    prev: Option<(u16, [u64; WORDS])>,
 }
 
 impl ReplayTable {
+    /// The state of `source`'s window before the next check.
+    pub(super) fn snapshot(&mut self, source: u32) -> ReplaySnapshot {
+        let peer = self
+            .peers
+            .iter()
+            .find(|p| p.source == source)
+            .map(|p| SavedPeer {
+                epoch: p.epoch,
+                prev_epoch: p.prev_epoch,
+                hwm: p.hwm,
+                last_ms: p.last_ms,
+                max_ts: p.max_ts,
+                old_run_ts: p.old_run_ts,
+                bits: p.bits,
+                prev: p.prev.as_deref().map(|w| (w.hwm, w.bits)),
+            });
+        match self.saved.as_deref_mut() {
+            Some(saved) => {
+                saved.source = source;
+                saved.peer = peer;
+            }
+            None => self.saved = Some(alloc::boxed::Box::new(Saved { source, peer })),
+        }
+        ReplaySnapshot {
+            source,
+            checks: self.checks.wrapping_add(1),
+        }
+    }
+
+    /// Undo the one check made after `snap` (a frame that failed to open):
+    /// the source's window as it was, or no window if it had none. Nothing
+    /// is undone if another check came in between (its frame would lose its
+    /// mark); an idle source's window forgotten to make room stays forgotten.
+    pub(super) fn restore(&mut self, snap: ReplaySnapshot) {
+        if self.checks != snap.checks {
+            return;
+        }
+        let Some(saved) = self.saved.as_deref() else {
+            return;
+        };
+        if saved.source != snap.source {
+            return;
+        }
+        let Some(at) = self.peers.iter().position(|p| p.source == snap.source) else {
+            return;
+        };
+        let Some(saved) = saved.peer.as_ref() else {
+            self.peers.swap_remove(at);
+            self.stats.sources = self.peers.len();
+            return;
+        };
+        let peer = &mut self.peers[at];
+        peer.epoch = saved.epoch;
+        peer.prev_epoch = saved.prev_epoch;
+        peer.hwm = saved.hwm;
+        peer.last_ms = saved.last_ms;
+        peer.max_ts = saved.max_ts;
+        peer.old_run_ts = saved.old_run_ts;
+        peer.bits = saved.bits;
+        match (saved.prev, peer.prev.as_deref_mut()) {
+            (Some((hwm, bits)), Some(prev)) => {
+                prev.hwm = hwm;
+                prev.bits = bits;
+            }
+            (None, _) => peer.prev = None,
+            // A first epoch change allocates the window it restores into.
+            (Some(_), None) => {}
+        }
+    }
+
     #[inline(never)]
     pub(super) fn check(&mut self, remote: RemoteOrigin, now_ms: u64) -> ReplayVerdict {
+        self.checks = self.checks.wrapping_add(1);
         let verdict = self.check_inner(remote, now_ms);
         match verdict {
             ReplayVerdict::New => {}

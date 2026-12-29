@@ -653,3 +653,153 @@ fn a_relayed_frame_keeps_its_packet_nonce() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Duplicate suppression only after authentication.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_sealed_frame_that_fails_to_open_moves_no_window() {
+    let _guard = recorder_guard();
+    let (ty, ep) = sealed_type(ReliableMode::None);
+    let hits: Hits = Arc::new(Mutex::new(Vec::new()));
+    let mut net = Net::new();
+    let origin = net.add(origin_cfg("E2E_AUTH_ORIGIN"));
+    let end = net.add(endpoint_cfg("E2E_AUTH_END", ep, &hits));
+    let captured = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let tap = captured.clone();
+    net.nodes[origin].add_side_packed_with_options(
+        "tap",
+        move |bytes: &[u8]| {
+            tap.lock().unwrap().push(bytes.to_vec());
+            Ok(())
+        },
+        RouterSideOptions::default(),
+    );
+    let side =
+        net.nodes[end].add_side_packed_with_options("in", |_| Ok(()), RouterSideOptions::default());
+    let send = |v: u8| -> Vec<u8> {
+        net.nodes[origin].log(ty, &[v, 0, 0, 0]).unwrap();
+        captured
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|f| wire_format::peek_routing_frame_info(f).is_ok_and(|i| i.envelope.ty == ty))
+            .unwrap()
+            .clone()
+    };
+    let rx = |frame: &[u8]| {
+        net.nodes[end]
+            .rx_packed_from_side(frame, side)
+            .and_then(|()| net.nodes[end].process_all_queues())
+    };
+    let first = send(1);
+    rx(&first).unwrap();
+    let origin_of = |f: &[u8]| {
+        wire_format::peek_routing_frame_info(f)
+            .unwrap()
+            .origin(f)
+            .unwrap()
+    };
+    let o = origin_of(&first);
+    // Forged frames that cannot open: the next sequence (to make the
+    // genuine frame look like a copy), a sequence far ahead, a new epoch.
+    for forged in [
+        wire_format::ReliableOrigin {
+            epoch: o.epoch,
+            seq: o.seq + 1,
+        },
+        wire_format::ReliableOrigin {
+            epoch: o.epoch,
+            seq: o.seq.wrapping_add(30_000),
+        },
+        wire_format::ReliableOrigin {
+            epoch: o.epoch ^ 0x0F0F,
+            seq: 1,
+        },
+    ] {
+        let bad = wire_format::with_reliable_origin(&first, forged)
+            .unwrap()
+            .unwrap();
+        assert!(rx(&bad).is_err(), "a forged sealed frame opened");
+    }
+    let stats = net.nodes[end].export_runtime_stats().reliable.anti_replay;
+    let second = send(2);
+    assert_eq!(origin_of(&second).seq, o.seq + 1);
+    rx(&second).unwrap();
+    assert_eq!(
+        hits.lock()
+            .unwrap()
+            .iter()
+            .map(|p| p[0])
+            .collect::<Vec<_>>(),
+        [1, 2],
+        "the genuine frame after the forged ones was dropped ({stats:?})"
+    );
+    // Judged by the window exactly, as if the forged frames never came: no
+    // packet-ID fallback was needed and a copy is a duplicate.
+    let after = net.nodes[end].export_runtime_stats().reliable.anti_replay;
+    assert_eq!(after.stale, 0);
+    let _ = rx(&second);
+    assert_eq!(hits.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_tampered_copy_of_a_sealed_frame_arriving_first_does_not_mark_it_seen() {
+    // The genuine frame's exact header and origin with its ciphertext
+    // altered: it fails to open, and neither the window nor the packet-ID
+    // caches (a sealed frame's ID is taken from its opened payload) keep a
+    // mark that would make the genuine frame a duplicate.
+    let _guard = recorder_guard();
+    for mode in [
+        ReliableMode::None,
+        ReliableMode::Unordered,
+        ReliableMode::Ordered,
+    ] {
+        let (ty, ep) = sealed_type(mode);
+        let hits: Hits = Arc::new(Mutex::new(Vec::new()));
+        let origin = Router::new_with_clock(origin_cfg("E2E_TAMPER_ORIGIN"), Box::new(|| 0));
+        let wire = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let tap = wire.clone();
+        origin.add_side_packed_with_options(
+            "out",
+            move |b: &[u8]| {
+                tap.lock().unwrap().push(b.to_vec());
+                Ok(())
+            },
+            RouterSideOptions::default(),
+        );
+        let end = Router::new_with_clock(endpoint_cfg("E2E_TAMPER_END", ep, &hits), Box::new(|| 0));
+        let side = end.add_side_packed_with_options("in", |_| Ok(()), RouterSideOptions::default());
+        origin.log(ty, &[7u8, 0, 0, 0]).unwrap();
+        origin.process_all_queues().unwrap();
+        let genuine = wire
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|f| wire_format::peek_routing_frame_info(f).is_ok_and(|i| i.envelope.ty == ty))
+            .unwrap()
+            .clone();
+        let mut tampered = genuine.clone();
+        let n = tampered.len() - 4;
+        tampered[n - 1] ^= 0x01;
+        let crc = crc32fast::hash(&tampered[..n]);
+        tampered[n..].copy_from_slice(&crc.to_le_bytes());
+        let rx = |f: &[u8]| {
+            end.rx_packed_from_side(f, side)
+                .and_then(|()| end.process_all_queues())
+        };
+        assert!(rx(&tampered).is_err(), "{mode:?}: tampered frame opened");
+        assert!(rx(&tampered).is_err(), "{mode:?}: tampered frame opened");
+        rx(&genuine).unwrap();
+        assert_eq!(
+            hits.lock().unwrap().len(),
+            1,
+            "{mode:?}: genuine frame dropped"
+        );
+        let _ = rx(&genuine);
+        assert_eq!(hits.lock().unwrap().len(), 1, "{mode:?}: copy redelivered");
+    }
+}

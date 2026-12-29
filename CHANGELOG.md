@@ -154,6 +154,11 @@ C++ code that stored those returns as `SedsResult` must follow (see
   vectors' sealed frames are regenerated.
   Packet nonces (the frame's packet-nonce field) are unchanged and never
   rewritten by relays. Each router holds 12 more bytes of RAM.
+- Duplicate suppression moves a window only for a sealed frame that opens:
+  the window is judged before the frame is opened, and is now put back as
+  it was when the frame then fails to open, so a forged sealed frame can
+  neither mark a genuine frame's (epoch, sequence) as seen nor move its
+  source's window.
 
 ### Fixed
 

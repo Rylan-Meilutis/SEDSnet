@@ -378,7 +378,7 @@ impl Router {
     /// Returns true if this item was seen recently (and should be skipped).
     pub(super) fn is_duplicate_pkt(&self, item: &RouterItem) -> TelemetryResult<bool> {
         let origin = self.item_remote_origin(item);
-        Ok(self.rx_dedupe_with_origin(item, origin)? != ReplayVerdict::New)
+        Ok(self.rx_dedupe_with_origin(item, origin, None)? != ReplayVerdict::New)
     }
 
     /// `is_duplicate_pkt` for a frame this router is originating. A frame
@@ -400,7 +400,7 @@ impl Router {
         if own {
             return Ok(false);
         }
-        Ok(self.rx_dedupe_with_origin(item, None)? != ReplayVerdict::New)
+        Ok(self.rx_dedupe_with_origin(item, None, None)? != ReplayVerdict::New)
     }
 
     /// `remote`: the item's source address, origin and timestamp
@@ -417,10 +417,14 @@ impl Router {
     /// unauthenticated frames, so it may say a frame is a copy only when the
     /// frame's own (epoch, sequence) is marked, never drop one for being
     /// behind it.
+    ///
+    /// `snapshot`: filled with the source's window as it was before the
+    /// check, for `ReplayTable::restore` if the frame then fails to open.
     pub(super) fn rx_dedupe_with_origin(
         &self,
         item: &RouterItem,
         remote: Option<RemoteOrigin>,
+        snapshot: Option<&mut Option<super::replay_window::ReplaySnapshot>>,
     ) -> TelemetryResult<ReplayVerdict> {
         let verdict = |duplicate: bool| {
             if duplicate {
@@ -443,6 +447,9 @@ impl Router {
                     return Ok(ReplayVerdict::Duplicate);
                 }
             } else {
+                if let Some(snapshot) = snapshot {
+                    *snapshot = Some(st.rx_replay.snapshot(remote.source));
+                }
                 match st.rx_replay.check(remote, now) {
                     ReplayVerdict::New => {
                         // Reliable receipts look delivered IDs up here.
