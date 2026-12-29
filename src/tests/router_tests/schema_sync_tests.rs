@@ -517,3 +517,18 @@ fn conflicting_schema_endpoint_identity_is_rejected_without_replacing_local() {
     assert_eq!(endpoint_definition_by_name(a.name).unwrap(), before);
     assert!(endpoint_definition_by_name("SCHEMA_SYNC_EP_9005_B").is_none());
 }
+
+/// Peers send their whole catalog. A catalog this node already holds adds
+/// nothing, so it merges (unchanged) at a budget the registry just fits;
+/// charging the whole incoming catalog on top refused it, the sender stayed
+/// without a schema and was asked for its catalog again and again.
+#[test]
+fn known_catalog_merges_at_a_budget_the_registry_just_fits() {
+    register_endpoint_with_description("SCHEMA_SYNC_KNOWN_CATALOG_EP", "", false).unwrap();
+    let catalog = export_schema();
+    let budget = schema_bytes_used();
+    assert!(owned_schema_byte_cost(&catalog) > 0);
+    let report = merge_owned_schema_snapshot_with_budget(catalog, budget).unwrap();
+    assert!(!report.changed());
+    assert_eq!(schema_bytes_used(), budget);
+}

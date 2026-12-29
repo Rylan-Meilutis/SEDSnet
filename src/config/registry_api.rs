@@ -414,18 +414,8 @@ pub fn merge_owned_schema_snapshot_with_budget(
     snapshot.endpoints.dedup_by_key(|def| def.id.0);
     snapshot.types.dedup_by_key(|def| def.id.0);
 
-    let reg = registry().lock().expect("schema registry poisoned");
-    if reg
-        .schema_byte_cost()
-        .saturating_add(owned_schema_byte_cost(&snapshot))
-        > max_schema_bytes
-    {
-        return Err(TelemetryError::PacketTooLarge(
-            "Schema exceeds maximum shared queue budget",
-        ));
-    }
-    drop(reg);
-
+    // Only the merged result is charged (the preview below): peers send
+    // their whole catalog, most of which this registry already holds.
     let mut reg = registry().lock().expect("schema registry poisoned");
     if snapshot.endpoints.iter().any(|def| {
         reg.endpoints.iter().any(|(id, meta)| {
