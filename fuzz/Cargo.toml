@@ -1,0 +1,64 @@
+[package]
+name = "sedsnet-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+sedsnet = { package = "SEDSnet", path = "..", default-features = false, features = ["std", "timesync", "compact-bundle", "fec"] }
+
+[features]
+default = ["batch-delta"]
+# Named like the library's feature so the shared bodies compile the same in
+# the regression test (tests/fuzz_regressions.rs), which sees the library's.
+batch-delta = ["sedsnet/batch-delta", "sedsnet/batch-zstd"]
+
+# Its own workspace: never part of the library build or the published crate.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+overflow-checks = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "frame_decode"
+path = "fuzz_targets/frame_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bundle_decode"
+path = "fuzz_targets/bundle_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "discovery_decode"
+path = "fuzz_targets/discovery_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "router_rx"
+path = "fuzz_targets/router_rx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "c_abi"
+path = "fuzz_targets/c_abi.rs"
+test = false
+doc = false
+bench = false

@@ -171,6 +171,11 @@ path = "tests/rust-system-test/memory_lifecycle_test.rs"
 required-features = ["std"]
 
 [[test]]
+name = "fuzz_regressions"
+path = "tests/fuzz_regressions.rs"
+required-features = ["std", "timesync", "compact-bundle", "fec"]
+
+[[test]]
 name = "embedded_memory_behavior_test"
 path = "tests/rust-system-test/embedded_memory_behavior_test.rs"
 required-features = ["embedded"]

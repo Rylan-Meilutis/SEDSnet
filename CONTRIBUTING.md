@@ -87,6 +87,16 @@ and testing rules, and how to submit changes.
     - Run `py -3 build.py test` for the normal route. If shell scripts or POSIX-only helpers are
       unavailable, run the equivalent `cargo`/`maturin` commands directly and note any gap in the
       PR.
+- Fuzzing (`fuzz/`, cargo-fuzz, nightly): `cargo +nightly fuzz run --fuzz-dir fuzz <target>`
+  with the targets `frame_decode` (canonical frames and side-transport peeks), `bundle_decode`
+  (compact bundles, delta batches, FEC repairs), `discovery_decode` (discovery, schema, topology
+  and time-source payloads), `c_abi` (the C entry points that take frame buffers) and
+  `router_rx` (three routers or a relay exchanging real traffic that the input drops, damages,
+  repeats, truncates and splices, with time advancing). Frame CRCs are replaced by a constant
+  while fuzzing. Commit each minimized input that once failed to `fuzz/regressions/<target>/`;
+  `tests/fuzz_regressions.rs` replays them on every test run. With
+  `SEDSNET_FUZZ_CAPTURE=<dir>`, `router_rx` writes every frame its nodes send to `<dir>`, a seed
+  corpus for the decoder targets.
 - Include tests for bug fixes and new features. CI must pass before merging.
 
 ## Commit messages
