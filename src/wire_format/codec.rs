@@ -481,6 +481,11 @@ fn open_encrypted_payload(
     let tag = r.read_bytes(tag_len)?;
     let ciphertext_len = r.remaining();
     let ciphertext = r.read_bytes(ciphertext_len)?;
+    // A cipher never yields more plaintext than ciphertext; checked before
+    // the wire length sizes an allocation.
+    if wire_payload_len > ciphertext_len {
+        return Err(TelemetryError::Unpack("bad e2e payload length"));
+    }
     let mut plaintext = vec![0u8; wire_payload_len];
     let opened_len = with_e2e_aad(header, reliable, |aad| {
         crate::crypto::open_with_registered_crypto(
