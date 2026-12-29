@@ -21,10 +21,6 @@ mod threaded_system_tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    fn zero_clock() -> Box<dyn Clock + Send + Sync> {
-        Box::new(|| 0u64)
-    }
-
     fn ensure_common_test_schema() {
         static INIT: Once = Once::new();
         INIT.call_once(|| {
@@ -67,6 +63,13 @@ mod threaded_system_tests {
                 .unwrap();
             }
         });
+    }
+
+    /// Milliseconds since the simulation started. Threaded simulations need
+    /// a clock that advances: deferred work is rescheduled for a later
+    /// millisecond, and a frozen clock never reaches it.
+    fn monotonic_clock(start: Instant) -> Box<dyn Clock + Send + Sync> {
+        Box::new(move || start.elapsed().as_millis() as u64)
     }
 
     struct SharedClock {
@@ -344,7 +347,8 @@ mod threaded_system_tests {
         let (bus2_tx, bus2_rx) = mpsc::channel::<BusMsg>();
 
         // Relay with two sides: bus1, bus2.
-        let relay = Arc::new(Relay::new(zero_clock()));
+        let start = Instant::now();
+        let relay = Arc::new(Relay::new(monotonic_clock(start)));
 
         // Frames sent out of relay on "bus1" side get injected into bus1_rx
         let relay_bus1_tx = bus1_tx.clone();
@@ -398,7 +402,7 @@ mod threaded_system_tests {
                 _ => {}
             }
 
-            let clock = zero_clock();
+            let clock = monotonic_clock(start);
 
             // Choose bus based on node index
             let (local_bus_tx, _relay_side_id) = if idx <= 1 {

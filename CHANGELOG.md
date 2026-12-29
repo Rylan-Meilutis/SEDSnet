@@ -441,6 +441,23 @@ symbol changed.
 
 ### Tests
 
+- The threaded system simulation (`threaded_system_sim_rust`) no longer
+  fails at random. It ran its routers and relay on a clock frozen at 0 ms.
+  When a sender thread and a worker thread offer frames to the same side at
+  once, the side refuses one with a transient "side tx busy" and the router
+  requeues it for the next millisecond (`retry_after_ms = now + 1`). A clock
+  that never advances never reaches that millisecond, so the frame stayed
+  queued; when it was a hop-reliable Ordered frame, the rest of that stream
+  stalled behind it (hit counts stopped at 10 or 11). The simulation now uses
+  a monotonic clock, as the C system test does, and still requires every
+  frame to arrive. The library is unchanged.
+- `embedded_dynamic_schema` passes against the repository's test catalog
+  and runs in `build.py`. It looked for an application endpoint by an ID
+  range from before explicit catalog IDs, and expected a learned definition
+  that reuses a compiled ID under another name to replace it. Since 4.3 such
+  conflicting identities are rejected, so the test now checks that the merge
+  fails with `BadArg` and leaves the compiled entry, its name lookups and the
+  retained schema bytes unchanged.
 - The varint size test uses a fixed packet nonce instead of the process
   sequence, whose position (one or two varint bytes) depended on test order.
 - The unit-test schema registry loads `telemetry_config.test.json` and the

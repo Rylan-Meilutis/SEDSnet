@@ -97,61 +97,83 @@ fn existing_firmware_learns_schema_additions_from_router_and_relay() {
             .iter()
             .any(|def| def.name == "FUTURE_ANALOG_B")
     );
-    // A conflict winner must hide every old flash alias, in both ID and
-    // name-based APIs. Export and packet lookup must describe one catalog.
+    // A learned definition that reuses a compiled ID under another name (or a
+    // compiled name under another ID) is a conflicting identity. Since 4.3 it
+    // is rejected without partial publication: the flash entry keeps its ID,
+    // its name lookups and the retained-byte count.
+    let retained = schema_bytes_used();
+    let builtin_endpoints = [
+        DataEndpoint::TelemetryError,
+        DataEndpoint::TimeSync,
+        DataEndpoint::Discovery,
+    ];
     let original = compiled
         .endpoints
         .into_iter()
-        .find(|def| def.id.0 > 202)
-        .unwrap();
-    let mut replaced = false;
-    for index in 0..64 {
-        let mut incoming = original.clone();
-        incoming.name = format!("COMPILED_ENDPOINT_REPLACEMENT_{index}");
-        merge_owned_schema_snapshot_with_budget(
-            OwnedRuntimeSchemaSnapshot {
-                endpoints: vec![incoming.clone()],
-                types: vec![],
-            },
-            8192,
-        )
-        .unwrap();
-        if endpoint_definition(original.id).unwrap().name == incoming.name {
-            assert_eq!(DataEndpoint::try_named(&original.name), None);
-            assert_eq!(endpoint_definition_by_name(&original.name), None);
-            assert_eq!(DataEndpoint::try_named(&incoming.name), Some(original.id));
-            replaced = true;
-            break;
+        .find(|def| !builtin_endpoints.contains(&def.id))
+        .expect(
+            "the compiled catalog needs an application endpoint: build with \
+             SEDSNET_EMBEDDED_SCHEMA_PATH=telemetry_config.test.json",
+        );
+    let mut renamed = original.clone();
+    renamed.name = "COMPILED_ENDPOINT_REPLACEMENT".into();
+    let mut moved = original.clone();
+    moved.id = DataEndpoint(9200);
+    for incoming in [renamed, moved] {
+        assert_eq!(
+            merge_owned_schema_snapshot_with_budget(
+                OwnedRuntimeSchemaSnapshot {
+                    endpoints: vec![incoming.clone()],
+                    types: vec![],
+                },
+                8192,
+            ),
+            Err(sedsnet::TelemetryError::BadArg)
+        );
+        assert_eq!(endpoint_definition(original.id).unwrap(), original);
+        assert_eq!(DataEndpoint::try_named(&original.name), Some(original.id));
+        assert_eq!(
+            endpoint_definition_by_name(&original.name).map(|def| def.id),
+            Some(original.id)
+        );
+        if incoming.id == original.id {
+            assert_eq!(DataEndpoint::try_named(&incoming.name), None);
+        } else {
+            assert!(!endpoint_exists(incoming.id));
         }
+        assert_eq!(schema_bytes_used(), retained);
     }
-    assert!(replaced, "fixture must exercise a learned conflict winner");
     let original = export_schema()
         .types
         .into_iter()
-        .find(|def| def.id.0 > 18)
-        .unwrap();
-    let mut replaced = false;
-    for index in 0..64 {
-        let mut incoming = original.clone();
-        incoming.name = format!("COMPILED_TYPE_REPLACEMENT_{index}");
-        merge_owned_schema_snapshot_with_budget(
-            OwnedRuntimeSchemaSnapshot {
-                endpoints: vec![],
-                types: vec![incoming.clone()],
-            },
-            8192,
-        )
-        .unwrap();
-        if data_type_definition(original.id).unwrap().name == incoming.name {
-            assert_eq!(DataType::try_named(&original.name), None);
-            assert_eq!(data_type_definition_by_name(&original.name), None);
-            assert_eq!(DataType::try_named(&incoming.name), Some(original.id));
-            replaced = true;
-            break;
+        .find(|def| def.id.0 > DataType::P2P_MESSAGE.0)
+        .expect("the compiled catalog needs an application type");
+    let mut renamed = original.clone();
+    renamed.name = "COMPILED_TYPE_REPLACEMENT".into();
+    let mut moved = original.clone();
+    moved.id = DataType(9200);
+    for incoming in [renamed, moved] {
+        assert_eq!(
+            merge_owned_schema_snapshot_with_budget(
+                OwnedRuntimeSchemaSnapshot {
+                    endpoints: vec![],
+                    types: vec![incoming.clone()],
+                },
+                8192,
+            ),
+            Err(sedsnet::TelemetryError::BadArg)
+        );
+        assert_eq!(data_type_definition(original.id).unwrap(), original);
+        assert_eq!(DataType::try_named(&original.name), Some(original.id));
+        assert_eq!(
+            data_type_definition_by_name(&original.name).map(|def| def.id),
+            Some(original.id)
+        );
+        if incoming.id == original.id {
+            assert_eq!(DataType::try_named(&incoming.name), None);
+        } else {
+            assert!(!data_type_exists(incoming.id));
         }
+        assert_eq!(schema_bytes_used(), retained);
     }
-    assert!(
-        replaced,
-        "fixture must exercise a learned type conflict winner"
-    );
 }
