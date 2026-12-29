@@ -2,7 +2,7 @@
 //! limit, recovery, reseed interval and the C callback path.
 
 use super::global;
-use crate::pq::rng::{self, RngError, RngStats, TrngStatus, MAX_ATTEMPTS, RESEED_INTERVAL};
+use crate::pq::rng::{self, MAX_ATTEMPTS, RESEED_INTERVAL, RngError, RngStats, TrngStatus};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 /// What the fake TRNG does on each call.
@@ -241,8 +241,8 @@ unsafe extern "C" fn c_fill(out: *mut u8, len: usize, user: *mut core::ffi::c_vo
     let out = unsafe { core::slice::from_raw_parts_mut(out, len) };
     good_bytes(out);
     match call {
-        0 => 1,  // seed error
-        1 => 7,  // unknown code: failure
+        0 => 1, // seed error
+        1 => 7, // unknown code: failure
         _ => 0,
     }
 }

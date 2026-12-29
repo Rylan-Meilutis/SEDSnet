@@ -7,9 +7,32 @@
 //!   error flags (`SECS`/`CECS` on STM32) as [`TrngStatus`]. On an error the
 //!   bytes are discarded, the optional re-initialise callback runs, and the
 //!   request is retried, up to [`MAX_ATTEMPTS`] times.
-//! - Every seed passes a continuous repetition test: two equal consecutive
-//!   32-bit words (a stuck or repeating source) count as a failure and are
-//!   handled like an error flag.
+//! - Every seed passes health tests, and a failure is handled like an error
+//!   flag:
+//!   - a continuous repetition test over 32-bit words, carried across draws
+//!     (the first word of a draw is compared with the last word of the
+//!     previous one);
+//!   - an adaptive proportion test in the style of NIST SP 800-90B 4.4.2
+//!     over the 64 bytes of one draw;
+//!   - a stale-buffer test: a draw equal to the previous seed (compared by
+//!     SHA-256 hash) fails.
+//!
+//!   The repetition and stale-buffer tests use the previous draw within one
+//!   boot. A source that returns the same bytes on every boot is caught by
+//!   none of them; firmware passes per-boot data (a boot counter with the
+//!   device UID) through [`set_personalization`] so the DRBG streams of two
+//!   boots still differ.
+//! - Seed entropy: each (re)seed draws [`SEED_BYTES`] = 64 raw TRNG bytes for
+//!   a 256-bit security strength (SP 800-90A wants 256 bits of entropy input
+//!   plus a 128-bit nonce, 48 bytes at full entropy). The STM32 RNGs of the
+//!   G4 and H7 are not specified as full entropy per output bit, so the
+//!   extra 16 bytes are margin; 64 bytes give 256 bits of min-entropy as
+//!   long as the source delivers at least 4 bits per byte. Parts with an
+//!   SP 800-90B-validated source (U5, H5) have more than that.
+//! - The TRNG callbacks run without any SEDSnet lock held: a slow TRNG
+//!   stalls only the caller that needs a seed, never the router. The
+//!   callbacks must not call into SEDSnet (a fill callback that asked
+//!   SEDSnet for random bytes would recurse).
 //! - When no attempt succeeds the DRBG stays (or becomes) unseeded and every
 //!   request fails with [`RngError`] until a later seed succeeds. Nothing is
 //!   ever generated from an unseeded or failed state; key generation fails
@@ -29,8 +52,15 @@ pub const MAX_ATTEMPTS: u32 = 3;
 /// Requests between reseeds.
 pub const RESEED_INTERVAL: u32 = 1024;
 /// TRNG bytes per (re)seed: 256 bits of entropy input plus a 128-bit nonce,
-/// with margin.
-const SEED_BYTES: usize = 64;
+/// with margin for a source below full entropy (module documentation).
+pub const SEED_BYTES: usize = 64;
+/// Longest per-device personalisation string ([`set_personalization`]).
+pub const MAX_PERSONALIZATION: usize = 64;
+/// Adaptive proportion cutoff for one 64-byte draw: SP 800-90B 4.4.2,
+/// `C = 1 + CRITBINOM(64, 2^-H, 1 - 2^-20)` with an assumed min-entropy of
+/// H = 2 bits per byte (far below what the STM32 sources deliver), so a good
+/// source fails with probability below 2^-20 per draw.
+const APT_CUTOFF: usize = 35;
 /// Largest single request (SP 800-90A limit for HMAC-DRBG is 2^19 bits).
 const MAX_REQUEST: usize = 65_536;
 
@@ -55,7 +85,8 @@ pub enum RngError {
     NoSource,
     /// Every attempt reported an error flag or failure.
     SourceFailed,
-    /// Every attempt failed the continuous repetition test.
+    /// Every attempt failed a health test (repetition, proportion, or a
+    /// draw equal to the previous seed).
     HealthTest,
     /// The request is larger than one DRBG call allows.
     TooLarge,
@@ -78,7 +109,8 @@ pub type TrngFill = fn(&mut [u8]) -> TrngStatus;
 /// Rust TRNG re-initialise callback; `true` when the peripheral restarted.
 pub type TrngReinit = fn() -> bool;
 /// C TRNG fill callback: returns a [`TrngStatus`] value.
-pub type CTrngFill = unsafe extern "C" fn(out: *mut u8, len: usize, user: *mut core::ffi::c_void) -> i32;
+pub type CTrngFill =
+    unsafe extern "C" fn(out: *mut u8, len: usize, user: *mut core::ffi::c_void) -> i32;
 /// C TRNG re-initialise callback: returns 0 when the peripheral restarted.
 pub type CTrngReinit = unsafe extern "C" fn(user: *mut core::ffi::c_void) -> i32;
 
@@ -90,7 +122,8 @@ enum Source {
 }
 
 // SAFETY: the C user pointer is the firmware's; it is only passed back to its
-// own callbacks, under the module lock.
+// own callbacks. The firmware's registration contract makes the callbacks
+// callable from any context SEDSnet runs in.
 unsafe impl Send for Source {}
 
 impl Source {
@@ -155,8 +188,9 @@ impl Drbg {
         for (slot, part) in parts[2..].iter_mut().zip(provided) {
             *slot = part;
         }
-        let k = Self::hmac(&self.k, &parts[..2 + provided.len().min(4)]);
+        let mut k = Self::hmac(&self.k, &parts[..2 + provided.len().min(4)]);
         self.k = k;
+        k.zeroize();
         self.v = Self::hmac(&self.k, &[&self.v]);
         if nonempty {
             let mut parts: [&[u8]; 6] = [&[]; 6];
@@ -165,8 +199,9 @@ impl Drbg {
             for (slot, part) in parts[2..].iter_mut().zip(provided) {
                 *slot = part;
             }
-            let k = Self::hmac(&self.k, &parts[..2 + provided.len().min(4)]);
+            let mut k = Self::hmac(&self.k, &parts[..2 + provided.len().min(4)]);
             self.k = k;
+            k.zeroize();
             self.v = Self::hmac(&self.k, &[&self.v]);
         }
     }
@@ -209,37 +244,90 @@ impl Drbg {
 
 struct State {
     source: Source,
+    /// Bumped whenever the source or personalisation changes, so a seed
+    /// drawn from a source that was replaced meanwhile is discarded.
+    epoch: u32,
     drbg: Drbg,
     stats: RngStats,
+    /// Health state carried from the previous successful draw.
+    health: Carry,
+    personalization: [u8; MAX_PERSONALIZATION],
+    personalization_len: usize,
 }
+
+/// What the health tests remember of the previous successful draw.
+#[derive(Clone, Copy)]
+struct Carry {
+    last_word: Option<[u8; 4]>,
+    last_seed_hash: Option<[u8; 32]>,
+}
+
+impl Carry {
+    const fn new() -> Self {
+        Self {
+            last_word: None,
+            last_seed_hash: None,
+        }
+    }
+}
+
+const ZERO_STATS: RngStats = RngStats {
+    seed_errors: 0,
+    clock_errors: 0,
+    other_failures: 0,
+    health_failures: 0,
+    reinits: 0,
+    reseeds: 0,
+    failed_requests: 0,
+};
 
 static STATE: RouterMutex<State> = RouterMutex::constant(State {
     source: Source::None,
+    epoch: 0,
     drbg: Drbg::new(),
-    stats: RngStats {
-        seed_errors: 0,
-        clock_errors: 0,
-        other_failures: 0,
-        health_failures: 0,
-        reinits: 0,
-        reseeds: 0,
-        failed_requests: 0,
-    },
+    stats: ZERO_STATS,
+    health: Carry::new(),
+    personalization: [0; MAX_PERSONALIZATION],
+    personalization_len: 0,
 });
 
+impl State {
+    /// A new source or personalisation: wipe, forget the health carry, and
+    /// invalidate seeds being drawn.
+    fn reset(&mut self) {
+        self.drbg.wipe();
+        self.health = Carry::new();
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+}
+
+impl RngStats {
+    fn add(&mut self, other: &RngStats) {
+        self.seed_errors += other.seed_errors;
+        self.clock_errors += other.clock_errors;
+        self.other_failures += other.other_failures;
+        self.health_failures += other.health_failures;
+        self.reinits += other.reinits;
+        self.reseeds += other.reseeds;
+        self.failed_requests += other.failed_requests;
+    }
+}
+
 /// Registers the firmware's TRNG (Rust). Replaces any earlier source and
-/// forces a reseed before the next output.
+/// forces a reseed before the next output. The callbacks must not call into
+/// SEDSnet.
 pub fn register_trng(fill: TrngFill, reinit: Option<TrngReinit>) {
     let mut st = STATE.lock();
     st.source = Source::Rust(fill, reinit);
-    st.drbg.wipe();
+    st.reset();
 }
 
 /// Registers the firmware's TRNG (C callbacks; see `seds_pq_register_trng`).
 ///
 /// # Safety
-/// The callbacks must be callable from any context SEDSnet runs in and must
-/// write at most `len` bytes; `user` is passed back unchanged.
+/// The callbacks must be callable from any context SEDSnet runs in, must
+/// write at most `len` bytes and must not call into SEDSnet; `user` is
+/// passed back unchanged.
 pub unsafe fn register_c_trng(
     fill: CTrngFill,
     reinit: Option<CTrngReinit>,
@@ -247,14 +335,32 @@ pub unsafe fn register_c_trng(
 ) {
     let mut st = STATE.lock();
     st.source = Source::C(fill, reinit, user);
-    st.drbg.wipe();
+    st.reset();
 }
 
 /// Removes the TRNG and wipes the DRBG.
 pub fn clear_trng() {
     let mut st = STATE.lock();
     st.source = Source::None;
-    st.drbg.wipe();
+    st.reset();
+}
+
+/// Sets the per-device personalisation string mixed into every
+/// instantiation (SP 800-90A section 8.7.1), for example the device UID
+/// followed by a boot counter. It need not be secret; it makes the DRBG
+/// streams of two devices, or of two boots of one device, differ even if the
+/// TRNG returned the same bytes. Forces a fresh instantiation before the next
+/// output. At most [`MAX_PERSONALIZATION`] bytes.
+pub fn set_personalization(data: &[u8]) -> Result<(), RngError> {
+    if data.len() > MAX_PERSONALIZATION {
+        return Err(RngError::TooLarge);
+    }
+    let mut st = STATE.lock();
+    st.personalization = [0; MAX_PERSONALIZATION];
+    st.personalization[..data.len()].copy_from_slice(data);
+    st.personalization_len = data.len();
+    st.reset();
+    Ok(())
 }
 
 /// Diagnostic counters.
@@ -262,38 +368,72 @@ pub fn stats() -> RngStats {
     STATE.lock().stats
 }
 
-/// Continuous repetition test over 32-bit words.
-fn passes_repetition_test(bytes: &[u8]) -> bool {
+/// Continuous repetition test over 32-bit words, starting from the last word
+/// of the previous draw.
+fn passes_repetition_test(bytes: &[u8], last_word: Option<[u8; 4]>) -> bool {
     let (words, _) = bytes.as_chunks::<4>();
+    if let (Some(last), Some(first)) = (last_word, words.first())
+        && last == *first
+    {
+        return false;
+    }
     !words.windows(2).any(|pair| pair[0] == pair[1])
 }
 
-/// Draws one health-checked seed into `seed`.
-fn draw_seed(st: &mut State, seed: &mut [u8; SEED_BYTES]) -> Result<(), RngError> {
+/// Adaptive proportion test over one draw: the first byte value must not
+/// occur [`APT_CUTOFF`] or more times.
+fn passes_proportion_test(bytes: &[u8]) -> bool {
+    let Some(&first) = bytes.first() else {
+        return true;
+    };
+    bytes.iter().filter(|&&b| b == first).count() < APT_CUTOFF
+}
+
+fn seed_hash(seed: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    Sha256::digest(seed).into()
+}
+
+/// All health tests of one draw against the carry of the previous one.
+fn passes_health_tests(seed: &[u8; SEED_BYTES], carry: &Carry) -> bool {
+    passes_repetition_test(seed, carry.last_word)
+        && passes_proportion_test(seed)
+        && carry.last_seed_hash != Some(seed_hash(seed))
+}
+
+/// Draws one health-checked seed into `seed`. Runs without the module lock:
+/// `source` and `carry` are copies, and the counters go to `stats` for the
+/// caller to merge.
+fn draw_seed(
+    source: &Source,
+    carry: &Carry,
+    stats: &mut RngStats,
+    seed: &mut [u8; SEED_BYTES],
+) -> Result<(), RngError> {
     let mut last = RngError::SourceFailed;
     for attempt in 0..MAX_ATTEMPTS {
-        if attempt > 0 && st.source.reinit() {
-            st.stats.reinits += 1;
+        if attempt > 0 && source.reinit() {
+            stats.reinits += 1;
         }
-        let Some(status) = st.source.fill(seed) else {
+        let Some(status) = source.fill(seed) else {
             return Err(RngError::NoSource);
         };
         match status {
-            TrngStatus::Ok if passes_repetition_test(seed) => return Ok(()),
+            TrngStatus::Ok if passes_health_tests(seed, carry) => return Ok(()),
             TrngStatus::Ok => {
-                st.stats.health_failures += 1;
+                stats.health_failures += 1;
                 last = RngError::HealthTest;
             }
             TrngStatus::SeedError => {
-                st.stats.seed_errors += 1;
+                stats.seed_errors += 1;
                 last = RngError::SourceFailed;
             }
             TrngStatus::ClockError => {
-                st.stats.clock_errors += 1;
+                stats.clock_errors += 1;
                 last = RngError::SourceFailed;
             }
             TrngStatus::Failed => {
-                st.stats.other_failures += 1;
+                stats.other_failures += 1;
                 last = RngError::SourceFailed;
             }
         }
@@ -303,28 +443,70 @@ fn draw_seed(st: &mut State, seed: &mut [u8; SEED_BYTES]) -> Result<(), RngError
     Err(last)
 }
 
-fn reseed_locked(st: &mut State) -> Result<(), RngError> {
+/// Draws a seed with the lock released and applies it with the lock held
+/// again. Returns the relocked state and the outcome.
+fn reseed_unlocked<'a>(
+    st: crate::lock::RouterMutexGuard<'a, State>,
+) -> (
+    crate::lock::RouterMutexGuard<'a, State>,
+    Result<(), RngError>,
+) {
+    let source = st.source;
+    let carry = st.health;
+    let epoch = st.epoch;
+    drop(st);
+
     let mut seed = [0u8; SEED_BYTES];
-    let result = draw_seed(st, &mut seed);
-    match result {
-        Ok(()) => {
-            if st.drbg.seeded {
-                st.drbg.reseed(&seed, b"");
+    let mut stats = ZERO_STATS;
+    let drawn = draw_seed(&source, &carry, &mut stats, &mut seed);
+
+    let mut st = STATE.lock();
+    st.stats.add(&stats);
+    let result = if st.epoch != epoch {
+        // The source or personalisation changed while drawing: the seed
+        // belongs to the old configuration. The reset already wiped.
+        Err(drawn.err().unwrap_or(RngError::SourceFailed))
+    } else {
+        // Another caller may have reseeded meanwhile: test against the
+        // newest carry too.
+        let drawn = drawn.and_then(|()| {
+            if passes_health_tests(&seed, &st.health) {
+                Ok(())
             } else {
-                st.drbg.instantiate(&seed, b"SEDSnet pq rng");
+                st.stats.health_failures += 1;
+                Err(RngError::HealthTest)
             }
-            st.stats.reseeds += 1;
+        });
+        match drawn {
+            Ok(()) => {
+                if st.drbg.seeded {
+                    st.drbg.reseed(&seed, b"");
+                } else {
+                    let mut pers = [0u8; 15 + MAX_PERSONALIZATION];
+                    pers[..15].copy_from_slice(b"SEDSnet pq rng\0");
+                    let n = st.personalization_len;
+                    pers[15..15 + n].copy_from_slice(&st.personalization[..n]);
+                    st.drbg.instantiate(&seed, &pers[..15 + n]);
+                }
+                let (tail, _) = seed.as_chunks::<4>();
+                st.health = Carry {
+                    last_word: tail.last().copied(),
+                    last_seed_hash: Some(seed_hash(&seed)),
+                };
+                st.stats.reseeds += 1;
+            }
+            Err(_) => st.drbg.wipe(),
         }
-        Err(_) => st.drbg.wipe(),
-    }
+        drawn
+    };
     seed.zeroize();
-    result
+    (st, result)
 }
 
 /// Forces a reseed from the TRNG now.
 pub fn reseed() -> Result<(), RngError> {
-    let mut st = STATE.lock();
-    reseed_locked(&mut st)
+    let (_st, result) = reseed_unlocked(STATE.lock());
+    result
 }
 
 /// Fills `out` with DRBG output, reseeding first when due.
@@ -338,12 +520,14 @@ pub fn fill(out: &mut [u8]) -> Result<(), RngError> {
         drop(st);
         return aws_lc_rs::rand::fill(out).map_err(|_| RngError::SourceFailed);
     }
-    if (!st.drbg.seeded || st.drbg.since_reseed >= RESEED_INTERVAL)
-        && let Err(error) = reseed_locked(&mut st)
-    {
-        st.stats.failed_requests += 1;
-        out.zeroize();
-        return Err(error);
+    if !st.drbg.seeded || st.drbg.since_reseed >= RESEED_INTERVAL {
+        let (relocked, result) = reseed_unlocked(st);
+        st = relocked;
+        if let Err(error) = result {
+            st.stats.failed_requests += 1;
+            out.zeroize();
+            return Err(error);
+        }
     }
     st.drbg.generate(out, b"");
     Ok(())
@@ -370,7 +554,14 @@ pub extern "C" fn seds_pq_randombytes(out: *mut u8, len: usize) -> i32 {
 
 #[cfg(all(test, feature = "std"))]
 pub(crate) mod testing {
-    //! Direct access to the DRBG construction for the CAVP vectors.
+    //! Direct access to the DRBG construction for the CAVP vectors, and a
+    //! probe of the module lock.
+
+    /// True when the RNG state lock is held (by anyone).
+    pub fn state_locked() -> bool {
+        super::STATE.try_lock().is_none()
+    }
+
     pub fn drbg_kat(
         entropy: &[u8],
         nonce: &[u8],

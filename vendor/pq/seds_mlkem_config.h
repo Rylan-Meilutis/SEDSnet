@@ -10,7 +10,7 @@
 #define MLK_CONFIG_PARAMETER_SET 768
 #define MLK_CONFIG_NAMESPACE_PREFIX seds_mlkem768
 
-/* Randomness comes from SEDSnet's RNG (src/pq_crypto/rng.rs), which applies
+/* Randomness comes from SEDSnet's RNG (src/pq/rng.rs), which applies
  * the hardware RNG health handling before any byte reaches the library. */
 #define MLK_CONFIG_CUSTOM_RANDOMBYTES
 #if !defined(__ASSEMBLER__)

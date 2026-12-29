@@ -20,8 +20,10 @@ GPL-2.0, so SEDSnet uses the code under the **MIT** option. The upstream
 licence files and file headers are kept unchanged, as MIT requires.
 
 The optional host back end `crypto-aws-lc` (aws-lc-rs, not vendored here)
-is different: AWS-LC includes code that is under Apache-2.0 only. That
-feature is therefore opt-in, is in no default feature set and must not be
+is different: AWS-LC includes code that is under Apache-2.0 only, and the
+`aws-lc-sys` crate also carries code inherited from OpenSSL and SSLeay under
+the original OpenSSL and SSLeay licences (their advertising clauses are
+generally held to be GPL-incompatible too). That feature is therefore opt-in, is in no default feature set and must not be
 enabled in a published SEDSnet binary or bundle until the licence question is
 decided. Everything a board or the published crate needs works without it.
 
@@ -50,16 +52,22 @@ include the upstream defaults:
   same randomness hook; `SEDS_MLDSA_REDUCE_RAM` (feature `pq-dsa-reduce-ram`)
   selects upstream's smaller-stack variant.
 
-slhdsa-c has no namespace option: its public symbols (`slh_*`,
-`slh_dsa_*` parameter sets, `sha2_256*`, `sha2_512*`, `sha3*`, `shake*`,
-`keccak_f1600*`) keep their upstream names. A firmware that
-defines functions of the same names must not enable `pq-slh-verify`.
+slhdsa-c has no namespace option. Its global symbols (`slh_*`, the
+`slh_dsa_*` parameter sets, `sha2_*`, `sha3*`, `shake*`, `keccak_f1600*`) are
+listed in `seds_slhdsa_symbols.txt`, and build.rs renames each one to
+`seds_slh_<name>` with a `-D` define, so the upstream files stay unedited and
+a firmware function of the same name cannot replace the verifier's hash at
+link time. `tests/test_pq_symbols.py` compiles all three libraries the way
+build.rs does and fails if any defined global lacks the `seds_` prefix or if
+the list names a symbol that no longer exists.
 
 ## Updating
 
 1. Check out the new upstream tag (or commit for slhdsa-c) and repeat the copy
    and removals above.
-2. Update the table above and the comments in build.rs.
+2. Update the table above and the comments in build.rs, and run
+   `python3 -m unittest tests/test_pq_symbols.py` (a new slhdsa-c global must
+   be added to `seds_slhdsa_symbols.txt`).
 3. Run the known-answer tests (`cargo test --lib --features
    pq-kem,pq-dsa,pq-slh-verify pq::`) and the size and speed measurement
    (`tools/pq-measure/`), and record any change in

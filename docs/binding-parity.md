@@ -162,5 +162,6 @@ non-zero.
 |---|---|---|---|
 | Register / clear the TRNG | `rng::register_trng`, `rng::register_c_trng`, `rng::clear_trng` | `seds_pq_register_trng`, `seds_pq_clear_trng` | n/a: firmware hook, not built into wheels |
 | Health-checked random bytes | `rng::fill` | `seds_pq_random` | n/a in stage 1 |
+| Per-device DRBG personalisation | `rng::set_personalization` | `seds_pq_set_personalization` | n/a: firmware hook |
 | Hardware HASH / AES callbacks | `hw::register_hash`, `hw::register_aes`, `hw::clear` | `seds_pq_register_hw_hash`, `seds_pq_register_hw_aes`, `seds_pq_clear_hw` | n/a: firmware peripherals |
 | Primitives (AEAD, HKDF, ML-KEM, ML-DSA, SLH-DSA) | `BoardBackend`, `kdf` | none yet (later stages use them inside the router) | none yet |

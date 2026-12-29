@@ -144,6 +144,7 @@ C_ONLY = {
     "seds_pq_register_trng": "firmware hardware TRNG hook (function pointers); not built into Python wheels",
     "seds_pq_clear_trng": "firmware hardware TRNG hook; not built into Python wheels",
     "seds_pq_random": "post-quantum back end is not built into Python wheels in stage 1",
+    "seds_pq_set_personalization": "firmware DRBG personalisation (device UID, boot counter); not built into Python wheels",
     "seds_pq_register_hw_hash": "firmware HASH peripheral hook (function pointers)",
     "seds_pq_register_hw_aes": "firmware AES/CRYP peripheral hook (function pointers)",
     "seds_pq_clear_hw": "firmware peripheral hooks",

@@ -94,6 +94,10 @@ pub enum PqError {
     AuthFailed,
     /// A hardware callback reported an error.
     Hardware,
+    /// ML-DSA signing gave up after its rejection-sampling attempt limit
+    /// (`MLD_ERR_SIGN_ATTEMPTS_EXHAUSTED`); nothing is wrong with the key
+    /// or message, and signing again (with fresh randomness) may succeed.
+    SignAttemptsExhausted,
 }
 
 /// The two payload AEADs of the design (section 4.1).

@@ -7,6 +7,7 @@
 //! `src/pq/vectors/` (each file names its source).
 
 mod rng;
+mod rng_health;
 mod symmetric;
 mod vectors;
 
@@ -28,7 +29,9 @@ use std::sync::{Mutex, MutexGuard};
 static GLOBAL: Mutex<()> = Mutex::new(());
 
 pub(super) fn global() -> MutexGuard<'static, ()> {
-    GLOBAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    GLOBAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub(super) fn hex(s: &str) -> Vec<u8> {
@@ -41,5 +44,7 @@ pub(super) fn hex(s: &str) -> Vec<u8> {
 }
 
 pub(super) fn arr<const N: usize>(bytes: &[u8]) -> [u8; N] {
-    bytes.try_into().unwrap_or_else(|_| panic!("expected {N} bytes, got {}", bytes.len()))
+    bytes
+        .try_into()
+        .unwrap_or_else(|_| panic!("expected {N} bytes, got {}", bytes.len()))
 }

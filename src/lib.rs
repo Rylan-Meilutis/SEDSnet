@@ -101,10 +101,10 @@ mod macros;
 pub mod memory_admission;
 mod message_meta;
 pub mod packet;
-#[cfg(feature = "pq-symmetric")]
-pub mod pq;
 mod payload_codec;
 mod peer_record;
+#[cfg(feature = "pq-symmetric")]
+pub mod pq;
 mod shared_bytes;
 // zstd internals SEDSnet never enables; see the module for the contract.
 #[cfg(feature = "zstd-lean")]

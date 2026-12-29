@@ -7,8 +7,8 @@
 use super::PqError;
 #[allow(unused_imports)]
 use super::{
-    MLDSA44_PK_BYTES, MLDSA44_SIG_BYTES, MLDSA44_SK_BYTES, MLKEM768_CT_BYTES, MLKEM768_DK_BYTES,
-    MLKEM768_EK_BYTES, MLKEM_SS_BYTES, SLHDSA128S_PK_BYTES, SLHDSA128S_SIG_BYTES,
+    MLDSA44_PK_BYTES, MLDSA44_SIG_BYTES, MLDSA44_SK_BYTES, MLKEM_SS_BYTES, MLKEM768_CT_BYTES,
+    MLKEM768_DK_BYTES, MLKEM768_EK_BYTES, SLHDSA128S_PK_BYTES, SLHDSA128S_SIG_BYTES,
 };
 
 /// mlkem-native result codes: 0 success, -3 `MLK_ERR_RNG_FAIL`, -4/-5 a
@@ -23,13 +23,15 @@ fn rc_kem(code: i32) -> Result<(), PqError> {
     }
 }
 
-/// mldsa-native result codes: 0 success, -3 `MLD_ERR_RNG_FAIL`, -7
-/// `MLD_ERR_INVALID_KEY`, -9 `MLD_ERR_INVALID_ARG`, anything else a failure.
+/// mldsa-native result codes: 0 success, -3 `MLD_ERR_RNG_FAIL`, -4
+/// `MLD_ERR_SIGN_ATTEMPTS_EXHAUSTED`, -7 `MLD_ERR_INVALID_KEY`, -9
+/// `MLD_ERR_INVALID_ARG`, anything else a failure.
 #[cfg(feature = "pq-dsa")]
-fn rc_dsa(code: i32) -> Result<(), PqError> {
+pub(super) fn rc_dsa(code: i32) -> Result<(), PqError> {
     match code {
         0 => Ok(()),
         -3 => Err(PqError::Rng(super::rng::RngError::SourceFailed)),
+        -4 => Err(PqError::SignAttemptsExhausted),
         -7 | -9 => Err(PqError::BadInput),
         _ => Err(PqError::AuthFailed),
     }
@@ -82,7 +84,9 @@ pub(super) fn mlkem768_encaps_derand(
     ss: &mut [u8; MLKEM_SS_BYTES],
 ) -> Result<(), PqError> {
     // SAFETY: as above.
-    rc_kem(unsafe { seds_mlkem768_enc_derand(ct.as_mut_ptr(), ss.as_mut_ptr(), ek.as_ptr(), m.as_ptr()) })
+    rc_kem(unsafe {
+        seds_mlkem768_enc_derand(ct.as_mut_ptr(), ss.as_mut_ptr(), ek.as_ptr(), m.as_ptr())
+    })
 }
 
 #[cfg(feature = "pq-kem")]
@@ -136,7 +140,9 @@ pub(super) fn mldsa44_keypair_derand(
     sk: &mut [u8; MLDSA44_SK_BYTES],
 ) -> Result<(), PqError> {
     // SAFETY: fixed-size buffers of the sizes the C prototypes declare.
-    rc_dsa(unsafe { seds_mldsa44_keypair_internal(pk.as_mut_ptr(), sk.as_mut_ptr(), seed.as_ptr()) })
+    rc_dsa(unsafe {
+        seds_mldsa44_keypair_internal(pk.as_mut_ptr(), sk.as_mut_ptr(), seed.as_ptr())
+    })
 }
 
 #[cfg(feature = "pq-dsa")]
@@ -213,12 +219,29 @@ pub(super) fn mldsa44_verify(
             pk.as_ptr(),
         )
     };
-    if code == 0 { Ok(()) } else { Err(PqError::AuthFailed) }
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(PqError::AuthFailed)
+    }
 }
 
+/// slhdsa-c's parameter-set struct (`slh_param_t`), only ever used by
+/// address: opaque, unsized in practice, not `Send`/`Sync`/`Unpin`.
+#[cfg(feature = "pq-slh-verify")]
+#[repr(C)]
+struct SlhParam {
+    _data: [u8; 0],
+    _marker: core::marker::PhantomData<(*mut u8, core::marker::PhantomPinned)>,
+}
+
+// build.rs renames slhdsa-c's globals to seds_slh_<name>
+// (vendor/pq/seds_slhdsa_symbols.txt).
 #[cfg(feature = "pq-slh-verify")]
 unsafe extern "C" {
-    static slh_dsa_sha2_128s: u8;
+    #[link_name = "seds_slh_slh_dsa_sha2_128s"]
+    static slh_dsa_sha2_128s: SlhParam;
+    #[link_name = "seds_slh_slh_verify"]
     fn slh_verify(
         m: *const u8,
         m_sz: usize,
@@ -227,7 +250,7 @@ unsafe extern "C" {
         ctx: *const u8,
         ctx_sz: usize,
         pk: *const u8,
-        prm: *const u8,
+        prm: *const SlhParam,
     ) -> i32;
 }
 
@@ -255,5 +278,9 @@ pub(super) fn slhdsa128s_verify(
             &raw const slh_dsa_sha2_128s,
         )
     };
-    if ok == 1 { Ok(()) } else { Err(PqError::AuthFailed) }
+    if ok == 1 {
+        Ok(())
+    } else {
+        Err(PqError::AuthFailed)
+    }
 }

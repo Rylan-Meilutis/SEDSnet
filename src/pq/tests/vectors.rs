@@ -8,7 +8,9 @@ pub(super) struct Case(BTreeMap<String, String>);
 #[allow(dead_code)]
 impl Case {
     pub(super) fn get(&self, key: &str) -> &str {
-        self.0.get(key).unwrap_or_else(|| panic!("vector field {key} missing"))
+        self.0
+            .get(key)
+            .unwrap_or_else(|| panic!("vector field {key} missing"))
     }
 
     pub(super) fn bytes(&self, key: &str) -> Vec<u8> {

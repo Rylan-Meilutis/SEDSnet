@@ -17,10 +17,18 @@
   `crypto-hw-aes` / `crypto-hw-cryp` and `crypto-aws-lc`; matching CMake
   options `SEDSNET_PQ_*` / `SEDSNET_CRYPTO_HW_*`.
 - Health-checked RNG (`sedsnet::pq::rng`, C `seds_pq_register_trng`,
-  `seds_pq_random`): TRNG seed and clock error flags and a repetition test
-  discard bad draws, re-init and retry at most three times, then an
-  HMAC-DRBG (SHA-256) produces the output; a failure zeroes the output and
-  wipes the DRBG.
+  `seds_pq_random`, `seds_pq_set_personalization`): TRNG seed and clock
+  error flags and health tests (repetition across draws, adaptive
+  proportion, a repeated seed) discard bad draws, re-init and retry at most
+  three times, then an HMAC-DRBG (SHA-256) produces the output; a failure
+  zeroes the output and wipes the DRBG. TRNG, HASH and AES callbacks run
+  with no SEDSnet lock held and must not call into SEDSnet. A per-device
+  personalisation (device UID, boot counter) separates the streams of two
+  boots or devices.
+- The vendored slhdsa-c's global symbols are renamed to `seds_slh_*` at
+  build time (`vendor/pq/seds_slhdsa_symbols.txt`), so a firmware function
+  such as `sha2_256` cannot replace the verifier's hash at link time;
+  `tests/test_pq_symbols.py` checks that no unprefixed global remains.
 - Known-answer tests against NIST CAVP / ACVP vectors and the RFC vectors,
   TRNG error-path tests and interoperability tests; `tools/pq-measure/` for
   size, stack and instruction counts on Cortex-M4 / M33 / M7 under QEMU.

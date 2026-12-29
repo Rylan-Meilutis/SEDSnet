@@ -3,13 +3,13 @@
 //! post-quantum schemes, and the health-checked RNG.
 
 use super::{
-    AeadAlg, KemBackend, PqError, SignatureBackend, SymmetricBackend, AEAD_KEY_BYTES,
-    AEAD_NONCE_BYTES, AEAD_TAG_BYTES,
+    AEAD_KEY_BYTES, AEAD_NONCE_BYTES, AEAD_TAG_BYTES, AeadAlg, KemBackend, PqError,
+    SignatureBackend, SymmetricBackend,
 };
 #[allow(unused_imports)]
 use super::{
-    MLDSA44_PK_BYTES, MLDSA44_SIG_BYTES, MLDSA44_SK_BYTES, MLKEM768_CT_BYTES, MLKEM768_DK_BYTES,
-    MLKEM768_EK_BYTES, MLKEM_SS_BYTES, SLHDSA128S_PK_BYTES, SLHDSA128S_SIG_BYTES,
+    MLDSA44_PK_BYTES, MLDSA44_SIG_BYTES, MLDSA44_SK_BYTES, MLKEM_SS_BYTES, MLKEM768_CT_BYTES,
+    MLKEM768_DK_BYTES, MLKEM768_EK_BYTES, SLHDSA128S_PK_BYTES, SLHDSA128S_SIG_BYTES,
 };
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
@@ -35,7 +35,8 @@ fn soft_sha256(chunks: &[&[u8]]) -> [u8; 32] {
 }
 
 fn soft_hmac(key: &[u8], chunks: &[&[u8]]) -> [u8; 32] {
-    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes any key length");
+    let mut mac =
+        <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes any key length");
     for c in chunks {
         mac.update(c);
     }
@@ -74,7 +75,12 @@ fn chacha_open(
 }
 
 #[cfg(feature = "pq-aes-gcm-soft")]
-fn gcm_seal(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], buf: &mut [u8]) -> Result<[u8; 16], PqError> {
+fn gcm_seal(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    aad: &[u8],
+    buf: &mut [u8],
+) -> Result<[u8; 16], PqError> {
     use aes_gcm::aead::AeadInOut;
     let cipher = aes_gcm::Aes256Gcm::new(key.into());
     let tag = cipher

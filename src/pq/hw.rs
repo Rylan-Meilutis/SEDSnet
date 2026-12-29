@@ -51,8 +51,12 @@ pub type CGcmSealFn = unsafe extern "C" fn(
 
 #[cfg(feature = "crypto-hw-aes")]
 /// AES-256-GCM open in place: returns 0 when the tag verifies, 1 when it
-/// does not (the buffer is then wiped by SEDSnet), anything else on a
-/// peripheral error.
+/// does not, anything else on a peripheral error. The callback must compare
+/// the computed tag with `tag` in constant time (every byte, no early exit;
+/// the peripherals compute the tag but leave the comparison to software) and
+/// return 0 only after that comparison. On any non-zero return SEDSnet wipes
+/// the buffer before the caller sees it, so unverified plaintext is never
+/// released.
 pub type CGcmOpenFn = unsafe extern "C" fn(
     key: *const u8,
     nonce: *const u8,
@@ -153,9 +157,19 @@ fn call_sha256(hash: &Hash, chunks: &[&[u8]]) -> Result<[u8; 32], PqError> {
     // SAFETY: arrays of `chunks.len()` valid pointer/length pairs and a
     // 32-byte output, per the registered contract.
     let code = unsafe {
-        (hash.sha256)(ptrs.as_ptr(), lens.as_ptr(), chunks.len(), out.as_mut_ptr(), hash.user)
+        (hash.sha256)(
+            ptrs.as_ptr(),
+            lens.as_ptr(),
+            chunks.len(),
+            out.as_mut_ptr(),
+            hash.user,
+        )
     };
-    if code == 0 { Ok(out) } else { Err(PqError::Hardware) }
+    if code == 0 {
+        Ok(out)
+    } else {
+        Err(PqError::Hardware)
+    }
 }
 
 #[cfg(feature = "crypto-hw-hash")]
@@ -195,7 +209,11 @@ pub(super) fn hmac_sha256(key: &[u8], chunks: &[&[u8]]) -> Option<Result<[u8; 32
                 hash.user,
             )
         };
-        return Some(if code == 0 { Ok(out) } else { Err(PqError::Hardware) });
+        return Some(if code == 0 {
+            Ok(out)
+        } else {
+            Err(PqError::Hardware)
+        });
     }
     // RFC 2104 over the hardware hash: H((K ^ opad) || H((K ^ ipad) || m)).
     Some((|| {
@@ -214,8 +232,14 @@ pub(super) fn hmac_sha256(key: &[u8], chunks: &[&[u8]]) -> Option<Result<[u8; 32
         let mut inner_chunks: [&[u8]; MAX_CHUNKS + 1] = [&[]; MAX_CHUNKS + 1];
         inner_chunks[0] = &ipad;
         inner_chunks[1..=chunks.len()].copy_from_slice(chunks);
-        let inner = call_sha256(&hash, &inner_chunks[..=chunks.len()]);
-        let outer = inner.and_then(|inner| call_sha256(&hash, &[&opad, &inner]));
+        let mut inner = call_sha256(&hash, &inner_chunks[..=chunks.len()]);
+        let outer = match &inner {
+            Ok(inner) => call_sha256(&hash, &[&opad, inner]),
+            Err(error) => Err(*error),
+        };
+        if let Ok(inner) = &mut inner {
+            super::kdf::wipe(inner);
+        }
         super::kdf::wipe(&mut k);
         super::kdf::wipe(&mut ipad);
         super::kdf::wipe(&mut opad);
@@ -246,7 +270,11 @@ pub(super) fn gcm_seal(
             aes.user,
         )
     };
-    Some(if code == 0 { Ok(tag) } else { Err(PqError::Hardware) })
+    Some(if code == 0 {
+        Ok(tag)
+    } else {
+        Err(PqError::Hardware)
+    })
 }
 
 #[cfg(feature = "crypto-hw-aes")]

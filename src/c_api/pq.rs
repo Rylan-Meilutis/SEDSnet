@@ -50,6 +50,24 @@ pub extern "C" fn seds_pq_random(out: *mut u8, len: usize) -> i32 {
     }
 }
 
+/// Sets the per-device DRBG personalisation (at most 64 bytes).
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_pq_set_personalization(data: *const u8, len: usize) -> i32 {
+    if data.is_null() && len != 0 {
+        return status_from_err(TelemetryError::BadArg);
+    }
+    let data = if len == 0 {
+        &[][..]
+    } else {
+        // SAFETY: the caller passes a readable buffer of `len` bytes.
+        unsafe { slice::from_raw_parts(data, len) }
+    };
+    match crate::pq::rng::set_personalization(data) {
+        Ok(()) => status_from_result_code(SedsResult::SedsOk),
+        Err(_) => status_from_err(TelemetryError::PacketTooLarge("pq personalization")),
+    }
+}
+
 /// Registers the HASH peripheral: `sha256` required, `hmac` optional.
 #[cfg(feature = "crypto-hw-hash")]
 #[unsafe(no_mangle)]

@@ -71,7 +71,15 @@ compact-packet-compression = ["compact-packet-store", "zstd-safe/experimental"]
 # stage 1). All off by default: a build that enables none of them links none of
 # it (0 B). See docs/wiki/Usage-PQ-Crypto.md.
 # HKDF/HMAC/SHA-256, ChaCha20-Poly1305 and the health-checked RNG (RustCrypto).
-pq-symmetric = ["dep:sha2", "dep:hmac", "dep:chacha20poly1305", "dep:zeroize"]
+# hmac/zeroize and sha2/zeroize wipe the hash and MAC states on drop.
+pq-symmetric = [
+    "dep:sha2",
+    "dep:hmac",
+    "dep:chacha20poly1305",
+    "dep:zeroize",
+    "hmac/zeroize",
+    "sha2/zeroize",
+]
 # Software AES-256-GCM (hosts without aws-lc, tests); boards use crypto-hw-aes.
 pq-aes-gcm-soft = ["pq-symmetric", "dep:aes-gcm"]
 # ML-KEM-768 (vendored mlkem-native, C).

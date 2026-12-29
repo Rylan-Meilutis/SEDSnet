@@ -130,17 +130,28 @@ own).
   decapsulation (10, five of them implicit rejection), ML-DSA-44 keyGen
   (5), sigGen (8, deterministic and hedged), sigVer (15, 12 failing),
   SLH-DSA-SHA2-128s sigVer (14, 12 failing). Every back end: `BoardBackend`
-  (36 tests with all board features), and with `crypto-aws-lc` the same
-  plus `AwsLcBackend` (37). Interoperability with RustCrypto `ml-kem` 0.3.8
+  (45 tests with all board features), and with `crypto-aws-lc` the same
+  plus `AwsLcBackend` (45 in that feature set, including aws-lc's ML-DSA
+  keyGen against the ACVP vectors). Interoperability with RustCrypto `ml-kem` 0.3.8
   and `ml-dsa` 0.1.3 (byte-identical keys, ciphertexts and deterministic
   signatures) and with aws-lc (each verifies or decapsulates the other's).
 - TRNG error paths: seed error, clock error, peripheral failure, stuck
   output (repetition test), single bad draw, re-init failure, recovery after
   failure, reseed interval, oversized request, C callback mapping, the C
-  libraries' randomness hook. Fail-first evidence: five deliberately naive
-  variants of `rng.rs` (no repetition test, error flags ignored, no retry,
-  output not zeroed on failure, DRBG not wiped after a failed reseed) each
-  fail 1-8 of these tests.
+  libraries' randomness hook; after the stage-1 review also: callbacks run
+  without the RNG lock, a seed drawn from a source replaced meanwhile is
+  discarded, the repetition test spans consecutive draws, a repeated (stale)
+  seed fails, a biased source fails the adaptive proportion test (and a good
+  one passes 200 reseeds), and the personalisation separates streams from
+  equal TRNG bytes. Fail-first evidence: deliberately naive variants of
+  `rng.rs` each fail at least one of these tests (no repetition test, error
+  flags ignored, no retry, output not zeroed on failure, DRBG not wiped after
+  a failed reseed; then callbacks under the lock, no carry across draws, no
+  stale-seed check, no proportion test, personalisation ignored, seed from a
+  replaced source kept), and an HKDF that keeps partial output on a HASH
+  error fails its test.
+- Symbols: `tests/test_pq_symbols.py` compiles the vendored C as build.rs
+  does and finds no defined global without the `seds_` prefix.
 - Hardware callbacks (fakes): HASH used and HMAC composed on it (RFC 4231
   vectors), errors reported and never replaced by software, AES-GCM
   dispatch and its failure codes wiping the buffer.

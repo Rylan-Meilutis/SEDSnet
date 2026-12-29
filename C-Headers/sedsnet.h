@@ -2357,8 +2357,12 @@ bool seds_crypto_provider_registered(void);
  * 1 (seed error flag, e.g. STM32 SECS), 2 (clock error flag, e.g. CECS) or
  * any other value (failure). `reinit` (may be NULL) restarts the peripheral
  * and returns 0 on success. SEDSnet never uses TRNG bytes directly: it
- * discards a failed fill, calls `reinit`, retries up to 3 times, applies a
- * repetition test and seeds an HMAC-DRBG (SHA-256). */
+ * discards a failed fill, calls `reinit`, retries up to 3 times, applies
+ * health tests (repetition across draws, adaptive proportion, a repeated
+ * seed) and seeds an HMAC-DRBG (SHA-256) from 64 raw bytes per seed.
+ *
+ * All crypto callbacks (TRNG, HASH, AES) run without any SEDSnet lock held
+ * and must not call into SEDSnet. */
 #if defined(SEDS_ENABLE_PQ) && SEDS_ENABLE_PQ
 typedef int32_t (* SedsPqTrngFillFn)(uint8_t * out, size_t len, void * user);
 typedef int32_t (* SedsPqTrngReinitFn)(void * user);
@@ -2367,6 +2371,11 @@ void seds_pq_clear_trng(void);
 /* DRBG output; SEDS_IO when the TRNG failed its checks (buffer zeroed),
  * SEDS_PACKET_TOO_LARGE above 65536 bytes per call. */
 SedsResult seds_pq_random(uint8_t * out, size_t len);
+/* Per-device personalisation mixed into every DRBG instantiation (at most 64
+ * bytes, e.g. the device UID followed by a boot counter); not secret. Makes
+ * two boots or two devices produce different streams even from equal TRNG
+ * bytes. Forces a fresh instantiation; SEDS_PACKET_TOO_LARGE above 64. */
+SedsResult seds_pq_set_personalization(const uint8_t * data, size_t len);
 #endif
 
 /* Hardware SHA-256 (`crypto-hw-hash`, SEDSNET_CRYPTO_HW_HASH): `sha256` hashes
@@ -2383,7 +2392,11 @@ SedsResult seds_pq_register_hw_hash(SedsPqHwSha256Fn sha256, SedsPqHwHmacSha256F
 
 /* Hardware AES-256-GCM (`crypto-hw-aes`/`crypto-hw-cryp`, SEDSNET_CRYPTO_HW_AES):
  * 32-byte key, 12-byte nonce, 16-byte tag, in place. `open` returns 0 when the
- * tag verifies, 1 when it does not, anything else on a peripheral error. */
+ * tag verifies, 1 when it does not, anything else on a peripheral error.
+ * `open` must compare the computed tag with `tag` in constant time (all 16
+ * bytes, no early exit) and return 0 only after that comparison; on any
+ * non-zero return SEDSnet wipes `buf`, so unverified plaintext never reaches
+ * the caller. */
 #if defined(SEDS_ENABLE_CRYPTO_HW_AES) && SEDS_ENABLE_CRYPTO_HW_AES
 typedef int32_t (* SedsPqHwGcmSealFn)(const uint8_t * key, const uint8_t * nonce,
                                       const uint8_t * aad, size_t aad_len,

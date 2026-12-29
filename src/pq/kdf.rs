@@ -32,7 +32,15 @@ pub fn hkdf_expand<B: SymmetricBackend + ?Sized>(
     let mut t_len = 0usize;
     for (i, chunk) in out.chunks_mut(32).enumerate() {
         let counter = [(i + 1) as u8];
-        t = backend.hmac_sha256(prk, &[&t[..t_len], info, &counter])?;
+        match backend.hmac_sha256(prk, &[&t[..t_len], info, &counter]) {
+            Ok(next) => t = next,
+            Err(error) => {
+                // No partial key material: wipe what was written so far.
+                wipe(&mut t);
+                wipe(out);
+                return Err(error);
+            }
+        }
         t_len = 32;
         chunk.copy_from_slice(&t[..chunk.len()]);
     }

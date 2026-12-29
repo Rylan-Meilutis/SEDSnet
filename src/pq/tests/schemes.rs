@@ -69,7 +69,10 @@ mod kem {
     fn mlkem768_decaps_matches_acvp_including_implicit_rejection() {
         let b = BoardBackend::new();
         let cases = vectors::parse(include_str!("../vectors/mlkem768_decap.txt"));
-        assert!(cases.iter().any(|c| !c.flag("passed")), "rejection cases present");
+        assert!(
+            cases.iter().any(|c| !c.flag("passed")),
+            "rejection cases present"
+        );
         for case in cases {
             let dk = arr::<MLKEM768_DK_BYTES>(&case.bytes("dk"));
             let ct = arr::<MLKEM768_CT_BYTES>(&case.bytes("c"));
@@ -105,10 +108,16 @@ mod kem {
         let b = BoardBackend::new();
         let mut ek = [0u8; MLKEM768_EK_BYTES];
         let mut dk = [0u8; MLKEM768_DK_BYTES];
-        assert!(matches!(b.mlkem768_keypair(&mut ek, &mut dk), Err(PqError::Rng(_))));
+        assert!(matches!(
+            b.mlkem768_keypair(&mut ek, &mut dk),
+            Err(PqError::Rng(_))
+        ));
         let mut ct = [0u8; MLKEM768_CT_BYTES];
         let mut ss = [0u8; 32];
-        assert!(matches!(b.mlkem768_encaps(&ek, &mut ct, &mut ss), Err(PqError::Rng(_)) | Err(PqError::BadInput)));
+        assert!(matches!(
+            b.mlkem768_encaps(&ek, &mut ct, &mut ss),
+            Err(PqError::Rng(_)) | Err(PqError::BadInput)
+        ));
         rng::clear_trng();
     }
 
@@ -118,7 +127,10 @@ mod kem {
         // Coefficients must be below q = 3329: 0xff bytes encode 4095.
         let ek = [0xffu8; MLKEM768_EK_BYTES];
         let (mut ct, mut ss) = ([0u8; MLKEM768_CT_BYTES], [0u8; 32]);
-        assert_eq!(b.mlkem768_encaps_derand(&ek, &[7; 32], &mut ct, &mut ss), Err(PqError::BadInput));
+        assert_eq!(
+            b.mlkem768_encaps_derand(&ek, &[7; 32], &mut ct, &mut ss),
+            Err(PqError::BadInput)
+        );
     }
 
     /// Independent implementation: RustCrypto `ml-kem`.
@@ -134,7 +146,9 @@ mod kem {
         assert_eq!(theirs.encapsulation_key().to_bytes().as_slice(), &ek[..]);
 
         let m = [0x17u8; 32];
-        let (their_ct, their_ss) = theirs.encapsulation_key().encapsulate_deterministic(&m.into());
+        let (their_ct, their_ss) = theirs
+            .encapsulation_key()
+            .encapsulate_deterministic(&m.into());
         let (mut ct, mut ss) = ([0u8; MLKEM768_CT_BYTES], [0u8; 32]);
         b.mlkem768_encaps_derand(&ek, &m, &mut ct, &mut ss).unwrap();
         assert_eq!(their_ct.as_slice(), &ct[..]);
@@ -161,7 +175,9 @@ mod dsa {
             let pk = arr::<MLDSA44_PK_BYTES>(&case.bytes("pk"));
             let sig = case.bytes("signature");
             let result = match <[u8; MLDSA44_SIG_BYTES]>::try_from(&sig[..]) {
-                Ok(sig) => b.mldsa44_verify(&pk, &case.bytes("message"), &case.bytes("context"), &sig),
+                Ok(sig) => {
+                    b.mldsa44_verify(&pk, &case.bytes("message"), &case.bytes("context"), &sig)
+                }
                 Err(_) => Err(PqError::BadInput),
             };
             assert_eq!(result.is_ok(), case.flag("passed"), "tc {}", case.id());
@@ -171,7 +187,12 @@ mod dsa {
     #[test]
     fn mldsa44_verify_rejects_long_context() {
         let b = BoardBackend::new();
-        let r = b.mldsa44_verify(&[0; MLDSA44_PK_BYTES], b"m", &[0; 256], &[0; MLDSA44_SIG_BYTES]);
+        let r = b.mldsa44_verify(
+            &[0; MLDSA44_PK_BYTES],
+            b"m",
+            &[0; 256],
+            &[0; MLDSA44_SIG_BYTES],
+        );
         assert_eq!(r, Err(PqError::BadInput));
     }
 }
@@ -186,10 +207,21 @@ mod dsa_sign {
         for case in vectors::parse(include_str!("../vectors/mldsa44_keygen.txt")) {
             let mut pk = [0u8; MLDSA44_PK_BYTES];
             let mut sk = [0u8; MLDSA44_SK_BYTES];
-            b.mldsa44_keypair_derand(&arr(&case.bytes("seed")), &mut pk, &mut sk).unwrap();
+            b.mldsa44_keypair_derand(&arr(&case.bytes("seed")), &mut pk, &mut sk)
+                .unwrap();
             assert_eq!(pk.to_vec(), case.bytes("pk"), "tc {}", case.id());
             assert_eq!(sk.to_vec(), case.bytes("sk"), "tc {}", case.id());
         }
+    }
+
+    #[test]
+    fn exhausted_signing_attempts_are_their_own_error() {
+        assert_eq!(
+            crate::pq::native::rc_dsa(-4),
+            Err(PqError::SignAttemptsExhausted)
+        );
+        assert_eq!(crate::pq::native::rc_dsa(-7), Err(PqError::BadInput));
+        assert_eq!(crate::pq::native::rc_dsa(0), Ok(()));
     }
 
     #[test]
@@ -198,8 +230,14 @@ mod dsa_sign {
         for case in vectors::parse(include_str!("../vectors/mldsa44_siggen.txt")) {
             let sk = arr::<MLDSA44_SK_BYTES>(&case.bytes("sk"));
             let mut sig = [0u8; MLDSA44_SIG_BYTES];
-            b.mldsa44_sign_derand(&sk, &case.bytes("message"), &case.bytes("context"), &arr(&case.bytes("rnd")), &mut sig)
-                .unwrap();
+            b.mldsa44_sign_derand(
+                &sk,
+                &case.bytes("message"),
+                &case.bytes("context"),
+                &arr(&case.bytes("rnd")),
+                &mut sig,
+            )
+            .unwrap();
             assert_eq!(sig.to_vec(), case.bytes("signature"), "tc {}", case.id());
         }
     }
@@ -210,20 +248,34 @@ mod dsa_sign {
         let b = BoardBackend::new();
         let mut pk = [0u8; MLDSA44_PK_BYTES];
         let mut sk = [0u8; MLDSA44_SK_BYTES];
-        b.mldsa44_keypair_derand(&[9; 32], &mut pk, &mut sk).unwrap();
+        b.mldsa44_keypair_derand(&[9; 32], &mut pk, &mut sk)
+            .unwrap();
         let mut sig = [0u8; MLDSA44_SIG_BYTES];
         b.mldsa44_sign(&sk, b"roster v1", b"ctx", &mut sig).unwrap();
         b.mldsa44_verify(&pk, b"roster v1", b"ctx", &sig).unwrap();
-        assert_eq!(b.mldsa44_verify(&pk, b"roster v2", b"ctx", &sig), Err(PqError::AuthFailed));
-        assert_eq!(b.mldsa44_verify(&pk, b"roster v1", b"ctY", &sig), Err(PqError::AuthFailed));
+        assert_eq!(
+            b.mldsa44_verify(&pk, b"roster v2", b"ctx", &sig),
+            Err(PqError::AuthFailed)
+        );
+        assert_eq!(
+            b.mldsa44_verify(&pk, b"roster v1", b"ctY", &sig),
+            Err(PqError::AuthFailed)
+        );
         let mut bad = sig;
         bad[40] ^= 1;
-        assert_eq!(b.mldsa44_verify(&pk, b"roster v1", b"ctx", &bad), Err(PqError::AuthFailed));
+        assert_eq!(
+            b.mldsa44_verify(&pk, b"roster v1", b"ctx", &bad),
+            Err(PqError::AuthFailed)
+        );
         // Hedged signing: two signatures of the same message differ.
         let mut sig2 = [0u8; MLDSA44_SIG_BYTES];
-        b.mldsa44_sign(&sk, b"roster v1", b"ctx", &mut sig2).unwrap();
+        b.mldsa44_sign(&sk, b"roster v1", b"ctx", &mut sig2)
+            .unwrap();
         assert_ne!(sig, sig2);
-        assert_eq!(b.mldsa44_sign(&sk, b"m", &[0; 256], &mut sig2), Err(PqError::BadInput));
+        assert_eq!(
+            b.mldsa44_sign(&sk, b"m", &[0; 256], &mut sig2),
+            Err(PqError::BadInput)
+        );
     }
 
     #[test]
@@ -236,9 +288,13 @@ mod dsa_sign {
         let b = BoardBackend::new();
         let mut pk = [0u8; MLDSA44_PK_BYTES];
         let mut sk = [0u8; MLDSA44_SK_BYTES];
-        b.mldsa44_keypair_derand(&[9; 32], &mut pk, &mut sk).unwrap();
+        b.mldsa44_keypair_derand(&[9; 32], &mut pk, &mut sk)
+            .unwrap();
         let mut sig = [0u8; MLDSA44_SIG_BYTES];
-        assert!(matches!(b.mldsa44_sign(&sk, b"m", b"", &mut sig), Err(PqError::Rng(_))));
+        assert!(matches!(
+            b.mldsa44_sign(&sk, b"m", b"", &mut sig),
+            Err(PqError::Rng(_))
+        ));
         rng::clear_trng();
     }
 
@@ -256,9 +312,13 @@ mod dsa_sign {
         assert_eq!(vk.encode().as_slice(), &pk[..]);
 
         // Deterministic signing (rnd = 0) gives the same bytes.
-        let their_sig = theirs.expanded_key().sign_deterministic(b"msg", b"ctx").unwrap();
+        let their_sig = theirs
+            .expanded_key()
+            .sign_deterministic(b"msg", b"ctx")
+            .unwrap();
         let mut sig = [0u8; MLDSA44_SIG_BYTES];
-        b.mldsa44_sign_derand(&sk, b"msg", b"ctx", &[0; 32], &mut sig).unwrap();
+        b.mldsa44_sign_derand(&sk, b"msg", b"ctx", &[0; 32], &mut sig)
+            .unwrap();
         assert_eq!(their_sig.encode().as_slice(), &sig[..]);
 
         // Each verifies the other's hedged signature.
@@ -283,7 +343,9 @@ mod slh {
             let pk = arr::<SLHDSA128S_PK_BYTES>(&case.bytes("pk"));
             let sig = case.bytes("signature");
             let result = match <[u8; SLHDSA128S_SIG_BYTES]>::try_from(&sig[..]) {
-                Ok(sig) => b.slhdsa128s_verify(&pk, &case.bytes("message"), &case.bytes("context"), &sig),
+                Ok(sig) => {
+                    b.slhdsa128s_verify(&pk, &case.bytes("message"), &case.bytes("context"), &sig)
+                }
                 Err(_) => Err(PqError::BadInput),
             };
             assert_eq!(result.is_ok(), case.flag("passed"), "tc {}", case.id());
@@ -300,7 +362,10 @@ mod aws_lc_interop {
     fn mlkem768_board_and_aws_lc_interoperate() {
         let _g = with_trng();
         let (board, aws) = (BoardBackend::new(), AwsLcBackend::new());
-        for (keygen, enc) in [(&board as &dyn KemBackend, &aws as &dyn KemBackend), (&aws, &board)] {
+        for (keygen, enc) in [
+            (&board as &dyn KemBackend, &aws as &dyn KemBackend),
+            (&aws, &board),
+        ] {
             let mut ek = [0u8; MLKEM768_EK_BYTES];
             let mut dk = [0u8; MLKEM768_DK_BYTES];
             keygen.mlkem768_keypair(&mut ek, &mut dk).unwrap();
@@ -308,6 +373,19 @@ mod aws_lc_interop {
             enc.mlkem768_encaps(&ek, &mut ct, &mut ss1).unwrap();
             keygen.mlkem768_decaps(&dk, &ct, &mut ss2).unwrap();
             assert_eq!(ss1, ss2);
+        }
+    }
+
+    #[test]
+    fn aws_lc_mldsa44_keygen_matches_acvp() {
+        let aws = AwsLcBackend::new();
+        for case in vectors::parse(include_str!("../vectors/mldsa44_keygen.txt")) {
+            let mut pk = [0u8; MLDSA44_PK_BYTES];
+            let mut sk = [0u8; MLDSA44_SK_BYTES];
+            aws.mldsa44_keypair_derand(&arr(&case.bytes("seed")), &mut pk, &mut sk)
+                .unwrap();
+            assert_eq!(pk.to_vec(), case.bytes("pk"), "tc {}", case.id());
+            assert_eq!(sk.to_vec(), case.bytes("sk"), "tc {}", case.id());
         }
     }
 
@@ -319,8 +397,11 @@ mod aws_lc_interop {
         let seed = [0x33u8; 32];
         let (mut pk_b, mut sk_b) = ([0u8; MLDSA44_PK_BYTES], [0u8; MLDSA44_SK_BYTES]);
         let (mut pk_a, mut sk_a) = ([0u8; MLDSA44_PK_BYTES], [0u8; MLDSA44_SK_BYTES]);
-        board.mldsa44_keypair_derand(&seed, &mut pk_b, &mut sk_b).unwrap();
-        aws.mldsa44_keypair_derand(&seed, &mut pk_a, &mut sk_a).unwrap();
+        board
+            .mldsa44_keypair_derand(&seed, &mut pk_b, &mut sk_b)
+            .unwrap();
+        aws.mldsa44_keypair_derand(&seed, &mut pk_a, &mut sk_a)
+            .unwrap();
         assert_eq!(pk_a, pk_b);
         assert_eq!(sk_a, sk_b);
         let mut sig = [0u8; MLDSA44_SIG_BYTES];
@@ -328,6 +409,9 @@ mod aws_lc_interop {
         board.mldsa44_verify(&pk_b, b"m", b"c", &sig).unwrap();
         board.mldsa44_sign(&sk_b, b"m", b"c", &mut sig).unwrap();
         aws.mldsa44_verify(&pk_a, b"m", b"c", &sig).unwrap();
-        assert_eq!(aws.mldsa44_verify(&pk_a, b"m", b"d", &sig), Err(PqError::AuthFailed));
+        assert_eq!(
+            aws.mldsa44_verify(&pk_a, b"m", b"d", &sig),
+            Err(PqError::AuthFailed)
+        );
     }
 }

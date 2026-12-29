@@ -3,11 +3,14 @@
 //! aws-lc-rs provides SHA-256, HMAC, both AEADs, the operating-system RNG,
 //! ML-KEM-768 and ML-DSA-44. It does not expose SLH-DSA, so verification of
 //! the provisioning root's signatures uses the vendored slhdsa-c here too
-//! (`pq-slh-verify`). Its deterministic key generation and signing entry
-//! points are not public: the `*_derand` methods keep their `Unsupported`
-//! defaults, and known-answer tests for those paths run on [`BoardBackend`]
-//! while this back end is checked against the verify and decapsulation
-//! vectors and by interoperating with it.
+//! (`pq-slh-verify`). Of the deterministic entry points only ML-DSA-44 key
+//! generation from a seed is public (`mldsa44_keypair_derand`, checked
+//! against the ACVP keyGen vectors); deterministic ML-KEM key generation and
+//! encapsulation and deterministic or hedged-with-given-randomness signing
+//! are not, so those `*_derand` methods keep their `Unsupported` defaults.
+//! Known-answer tests for them run on [`BoardBackend`], and this back end is
+//! checked against the verify, decapsulation and keyGen vectors and by
+//! interoperating with it.
 //!
 //! Licence note: AWS-LC contains Apache-2.0-only code. SEDSnet is
 //! GPL-2.0-only, so this feature is never part of a default or published
@@ -16,9 +19,9 @@
 //! [`BoardBackend`]: super::BoardBackend
 
 use super::{
-    AeadAlg, KemBackend, PqError, SignatureBackend, SymmetricBackend, AEAD_KEY_BYTES,
-    AEAD_NONCE_BYTES, AEAD_TAG_BYTES, MLDSA44_PK_BYTES, MLDSA44_SIG_BYTES, MLDSA44_SK_BYTES,
-    MLKEM768_CT_BYTES, MLKEM768_DK_BYTES, MLKEM768_EK_BYTES, MLKEM_SS_BYTES,
+    AEAD_KEY_BYTES, AEAD_NONCE_BYTES, AEAD_TAG_BYTES, AeadAlg, KemBackend, MLDSA44_PK_BYTES,
+    MLDSA44_SIG_BYTES, MLDSA44_SK_BYTES, MLKEM_SS_BYTES, MLKEM768_CT_BYTES, MLKEM768_DK_BYTES,
+    MLKEM768_EK_BYTES, PqError, SignatureBackend, SymmetricBackend,
 };
 #[cfg(feature = "pq-slh-verify")]
 use super::{SLHDSA128S_PK_BYTES, SLHDSA128S_SIG_BYTES};
@@ -113,8 +116,7 @@ impl SymmetricBackend for AwsLcBackend {
     }
 
     fn random(&self, out: &mut [u8]) -> Result<(), PqError> {
-        aws_lc_rs::rand::fill(out)
-            .map_err(|_| PqError::Rng(super::rng::RngError::SourceFailed))
+        aws_lc_rs::rand::fill(out).map_err(|_| PqError::Rng(super::rng::RngError::SourceFailed))
     }
 }
 
@@ -195,7 +197,11 @@ impl SignatureBackend for AwsLcBackend {
         let len = pair
             .sign_with_context(msg, ctx, sig)
             .map_err(|_| PqError::BadInput)?;
-        if len == MLDSA44_SIG_BYTES { Ok(()) } else { Err(PqError::BadInput) }
+        if len == MLDSA44_SIG_BYTES {
+            Ok(())
+        } else {
+            Err(PqError::BadInput)
+        }
     }
 
     fn mldsa44_verify(

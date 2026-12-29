@@ -50,12 +50,26 @@ build does not include returns `PqError::Unsupported`.
 
 SEDSnet never uses TRNG output directly. `rng::fill`:
 
-1. draws a 64-byte seed from the registered TRNG;
+1. draws a 64-byte seed from the registered TRNG (256 bits of min-entropy as
+   long as the source gives at least 4 bits per byte; the G4 and H7 RNGs are
+   not specified as full entropy per bit, so 64 bytes is more than the 48 a
+   full-entropy source would need);
 2. discards any draw the TRNG flags (seed error, clock error, failure) or that
-   fails a repetition test on 32-bit words, calls the re-init callback and
-   tries again, at most 3 times;
+   fails a health test, calls the re-init callback and tries again, at most 3
+   times. The health tests: a repetition test on 32-bit words carried across
+   draws, an adaptive proportion test (SP 800-90B 4.4.2 style) over the 64
+   bytes, and a check that the draw is not the previous seed again (a stale
+   buffer);
 3. seeds an HMAC-DRBG (SHA-256, SP 800-90A), which produces the output and is
    reseeded every 1,024 requests.
+
+The TRNG callbacks run with no SEDSnet lock held, so a slow TRNG delays only
+the caller that needs a seed. They must not call into SEDSnet.
+
+The health tests compare draws within one boot. Firmware should also call
+`rng::set_personalization` (C: `seds_pq_set_personalization`) at start-up with
+the device UID and a boot counter, so that two boots, or two devices, produce
+different streams even if a faulty TRNG returned the same bytes.
 
 If no good seed is obtained the request fails, the output buffer is zeroed and
 the DRBG state is wiped, so stale state is never used after a failed reseed.
@@ -79,6 +93,7 @@ static int32_t trng_fill(uint8_t *out, size_t len, void *user) {
 static int32_t trng_reinit(void *user) { /* restart the peripheral */ return 0; }
 
 seds_pq_register_trng(trng_fill, trng_reinit, NULL);
+seds_pq_set_personalization(uid_and_boot_counter, sizeof uid_and_boot_counter);
 uint8_t nonce[12];
 if (seds_pq_random(nonce, sizeof nonce) != SEDS_OK) { /* TRNG failed */ }
 ```
@@ -87,7 +102,9 @@ Hardware hash and AES callbacks (`seds_pq_register_hw_hash`,
 `seds_pq_register_hw_aes`, `seds_pq_clear_hw`) are declared in
 `C-Headers/sedsnet.h` with their contracts. Until a callback is registered the
 software primitive is used; once registered, a peripheral error is reported as
-an error and never silently replaced by software.
+an error and never silently replaced by software. The AES `open` callback must
+compare the tag in constant time and return 0 only after the comparison; on
+any other return SEDSnet wipes the buffer.
 
 Python wheels do not include these features in stage 1.
 

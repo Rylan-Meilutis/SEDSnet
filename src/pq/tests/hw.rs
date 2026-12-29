@@ -3,9 +3,9 @@
 use super::global;
 #[cfg(feature = "crypto-hw-hash")]
 use super::hex;
-use crate::pq::{hw, BoardBackend, PqError, SymmetricBackend};
 #[cfg(feature = "crypto-hw-aes")]
 use crate::pq::AeadAlg;
+use crate::pq::{BoardBackend, PqError, SymmetricBackend, hw};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 #[cfg(feature = "crypto-hw-hash")]
@@ -51,13 +51,18 @@ fn hardware_hash_is_used_and_hmac_is_composed_on_it() {
     assert_eq!(HASH_CALLS.load(Ordering::SeqCst), before + 1);
     // RFC 4231 cases 1 and 6 (long key: hashed first, through the callback).
     assert_eq!(
-        b.hmac_sha256(&[0x0b; 20], &[b"Hi ", b"There"]).unwrap().to_vec(),
+        b.hmac_sha256(&[0x0b; 20], &[b"Hi ", b"There"])
+            .unwrap()
+            .to_vec(),
         hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
     );
     assert_eq!(
-        b.hmac_sha256(&[0xaa; 131], &[b"Test Using Larger Than Block-Size Key - Hash Key First"])
-            .unwrap()
-            .to_vec(),
+        b.hmac_sha256(
+            &[0xaa; 131],
+            &[b"Test Using Larger Than Block-Size Key - Hash Key First"]
+        )
+        .unwrap()
+        .to_vec(),
         hex("60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
     );
     assert_eq!(HASH_CALLS.load(Ordering::SeqCst), before + 1 + 2 + 3);
@@ -75,7 +80,11 @@ fn hardware_hash_is_used_and_hmac_is_composed_on_it() {
     hw::clear();
     let before = HASH_CALLS.load(Ordering::SeqCst);
     b.sha256(&[b"abc"]).unwrap();
-    assert_eq!(HASH_CALLS.load(Ordering::SeqCst), before, "cleared: software again");
+    assert_eq!(
+        HASH_CALLS.load(Ordering::SeqCst),
+        before,
+        "cleared: software again"
+    );
 }
 
 #[cfg(feature = "crypto-hw-aes")]
@@ -135,21 +144,29 @@ fn hardware_gcm_is_used_and_failures_wipe() {
     let key = [0x0f; 32];
     let nonce = [0x33; 12];
     let mut buf = *b"payload";
-    let tag = b.aead_seal(AeadAlg::Aes256Gcm, &key, &nonce, b"", &mut buf).unwrap();
+    let tag = b
+        .aead_seal(AeadAlg::Aes256Gcm, &key, &nonce, b"", &mut buf)
+        .unwrap();
     assert_eq!(tag, [0x33; 16]);
     assert_ne!(&buf, b"payload");
     OPEN_RESULT.store(0, Ordering::SeqCst);
-    b.aead_open(AeadAlg::Aes256Gcm, &key, &nonce, b"", &mut buf, &tag).unwrap();
+    b.aead_open(AeadAlg::Aes256Gcm, &key, &nonce, b"", &mut buf, &tag)
+        .unwrap();
     assert_eq!(&buf, b"payload");
     for (code, want) in [(1, PqError::AuthFailed), (-5, PqError::Hardware)] {
         OPEN_RESULT.store(code, Ordering::SeqCst);
         let mut work = buf;
-        assert_eq!(b.aead_open(AeadAlg::Aes256Gcm, &key, &nonce, b"", &mut work, &tag), Err(want));
+        assert_eq!(
+            b.aead_open(AeadAlg::Aes256Gcm, &key, &nonce, b"", &mut work, &tag),
+            Err(want)
+        );
         assert_eq!(work, [0; 7], "no plaintext after a failed open");
     }
     // ChaCha20-Poly1305 never goes to the AES callbacks.
     let mut buf = *b"payload";
-    let tag = b.aead_seal(AeadAlg::ChaCha20Poly1305, &key, &nonce, b"", &mut buf).unwrap();
+    let tag = b
+        .aead_seal(AeadAlg::ChaCha20Poly1305, &key, &nonce, b"", &mut buf)
+        .unwrap();
     assert_ne!(tag, [0x33; 16]);
     hw::clear();
 }

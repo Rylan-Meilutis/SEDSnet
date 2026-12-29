@@ -250,8 +250,23 @@ fn build_pq_c() {
     }
     if slh {
         let mut build = base();
+        // slhdsa-c's globals are unprefixed (sha2_256, keccak_f1600, ...): a
+        // firmware function of the same name would silently replace the
+        // verifier's hash at link time. Rename every one to seds_slh_<name>.
+        let symbols = std::fs::read_to_string("vendor/pq/seds_slhdsa_symbols.txt")
+            .expect("vendor/pq/seds_slhdsa_symbols.txt");
+        for name in symbols.lines().map(str::trim) {
+            if !name.is_empty() && !name.starts_with('#') {
+                build.define(name, format!("seds_slh_{name}").as_str());
+            }
+        }
         for file in [
-            "slh_dsa.c", "slh_sha2.c", "slh_shake.c", "sha2_256.c", "sha2_512.c", "sha3_api.c",
+            "slh_dsa.c",
+            "slh_sha2.c",
+            "slh_shake.c",
+            "sha2_256.c",
+            "sha2_512.c",
+            "sha3_api.c",
             "sha3_f1600.c",
         ] {
             build.file(format!("vendor/pq/slhdsa-c/{file}"));
