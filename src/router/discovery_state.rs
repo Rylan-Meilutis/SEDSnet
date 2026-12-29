@@ -44,6 +44,11 @@ impl DiscoverySenderState {
 /// side passes through once toward the requester.
 pub(super) const MANAGED_PASS_THROUGH_GRANT: u64 = 0;
 
+/// Whether this build records and answers `MANAGED_PASS_THROUGH_GRANT`s
+/// (feature `transit-refresh`, implied by `std`). Without it the code paths
+/// fold away: such a value ID is an ordinary one.
+pub(super) const TRANSIT_REFRESH: bool = cfg!(feature = "transit-refresh");
+
 /// One bounded hop-send grant per requested variable and ingress segment.
 /// It does not create a new value or a new end-to-end reader cohort.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

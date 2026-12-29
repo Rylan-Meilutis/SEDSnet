@@ -76,6 +76,11 @@ Cargo.toml ([source](https://github.com/Rylan-Meilutis/sedsnet/blob/main/Cargo.t
   Without it an embedded build schedules redundant paths from declared rates/latencies
   (`set_side_link_estimate`), probe samples and the modelled driver backlog only, and the
   per-frame cost and flash stay below the previous adaptive balancer.
+- `transit-refresh` (implied by `std`; opt-in on embedded, CMake `SEDSNET_TRANSIT_REFRESH=ON`):
+  a router that forwarded a late joiner's GET for a network variable it does not cache lets
+  the answer (a replay of a value it already forwarded, which its dedupe would drop) through
+  once toward the requester. Boards that forward between sides enable it; a single-side
+  board never forwards and saves the code (about 240 bytes of flash).
 - `fec` (in `default` and `python`; opt-in on `embedded`): packet FEC, Reed-Solomon repairs
   up to 4 per block (see [Packet-FEC](Packet-FEC)). Every side then defaults to
   `FecParams::AUTO`: adaptive repairs sized for the link, off until the measured loss reaches
@@ -349,6 +354,10 @@ Common CMake variables:
   `SEDS_ENABLE_FEC_DECODE` only
 - `SEDSNET_COMPACT_BUNDLE` (ON/OFF, embedded builds): compact-bundle radio framing (host builds
   always have it); defines `SEDS_ENABLE_COMPACT_BUNDLE` for the header
+- `SEDSNET_TRANSIT_REFRESH` (ON/OFF, embedded builds): feature `transit-refresh`, for boards
+  that forward between sides (radio relays, gateways): a late joiner's network variable
+  refresh passes through the board when it forwarded the GET without a cached value. Host
+  builds always have it; a single-side board never forwards and leaves it off
 
 After `add_subdirectory`, link the target:
 

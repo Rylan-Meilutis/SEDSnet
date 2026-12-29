@@ -422,7 +422,12 @@ impl Router {
                         .ty
                 }
             };
-            self.forward_requested_managed_observation(item, duplicate, ty)?;
+            self.forward_requested_managed_observation(
+                item,
+                duplicate,
+                ty,
+                remote.map(|remote| remote.source),
+            )?;
         }
         if duplicate {
             let shared_pending = if item.src.is_some()

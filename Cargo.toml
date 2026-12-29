@@ -18,7 +18,7 @@ crate-type = ["rlib", "staticlib"]
 
 [features]
 default = ["std", "timesync", "compact-bundle", "fec"]
-std = ["serde", "serde/std", "serde_json", "serde_json/std", "path-estimation"]
+std = ["serde", "serde/std", "serde_json", "serde_json/std", "path-estimation", "transit-refresh"]
 # Embedded builds advertise zstd payload decoding only after declaring a
 # decoder (`init_zstd_workspace` with one, or `set_zstd_decode_capable`).
 embedded = ["timesync", "serde", "serde_json", "serde_json/alloc", "honest-codec-caps"]
@@ -31,6 +31,12 @@ zstd-lean = []
 # liveness (suspect/down failover). Implied by `std`; opt-in on embedded, where
 # scheduling otherwise uses declared rate/latency and modelled backlog only.
 path-estimation = []
+# A router passes a late joiner's managed-variable refresh (a replay of a
+# value it already forwarded) through toward the requester when it forwarded
+# the GET without a cached value of its own. Implied by `std`; opt-in on
+# embedded, for boards that forward between sides (single-side boards never
+# do, and save the code).
+transit-refresh = []
 timesync = []
 # Private handle-managed packet arena; leaves the application allocator unchanged.
 fair-admission = []

@@ -24,7 +24,13 @@ impl Router {
         if plain_transit_test_switch::disabled() {
             return Ok(false);
         }
-        if !self.is_plain_transit(frame) {
+        // While a GET this router passed on without a cached value waits for
+        // its answer (see `MANAGED_PASS_THROUGH_GRANT`), every frame takes the
+        // general path, which lets the answer through and ends the grants.
+        // One atomic load while no grant is pending.
+        if (TRANSIT_REFRESH && self.managed_pass_through.load(Ordering::Relaxed))
+            || !self.is_plain_transit(frame)
+        {
             return Ok(false);
         }
         #[cfg(all(test, feature = "std"))]
@@ -52,11 +58,6 @@ impl Router {
             .note_rx(ty, bytes.len(), true);
         // An origin is judged by its source's window (no packet ID needed);
         // a frame without one, or whose source finds no free window, by ID.
-        // `replayed`: the frame was accepted here before (a true duplicate),
-        // not merely dropped as stale (below its source's window or from its
-        // previous boot) or as this router's own echo. Only a replay may
-        // answer a managed-variable pass-through grant.
-        let mut replayed = false;
         let by_origin = match remote {
             Some(remote) if remote.source == st.own_source => {
                 (remote.origin.epoch == self.origin_epoch).then(|| {
@@ -67,11 +68,7 @@ impl Router {
             Some(remote) => match st.rx_replay.check(remote, now_ms) {
                 super::replay_window::ReplayVerdict::New => Some(false),
                 super::replay_window::ReplayVerdict::Deferred => None,
-                super::replay_window::ReplayVerdict::Duplicate => {
-                    replayed = true;
-                    Some(true)
-                }
-                super::replay_window::ReplayVerdict::Stale => Some(true),
+                _ => Some(true),
             },
             None => None,
         };
@@ -90,21 +87,7 @@ impl Router {
                     note_epoch();
                     return Err(error);
                 }
-                replayed = duplicate && remote.is_none_or(|r| r.source != st.own_source);
                 duplicate
-            }
-        };
-        // A replayed value answering a GET this router passed on without a
-        // cached value (see `MANAGED_PASS_THROUGH_GRANT`) is a duplicate here;
-        // let it through toward the requester below, and end the grants for a
-        // type whose fresh value passes. One atomic load while no grant is
-        // pending.
-        let pass_through = self.managed_pass_through.load(Ordering::Relaxed) && {
-            if duplicate {
-                replayed && Self::has_managed_pass_through_locked(&st, ty)
-            } else {
-                self.settle_managed_pass_through_locked(&mut st, Some(ty), now_ms);
-                false
             }
         };
         let cached = if duplicate {
@@ -149,11 +132,6 @@ impl Router {
         if let (Some(side), Some((key, _))) = (cached, plan_key) {
             let _ = key;
             self.verify_cached_route_plan(&item.data, Some(src), true, side);
-        }
-        if pass_through {
-            queued?;
-            self.forward_requested_managed_observation(item, true, ty)?;
-            return Ok(true);
         }
         if duplicate || cached.is_some() {
             return queued.map(|()| true);

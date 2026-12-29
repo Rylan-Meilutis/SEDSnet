@@ -436,10 +436,10 @@ impl Router {
                     request.upstream = upstream;
                     request.writer = writer;
                     request.refresh_pending = true;
-                } else if st
-                    .local_services
-                    .as_ref()
-                    .is_none_or(|local| !local.managed_variable_latest.contains_key(&ty.as_u32()))
+                } else if TRANSIT_REFRESH
+                    && st.local_services.as_ref().is_none_or(|local| {
+                        !local.managed_variable_latest.contains_key(&ty.as_u32())
+                    })
                 {
                     // No cached value here (a transit router, or a replica
                     // still empty): the GET moves on, and the answer is a

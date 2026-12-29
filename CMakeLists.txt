@@ -82,6 +82,9 @@ option(SEDSNET_PQ_DSA_VERIFY "ML-DSA-44 verify only" OFF)
 option(SEDSNET_PQ_SLH_VERIFY "SLH-DSA-SHA2-128s verify (vendored slhdsa-c)" OFF)
 option(SEDSNET_CRYPTO_HW_HASH "SHA-256 through the firmware's HASH peripheral callbacks" OFF)
 option(SEDSNET_CRYPTO_HW_AES "AES-256-GCM through the firmware's AES/SAES/CRYP callbacks" OFF)
+option(SEDSNET_TRANSIT_REFRESH
+    "Embedded: pass a late joiner's network variable refresh through this router (boards that forward between sides; host builds always have it)"
+    OFF)
 option(SEDSNET_COMPACT_PACKET_STORE "Enable private compactable packet arena" OFF)
 option(SEDSNET_COMPACT_PACKET_COMPRESSION "Enable indexed Zstd arena buffers" OFF)
 option(SEDSNET_PATH_ESTIMATION
@@ -259,6 +262,9 @@ foreach (pq_option pq_feature IN ZIP_LISTS
         list(APPEND RS_ARGS_BOOTSTRAP "--features" "${pq_feature}")
     endif ()
 endforeach ()
+if (SEDSNET_TRANSIT_REFRESH)
+    list(APPEND RS_ARGS_BOOTSTRAP "--features" "transit-refresh")
+endif ()
 if (SEDSNET_EMBEDDED_BUILD_STD)
     list(APPEND RS_ARGS_BOOTSTRAP "--env" "SEDSNET_EMBEDDED_BUILD_STD=1")
 endif ()
