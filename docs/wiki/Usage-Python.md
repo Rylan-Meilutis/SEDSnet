@@ -428,6 +428,6 @@ Every application frame a router originates, best-effort as well as reliable, ca
 of a frame they accepted, whichever path, relay or re-transmission it came from, so a handler
 sees each frame once. `export_runtime_stats()["reliable"]["anti_replay"]` reports the counts
 (`duplicates`, `stale`, `deferred`, `restarts`, `epoch_reuses`, `echoes`, `forgotten`,
-`plaintext_downgrades`, `plaintext_refused`, `sealed_sources_untracked`);
+`plaintext_downgrades`, `plaintext_refused`, `sealed_sources_untracked`, `old_epoch_frames`);
 `set_boot_entropy(value)` mixes entropy into the epoch of routers created afterwards (hosts draw
 it from the OS already).

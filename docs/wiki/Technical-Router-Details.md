@@ -361,19 +361,31 @@ must not change what a later genuine sealed frame is judged by:
   neither), is counted in `plaintext_refused` and returns `PermissionDenied`; it is still
   relayed as it came. Plaintext of a `PreferOn` type from a source that seals is delivered (the
   application decides) and counted in `plaintext_downgrades` (`Preferred` mode only);
-- a frame that would start its source's window again (a new boot epoch, or the same epoch
-  stamped later than everything accepted) is first looked up in the packet-ID caches, so a
-  recorded frame of an earlier run is not new again while they remember it. Delivered reliable
-  frames are kept there over the senders' re-send window (`E2E_RX_SEEN_SLOTS`) as well as in the
-  recent-ID cache. Replay protection for recorded sealed frames reaches only that far: a
-  recorded frame replayed once the ID caches have forgotten it, and that its source's windows
-  no longer cover (an epoch two restarts back, or below the window), is delivered again;
+- for a source that seals, the epochs whose windows are gone are remembered (the last 4, with
+  the newest timestamp accepted in each, kept when the window goes to another source). A frame
+  of one stamped no later than that run's newest frame is a recorded frame: it starts no window,
+  is judged by packet ID and is counted in `old_epoch_frames`. A later boot that draws such an
+  epoch again restarts the window once its frames are stamped later than that run's newest
+  (until then its frames are judged by packet ID and delivered). On a restart the window kept
+  besides the new one is the newer of the current and the previous epoch's (by newest
+  timestamp), so with network-time stamps frames of earlier boots replayed one after another do
+  not push the current run's window out. Delivered reliable frames are kept in the packet-ID
+  caches over the senders' re-send window (`E2E_RX_SEEN_SLOTS`) as well as in the recent-ID
+  cache;
+- replay protection for recorded sealed frames reaches only that far: a recorded frame is
+  delivered again once its source's windows no longer cover it, its run is not remembered (one
+  the receiver never heard, or more than 4 restarts back) and the ID caches have forgotten it.
+  Such a frame of an unremembered run starts a window as a new boot would; a source stamping
+  uptime gives no order between runs, so two such frames in a row can discard its current run's
+  window. A receiver that restarts has no windows or caches: every recorded sealed frame of the
+  source's current run is delivered again once;
 - a relay with this build but without cryptography in use (mode `Disabled`, no provider)
   cannot open sealed frames: it judges them by their window, and confirms a duplicate by the
   frame's sealed section, so a frame played ahead under the next origin does not make the
   genuine one a copy. A relay built without `cryptography` cannot tell sealed from plaintext:
-  there a frame played ahead under a source's next (epoch, sequence) silences that one frame
-  through that relay (its copies via other paths still arrive);
+  there each frame played ahead under a source's next (epoch, sequence) silences the genuine
+  frame with that origin through that relay, and a stream of them silences the source through
+  that relay while it lasts (copies via other paths still arrive);
 - relays never seal: a sealed frame is forwarded as its source sealed it (only the hop's
   reliable header is rewritten) and plaintext as it came. A receiver opens only a seal whose
   sealer (named in the nonce) is the frame's source address. The hop's reliable header (flags,
@@ -381,16 +393,22 @@ must not change what a later genuine sealed frame is judged by:
   it, which affects hop-by-hop delivery on that link (re-sends, hop receipts), never what is
   delivered;
 - a router seals at most 2^32 - 1 frames per process: after that every seal fails with an
-  error (never plaintext instead) until the process restarts.
+  error (never plaintext instead) until the process restarts (no rotation of epoch or salt
+  yet);
+- a router with `cryptography` that cannot open a sealed frame addressed to one of its own
+  endpoints (no key, or another key) returns the error before relaying it: that frame does not
+  reach the router's other destinations either (a known limit).
 
 Memory: `RX_REPLAY_WINDOW / 8 + 48` bytes per tracked source, allocated exactly as sources
 appear: 112 bytes on embedded (window 512, up to 12 sources), 560 bytes on hosts (window 4096,
 up to 64 sources); a source that has changed epoch holds a second window (`RX_REPLAY_WINDOW /
-8 + 2` bytes, heap) for its previous epoch. All three limits are build-time constants (`RX_REPLAY_PEERS`, `RX_REPLAY_WINDOW`,
+8 + 2` bytes, heap) for its previous epoch. With `cryptography` that window holds 8 bytes
+more, and each source a sealed frame has opened from (up to `RX_REPLAY_PEERS`) holds 48 bytes
+for its sealing state and remembered epochs. All three limits are build-time constants (`RX_REPLAY_PEERS`, `RX_REPLAY_WINDOW`,
 `RX_REPLAY_IDLE_MS`; `build.py --env`, CMake `SEDSNET_ENV_<KEY>`). `export_runtime_stats()`
 reports `reliable.anti_replay` (own epoch, tracked sources, duplicates, stale, deferred,
 restarts, epoch_reuses, echoes, forgotten, and with `cryptography` plaintext_downgrades,
-plaintext_refused, sealed_sources_untracked) in Rust, the C runtime stats JSON and Python.
+plaintext_refused, sealed_sources_untracked, old_epoch_frames) in Rust, the C runtime stats JSON and Python.
 
 Every frame keeps duplicate protection. The windows replace the recent‑ID cache for every
 application frame; the cache (`MAX_RECENT_RX_IDS`, now 32 IDs on embedded, 128 on hosts,

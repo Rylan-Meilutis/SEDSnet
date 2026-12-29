@@ -759,5 +759,6 @@ epoch, and size `RX_REPLAY_WINDOW` for the fastest source a node hears (see
 [Build-and-Configure](Build-and-Configure)). `export_runtime_stats().reliable.anti_replay`
 counts duplicates, stale frames, restarts and echoes, and with `cryptography` plaintext
 downgrades from sealing sources (`plaintext_downgrades`, delivered: check it before acting on
-such a frame), refused plaintext and untracked sealing sources. Details: Router Details,
-"Duplicate suppression" and "Sealed traffic".
+such a frame), refused plaintext, untracked sealing sources and recorded frames of a sealing
+source's earlier runs (`old_epoch_frames`). Details: Router Details, "Duplicate suppression"
+and "Sealed traffic".

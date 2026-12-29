@@ -204,24 +204,56 @@ C++ code that stored those returns as `SedsResult` must follow (see
   - plaintext of a sealed-only type moves no window either, is never
     receipted (its retries neither: a refused retry used to be receipted)
     and updates no network variable;
-  - a frame that would start its source's window again (a new or earlier
-    boot epoch, or a same-epoch restart) is first looked up in the
-    packet-ID caches, and delivered reliable frames are now also kept in
-    the re-send-window cache (`E2E_RX_SEEN_SLOTS`). **Replay limit, stated
-    plainly:** a recorded sealed frame is recognised while its source's
-    current or previous window covers it or the packet-ID caches remember
-    it; replayed after both have moved on (two restarts later, or once more
-    than a window of newer frames and the ID caches' horizon have passed) it
-    is delivered again. The application's interlocks must refuse a command
-    that is not valid when it arrives, sealed or not;
+  - recorded frames of a sealing source's earlier boots no longer discard
+    its current run's window. Every frame that opened could start the
+    window again, and only one previous epoch's window was kept, so a frame
+    of each of two earlier boots, replayed one after the other, discarded
+    the current run's window, and most of its frames older than the
+    packet-ID caches' horizon could then be replayed. Now, per sealing
+    source, the epochs whose windows are gone are remembered (the last 4,
+    with the newest timestamp accepted in each, kept when the window goes
+    to another source): a frame of one, stamped no later than that run's
+    newest frame, starts no window, is judged by packet ID and is counted
+    in `old_epoch_frames`. On a restart the window kept besides the new one
+    is the newer of the current and the previous epoch's (by newest
+    timestamp), not always the current one;
+  - a restart is no longer confirmed by packet ID first (added earlier in
+    11.1): it could take the first frame of a board that booted
+    identically (same stamp, packet nonce and payload, so the same packet
+    ID, under a new epoch) for a copy and receipt it without delivering it.
+    Delivered reliable frames are also kept in the re-send-window cache
+    (`E2E_RX_SEEN_SLOTS`);
+  - a genuine reboot is never stuck: a boot that draws an epoch remembered
+    from an earlier run restarts the window once its frames are stamped
+    later than that run's newest; until then (a board stamping uptime, no
+    network time) its frames are judged by packet ID, delivered, and
+    counted in `old_epoch_frames`;
+  - **Replay limit, stated plainly:** a recorded sealed frame is
+    recognised while its source's current or previous window covers it,
+    while its run is remembered, or while the packet-ID caches remember it.
+    Otherwise it is delivered again, and these remain: a frame of a run the
+    receiver never heard or no longer remembers (before the receiver
+    started, or more than 4 restarts back) starts a window as a new boot
+    would; the current run keeps its window when its frames are stamped
+    later than the replayed ones (network time), but a source stamping
+    uptime has no such order, and two such frames in a row can then discard
+    its current run's window (as above, before this change). A receiver
+    that restarts has no windows or caches: every recorded sealed frame of
+    the source's current run is delivered again once (as in 11.0). The
+    application's interlocks must refuse a command that is not valid when
+    it arrives, sealed or not;
   - a relay that cannot open sealed frames (this build, mode `Disabled` or
     no provider) confirms a duplicate by the frame's sealed section, so a
     copy played ahead under the source's next origin no longer makes the
-    genuine frame a duplicate there (11.0 had this too). A relay built
+    genuine frame a duplicate there (11.0 had this too). **A relay built
     without `cryptography` cannot tell sealed frames apart and keeps 11.0's
-    behaviour: there such a frame silences that one frame through that relay
-    (copies on other paths still arrive). Confirming every duplicate by ID
-    would cost those builds speed on every frame, so they do not.
+    behaviour:** each frame played ahead under a source's next (epoch,
+    sequence) silences the genuine frame with that origin through that
+    relay, so a stream of them silences the source through that relay for
+    as long as it lasts (copies on other paths still arrive). Confirming
+    every duplicate by ID would cost those builds speed on every frame, so
+    they do not; where this matters, carry sealed traffic over relays built
+    with `cryptography`.
 - A relay no longer launders plaintext into sealed frames. A keyed relay
   opened another origin's plaintext of a preferred-sealed type and sealed
   it under its own key, so the endpoint accepted the forgery as
@@ -241,13 +273,19 @@ C++ code that stored those returns as `SedsResult` must follow (see
     frame has opened from is delivered and counted in
     `plaintext_downgrades`, the alarm the application reads before acting
     on such a frame. An earlier 11.1 change refused it.
-  `AntiReplayStats` gains `plaintext_downgrades`, `plaintext_refused` and
-  `sealed_sources_untracked` with `cryptography` (Rust, C runtime stats
-  JSON, Python).
+  `AntiReplayStats` gains `plaintext_downgrades`, `plaintext_refused`,
+  `sealed_sources_untracked` and `old_epoch_frames` with `cryptography`
+  (Rust, C runtime stats JSON, Python).
 - The hop's reliable header (flags, hop sequence, ACK) is outside the
   authenticated data by design (see above): a party on a link can alter it,
   which affects hop-by-hop delivery on that link (re-sends, hop receipts),
   never what is delivered.
+- Known limits, for a later release: a router with `cryptography` that
+  cannot open a sealed frame addressed to one of its own endpoints (no key,
+  or another key) returns the error before relaying it, so that frame does
+  not reach the router's other destinations either; and a router whose seal
+  counter runs out seals nothing until it restarts (no rotation of epoch or
+  salt yet).
 - Managed credentials are documented as what they are: the tag is
   HMAC-SHA256 under the root key, a group MAC rather than a signature, so
   every node holding the root key to verify credentials can also issue

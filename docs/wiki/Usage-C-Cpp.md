@@ -970,5 +970,5 @@ needed. Call `seds_set_boot_entropy(rng_value)` (a hardware RNG value, the MCU u
 with a boot counter) before creating routers so a reboot gets a new epoch. The runtime stats
 JSON reports `reliable.anti_replay` (`duplicates`, `stale`, `deferred`, `restarts`,
 `epoch_reuses`, `echoes`, `forgotten`; with `cryptography` also `plaintext_downgrades`,
-`plaintext_refused`, `sealed_sources_untracked`: see Router Details, "Sealed traffic"). Size `RX_REPLAY_WINDOW` (`SEDSNET_ENV_RX_REPLAY_WINDOW`)
+`plaintext_refused`, `sealed_sources_untracked`, `old_epoch_frames`: see Router Details, "Sealed traffic"). Size `RX_REPLAY_WINDOW` (`SEDSNET_ENV_RX_REPLAY_WINDOW`)
 for the fastest source the board hears.
