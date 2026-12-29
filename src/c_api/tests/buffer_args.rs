@@ -68,3 +68,37 @@ fn c_abi_header_view_without_payload_renders() {
     let _ = seds_pkt_to_string(&view, buf.as_mut_ptr(), buf.len());
     seds_owned_header_free(hdr);
 }
+
+/// Router handles are shared between threads (and ISRs). Renaming one from
+/// one thread while another uses it created a `&mut SedsRouter` over a
+/// handle another thread held as `&`: aliasing undefined behaviour (Miri
+/// reports it). The setters now borrow the handle shared, as every other
+/// entry point does.
+#[test]
+fn c_abi_sender_rename_shares_the_handle_with_other_threads() {
+    struct Handle(*mut SedsRouter);
+    unsafe impl Send for Handle {}
+    unsafe impl Sync for Handle {}
+    let router = Handle(seds_router_new(None, ptr::null_mut(), ptr::null(), 0));
+    assert!(!router.0.is_null());
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            let r = &router;
+            for _ in 0..3 {
+                let mut address = 0u32;
+                let _ = seds_router_current_address(r.0, &mut address);
+            }
+        });
+        for name in ["NODE_X", "NODE_Y", "NODE_Z"] {
+            assert_eq!(
+                seds_router_set_sender_id(router.0, name.as_ptr().cast(), name.len()),
+                0
+            );
+        }
+        reader.join().unwrap();
+    });
+    seds_router_free(router.0);
+    let relay = seds_relay_new(None, ptr::null_mut());
+    assert_eq!(seds_relay_set_sender_id(relay, c"RELAY_X".as_ptr(), 7), 0);
+    seds_relay_free(relay);
+}

@@ -78,7 +78,7 @@ pub extern "C" fn seds_relay_set_sender_id(
             Err(_) => return status_from_err(TelemetryError::BadArg),
         }
     };
-    let relay = unsafe { &mut *r };
+    let relay = unsafe { &*r };
     relay.inner.set_sender(sender_id);
     status_from_result_code(SedsResult::SedsOk)
 }

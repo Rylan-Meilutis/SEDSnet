@@ -246,7 +246,7 @@ pub extern "C" fn seds_router_set_sender_id(
             Err(_) => return status_from_err(TelemetryError::BadArg),
         }
     };
-    let router = unsafe { &mut *r };
+    let router = unsafe { &*r };
     router.inner.set_sender(sender_id);
     status_from_result_code(SedsResult::SedsOk)
 }
