@@ -67,6 +67,8 @@ mod batch;
 #[cfg(feature = "compact-bundle")]
 mod compact_bundle;
 mod crypto;
+#[cfg(feature = "pq-symmetric")]
+mod pq;
 #[cfg(sedsnet_fec_rx)]
 mod fec;
 mod identity;

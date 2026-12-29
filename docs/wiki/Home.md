@@ -32,6 +32,7 @@ Step-by-step setup and usage by language.
 - [Usage-Rust](Usage-Rust)
 - [Usage-C-Cpp](Usage-C-Cpp)
 - [Usage-Python](Usage-Python)
+- [Usage-PQ-Crypto](Usage-PQ-Crypto)
 - [Troubleshooting](Troubleshooting)
 
 ## Technical reference (deep dive)

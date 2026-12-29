@@ -155,3 +155,12 @@ non-zero.
 | `*_free`, owned views, `*_len` sizing calls, `seds_error_to_string` | C | Python objects are garbage collected, return Python values and raise exceptions |
 | Generic typed APIs (`log::<T>`, `CryptographyProvider` trait, `Packet::new_with_nonce`, `*_by_name` handler helpers) | Rust | generics and borrowed handlers have no C/Python form; the bindings expose the same behaviour through typed calls |
 | `memoryview` keys | — | Python keys are `bytes` or `bytearray`; other buffers raise `TypeError` |
+
+### Post-quantum back ends (stage 1)
+
+| Feature | Rust (`sedsnet::pq`) | C | Python |
+|---|---|---|---|
+| Register / clear the TRNG | `rng::register_trng`, `rng::register_c_trng`, `rng::clear_trng` | `seds_pq_register_trng`, `seds_pq_clear_trng` | n/a: firmware hook, not built into wheels |
+| Health-checked random bytes | `rng::fill` | `seds_pq_random` | n/a in stage 1 |
+| Hardware HASH / AES callbacks | `hw::register_hash`, `hw::register_aes`, `hw::clear` | `seds_pq_register_hw_hash`, `seds_pq_register_hw_aes`, `seds_pq_clear_hw` | n/a: firmware peripherals |
+| Primitives (AEAD, HKDF, ML-KEM, ML-DSA, SLH-DSA) | `BoardBackend`, `kdf` | none yet (later stages use them inside the router) | none yet |

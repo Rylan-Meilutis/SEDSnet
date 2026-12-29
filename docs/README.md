@@ -20,6 +20,7 @@ Start here:
 - [Release checklist](wiki/Release-Checklist.md)
 - [Time sync](wiki/Time-Sync.md)
 - [Packet FEC](wiki/Packet-FEC.md)
+- [Post-quantum crypto back ends](wiki/Usage-PQ-Crypto.md)
 - [Rust usage](wiki/Usage-Rust.md)
 - [C/C++ usage](wiki/Usage-C-Cpp.md)
 - [Python usage](wiki/Usage-Python.md)

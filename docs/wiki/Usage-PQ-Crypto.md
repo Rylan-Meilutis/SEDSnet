@@ -1,0 +1,104 @@
+# Post-quantum crypto back ends
+
+Status: **stage 1 of the plan in `docs/design/pq-crypto-implementation-plan.md`.**
+This adds the primitives and their tests only. Nothing in the router, the wire
+format or the existing E2E cipher uses them yet, and every feature below is off
+by default: a build that enables none of them links none of this code.
+
+## Features
+
+| Cargo feature | CMake option | What it adds |
+|---|---|---|
+| `pq-symmetric` | `SEDSNET_PQ_SYMMETRIC` | SHA-256, HMAC-SHA-256, HKDF (RFC 5869), ChaCha20-Poly1305, the health-checked RNG (`sedsnet::pq::rng`) |
+| `pq-aes-gcm-soft` | (none) | Software AES-256-GCM (hosts and tests; boards use `crypto-hw-aes`) |
+| `pq-kem` | `SEDSNET_PQ_KEM` | ML-KEM-768 (FIPS 203), vendored mlkem-native |
+| `pq-dsa` | `SEDSNET_PQ_DSA` | ML-DSA-44 (FIPS 204) key generation, signing, verification, vendored mldsa-native |
+| `pq-dsa-verify` | `SEDSNET_PQ_DSA_VERIFY` | ML-DSA-44 verification only (bootloaders) |
+| `pq-dsa-reduce-ram` | (none) | mldsa-native's smaller-stack variant |
+| `pq-slh-verify` | `SEDSNET_PQ_SLH_VERIFY` | SLH-DSA-SHA2-128s (FIPS 205) verification, vendored slhdsa-c |
+| `crypto-hw-hash` | `SEDSNET_CRYPTO_HW_HASH` | SHA-256 / HMAC through the firmware's HASH peripheral callbacks |
+| `crypto-hw-aes`, `crypto-hw-cryp` | `SEDSNET_CRYPTO_HW_AES` | AES-256-GCM through the firmware's AES / SAES / CRYP callbacks |
+| `crypto-aws-lc` | (none) | Host back end on aws-lc-rs. **Opt-in, not for published builds**: see the licence note in `vendor/pq/README.md` |
+
+The CMake options also define `SEDS_ENABLE_PQ` (and `SEDS_ENABLE_CRYPTO_HW_HASH`,
+`SEDS_ENABLE_CRYPTO_HW_AES`) for the C header.
+
+## Rust
+
+```rust
+use sedsnet::pq::{AeadAlg, BoardBackend, SymmetricBackend, kdf, rng};
+
+fn trng_fill(out: &mut [u8]) -> rng::TrngStatus {
+    // Read the RNG peripheral; report its seed/clock error flags.
+    rng::TrngStatus::Ok
+}
+
+rng::register_trng(trng_fill, None);
+let backend = BoardBackend::new();
+let mut key = [0u8; 32];
+kdf::hkdf(&backend, b"salt", b"input key material", b"info", &mut key)?;
+let mut buf = *b"payload";
+let tag = backend.aead_seal(AeadAlg::ChaCha20Poly1305, &key, &[0; 12], b"aad", &mut buf)?;
+```
+
+The traits are `SymmetricBackend`, `KemBackend` and `SignatureBackend`
+(together `CryptoBackend`). `BoardBackend` works on every target; with
+`crypto-aws-lc`, `AwsLcBackend` is the host alternative. An operation the
+build does not include returns `PqError::Unsupported`.
+
+## The RNG
+
+SEDSnet never uses TRNG output directly. `rng::fill`:
+
+1. draws a 64-byte seed from the registered TRNG;
+2. discards any draw the TRNG flags (seed error, clock error, failure) or that
+   fails a repetition test on 32-bit words, calls the re-init callback and
+   tries again, at most 3 times;
+3. seeds an HMAC-DRBG (SHA-256, SP 800-90A), which produces the output and is
+   reseeded every 1,024 requests.
+
+If no good seed is obtained the request fails, the output buffer is zeroed and
+the DRBG state is wiped, so stale state is never used after a failed reseed.
+`rng::stats()` returns the counters (seed and clock errors, health failures,
+re-inits, reseeds, failed requests). Without a registered TRNG, `fill` returns
+`RngError::NoSource` (with `crypto-aws-lc`, the operating system's generator is
+used instead).
+
+The vendored C libraries take their randomness from the same DRBG; key
+generation, encapsulation and signing fail with `PqError::Rng` when it fails.
+
+## C
+
+```c
+#include "sedsnet.h"
+
+static int32_t trng_fill(uint8_t *out, size_t len, void *user) {
+    /* fill `out`; return 0 ok, 1 seed error, 2 clock error, other: failure */
+    return 0;
+}
+static int32_t trng_reinit(void *user) { /* restart the peripheral */ return 0; }
+
+seds_pq_register_trng(trng_fill, trng_reinit, NULL);
+uint8_t nonce[12];
+if (seds_pq_random(nonce, sizeof nonce) != SEDS_OK) { /* TRNG failed */ }
+```
+
+Hardware hash and AES callbacks (`seds_pq_register_hw_hash`,
+`seds_pq_register_hw_aes`, `seds_pq_clear_hw`) are declared in
+`C-Headers/sedsnet.h` with their contracts. Until a callback is registered the
+software primitive is used; once registered, a peripheral error is reported as
+an error and never silently replaced by software.
+
+Python wheels do not include these features in stage 1.
+
+## Tests and measurements
+
+- `cargo test --lib --features pq-symmetric,pq-aes-gcm-soft,pq-kem,pq-dsa,pq-slh-verify,crypto-hw-hash,crypto-hw-aes pq::`
+  runs the known-answer tests (FIPS 180-4, RFC 4231, RFC 5869, RFC 8439, the
+  GCM specification, NIST CAVP HMAC-DRBG and NIST ACVP ML-KEM / ML-DSA /
+  SLH-DSA vectors in `src/pq/vectors/`), the TRNG error paths, the hardware
+  callback dispatch and interoperability with RustCrypto `ml-kem` / `ml-dsa`
+  (and aws-lc with `crypto-aws-lc`).
+- `tools/pq-measure/` measures code size, stack and instruction counts of the
+  vendored libraries on Cortex-M4, M33 and M7 under QEMU; results are in
+  `docs/design/pq-stage1-measurements.md`.

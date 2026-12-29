@@ -17,6 +17,8 @@ ALLOWED_LARGE = {
     "telemetry_config_editor.py",
     # The public C header is the C ABI contract consumed as one file.
     "C-Headers/sedsnet.h",
+    # Vendored upstream source (vendor/pq/README.md); never edited here.
+    "vendor/pq/mldsa-native/src/sign.c",
 }
 
 

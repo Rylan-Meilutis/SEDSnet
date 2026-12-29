@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Post-quantum crypto back ends, stage 1 of
+  `docs/design/pq-crypto-implementation-plan.md` (no wire or router change;
+  every feature off by default, 0 B when unused). New module `sedsnet::pq`
+  with the `SymmetricBackend`, `KemBackend` and `SignatureBackend` traits,
+  `BoardBackend` (RustCrypto SHA-256 / HMAC / ChaCha20-Poly1305, optional
+  software AES-256-GCM, optional HASH / AES peripheral callbacks) and, opt-in,
+  `AwsLcBackend`. Features `pq-symmetric`, `pq-aes-gcm-soft`, `pq-kem`
+  (ML-KEM-768, vendored mlkem-native v2.1.0), `pq-dsa` / `pq-dsa-verify` /
+  `pq-dsa-reduce-ram` (ML-DSA-44, vendored mldsa-native v2.1.0),
+  `pq-slh-verify` (SLH-DSA-SHA2-128s, vendored slhdsa-c), `crypto-hw-hash`,
+  `crypto-hw-aes` / `crypto-hw-cryp` and `crypto-aws-lc`; matching CMake
+  options `SEDSNET_PQ_*` / `SEDSNET_CRYPTO_HW_*`.
+- Health-checked RNG (`sedsnet::pq::rng`, C `seds_pq_register_trng`,
+  `seds_pq_random`): TRNG seed and clock error flags and a repetition test
+  discard bad draws, re-init and retry at most three times, then an
+  HMAC-DRBG (SHA-256) produces the output; a failure zeroes the output and
+  wipes the DRBG.
+- Known-answer tests against NIST CAVP / ACVP vectors and the RFC vectors,
+  TRNG error-path tests and interoperability tests; `tools/pq-measure/` for
+  size, stack and instruction counts on Cortex-M4 / M33 / M7 under QEMU.
+  Usage: `docs/wiki/Usage-PQ-Crypto.md`.
+
 ## 11.0.0
 
 **Rebuild every board and the station together; the C ABI and Rust struct

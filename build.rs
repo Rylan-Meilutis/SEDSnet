@@ -199,8 +199,70 @@ fn emit_fec_cfgs() {
     }
 }
 
+/// Compiles the vendored post-quantum C libraries (vendor/pq, pinned upstream
+/// releases; licences in vendor/pq/README.md) for the enabled features only.
+/// A build without `pq-kem`, `pq-dsa`, `pq-dsa-verify` or `pq-slh-verify`
+/// compiles and links none of them.
+fn build_pq_c() {
+    let on = |feature: &str| std::env::var_os(format!("CARGO_FEATURE_{feature}")).is_some();
+    let kem = on("PQ_KEM");
+    let dsa = on("PQ_DSA");
+    let dsa_verify = on("PQ_DSA_VERIFY");
+    let slh = on("PQ_SLH_VERIFY");
+    println!("cargo:rerun-if-changed=vendor/pq");
+    if !(kem || dsa || dsa_verify || slh) {
+        return;
+    }
+    let base = || {
+        let mut build = cc::Build::new();
+        build
+            .include("vendor/pq")
+            .flag_if_supported("-std=c99")
+            .flag_if_supported("-ffunction-sections")
+            .flag_if_supported("-fdata-sections")
+            .warnings(false);
+        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none") {
+            // Boards: size first, like the firmware profile.
+            build.opt_level_str("s");
+        }
+        build
+    };
+    if kem {
+        base()
+            .define("MLK_CONFIG_FILE", "\"seds_mlkem_config.h\"")
+            .file("vendor/pq/mlkem-native/mlkem_native.c")
+            .compile("sedsnet_mlkem");
+    }
+    if dsa || dsa_verify {
+        let mut build = base();
+        build.define("MLD_CONFIG_FILE", "\"seds_mldsa_config.h\"");
+        if !dsa {
+            // Verify only (bootloaders, receivers of signed manifests).
+            build.define("MLD_CONFIG_NO_KEYPAIR_API", None);
+            build.define("MLD_CONFIG_NO_SIGN_API", None);
+        }
+        if on("PQ_DSA_REDUCE_RAM") {
+            build.define("SEDS_MLDSA_REDUCE_RAM", None);
+        }
+        build
+            .file("vendor/pq/mldsa-native/mldsa_native.c")
+            .compile("sedsnet_mldsa");
+    }
+    if slh {
+        let mut build = base();
+        for file in [
+            "slh_dsa.c", "slh_sha2.c", "slh_shake.c", "sha2_256.c", "sha2_512.c", "sha3_api.c",
+            "sha3_f1600.c",
+        ] {
+            build.file(format!("vendor/pq/slhdsa-c/{file}"));
+        }
+        build.compile("sedsnet_slhdsa");
+    }
+}
+
 fn main() {
     emit_fec_cfgs();
+    build_pq_c();
     println!("cargo:rustc-check-cfg=cfg(sedsnet_has_telemetry_config_json)");
     println!("cargo:rerun-if-changed=telemetry_config.json");
     println!("cargo:rerun-if-changed=src/schema_identity.rs");

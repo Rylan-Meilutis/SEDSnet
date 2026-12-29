@@ -2348,6 +2348,57 @@ bool seds_crypto_software_key_registered(uint32_t key_id);
 bool seds_crypto_software_available(void);
 /* True when a C provider (seal and open) is registered. */
 bool seds_crypto_provider_registered(void);
+
+/* Post-quantum crypto back-end hooks (Cargo feature `pq-symmetric`, CMake
+ * SEDSNET_PQ_SYMMETRIC and the other SEDSNET_PQ_* options; design note
+ * docs/design/pq-crypto.md). Nothing in the router uses them yet.
+ *
+ * TRNG: `fill` writes `len` bytes from the hardware RNG and returns 0 (ok),
+ * 1 (seed error flag, e.g. STM32 SECS), 2 (clock error flag, e.g. CECS) or
+ * any other value (failure). `reinit` (may be NULL) restarts the peripheral
+ * and returns 0 on success. SEDSnet never uses TRNG bytes directly: it
+ * discards a failed fill, calls `reinit`, retries up to 3 times, applies a
+ * repetition test and seeds an HMAC-DRBG (SHA-256). */
+#if defined(SEDS_ENABLE_PQ) && SEDS_ENABLE_PQ
+typedef int32_t (* SedsPqTrngFillFn)(uint8_t * out, size_t len, void * user);
+typedef int32_t (* SedsPqTrngReinitFn)(void * user);
+SedsResult seds_pq_register_trng(SedsPqTrngFillFn fill, SedsPqTrngReinitFn reinit, void * user);
+void seds_pq_clear_trng(void);
+/* DRBG output; SEDS_IO when the TRNG failed its checks (buffer zeroed),
+ * SEDS_PACKET_TOO_LARGE above 65536 bytes per call. */
+SedsResult seds_pq_random(uint8_t * out, size_t len);
+#endif
+
+/* Hardware SHA-256 (`crypto-hw-hash`, SEDSNET_CRYPTO_HW_HASH): `sha256` hashes
+ * `count` chunks into `out[32]` and returns 0 on success; `hmac` (may be NULL;
+ * HMAC is then built on `sha256`) is the peripheral's HMAC mode. */
+#if defined(SEDS_ENABLE_CRYPTO_HW_HASH) && SEDS_ENABLE_CRYPTO_HW_HASH
+typedef int32_t (* SedsPqHwSha256Fn)(const uint8_t * const * chunks, const size_t * lens,
+                                     size_t count, uint8_t * out, void * user);
+typedef int32_t (* SedsPqHwHmacSha256Fn)(const uint8_t * key, size_t key_len,
+                                         const uint8_t * const * chunks, const size_t * lens,
+                                         size_t count, uint8_t * out, void * user);
+SedsResult seds_pq_register_hw_hash(SedsPqHwSha256Fn sha256, SedsPqHwHmacSha256Fn hmac, void * user);
+#endif
+
+/* Hardware AES-256-GCM (`crypto-hw-aes`/`crypto-hw-cryp`, SEDSNET_CRYPTO_HW_AES):
+ * 32-byte key, 12-byte nonce, 16-byte tag, in place. `open` returns 0 when the
+ * tag verifies, 1 when it does not, anything else on a peripheral error. */
+#if defined(SEDS_ENABLE_CRYPTO_HW_AES) && SEDS_ENABLE_CRYPTO_HW_AES
+typedef int32_t (* SedsPqHwGcmSealFn)(const uint8_t * key, const uint8_t * nonce,
+                                      const uint8_t * aad, size_t aad_len,
+                                      uint8_t * buf, size_t len, uint8_t * tag_out, void * user);
+typedef int32_t (* SedsPqHwGcmOpenFn)(const uint8_t * key, const uint8_t * nonce,
+                                      const uint8_t * aad, size_t aad_len,
+                                      uint8_t * buf, size_t len, const uint8_t * tag, void * user);
+SedsResult seds_pq_register_hw_aes(SedsPqHwGcmSealFn seal, SedsPqHwGcmOpenFn open, void * user);
+#endif
+
+#if (defined(SEDS_ENABLE_CRYPTO_HW_HASH) && SEDS_ENABLE_CRYPTO_HW_HASH) || \
+    (defined(SEDS_ENABLE_CRYPTO_HW_AES) && SEDS_ENABLE_CRYPTO_HW_AES)
+/* Removes every hardware crypto callback (software from then on). */
+void seds_pq_clear_hw(void);
+#endif
 /* True when any source can seal: C provider, Rust/Python provider, or a software key. */
 bool seds_crypto_available(void);
 SedsResult seds_crypto_issue_managed_credential(const uint8_t * root_key,

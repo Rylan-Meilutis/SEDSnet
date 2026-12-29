@@ -101,6 +101,8 @@ mod macros;
 pub mod memory_admission;
 mod message_meta;
 pub mod packet;
+#[cfg(feature = "pq-symmetric")]
+pub mod pq;
 mod payload_codec;
 mod peer_record;
 mod shared_bytes;

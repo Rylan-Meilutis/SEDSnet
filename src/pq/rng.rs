@@ -1,0 +1,393 @@
+//! Health-checked random numbers (design section 4.3).
+//!
+//! Output comes from an HMAC-DRBG (SHA-256, NIST SP 800-90A section 10.1.2)
+//! seeded from the hardware TRNG that the firmware registers. The TRNG is
+//! never used directly:
+//! - The firmware's fill callback reports the peripheral's seed and clock
+//!   error flags (`SECS`/`CECS` on STM32) as [`TrngStatus`]. On an error the
+//!   bytes are discarded, the optional re-initialise callback runs, and the
+//!   request is retried, up to [`MAX_ATTEMPTS`] times.
+//! - Every seed passes a continuous repetition test: two equal consecutive
+//!   32-bit words (a stuck or repeating source) count as a failure and are
+//!   handled like an error flag.
+//! - When no attempt succeeds the DRBG stays (or becomes) unseeded and every
+//!   request fails with [`RngError`] until a later seed succeeds. Nothing is
+//!   ever generated from an unseeded or failed state; key generation fails
+//!   instead.
+//!
+//! The DRBG reseeds at first use and after every [`RESEED_INTERVAL`]
+//! requests. Hosts built with `crypto-aws-lc` use the operating system's
+//! generator through aws-lc when no TRNG is registered.
+
+use crate::lock::RouterMutex;
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
+use zeroize::Zeroize;
+
+/// Attempts per seed before the request fails.
+pub const MAX_ATTEMPTS: u32 = 3;
+/// Requests between reseeds.
+pub const RESEED_INTERVAL: u32 = 1024;
+/// TRNG bytes per (re)seed: 256 bits of entropy input plus a 128-bit nonce,
+/// with margin.
+const SEED_BYTES: usize = 64;
+/// Largest single request (SP 800-90A limit for HMAC-DRBG is 2^19 bits).
+const MAX_REQUEST: usize = 65_536;
+
+/// What the firmware's TRNG callback reports for one fill.
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrngStatus {
+    /// The bytes are good.
+    Ok = 0,
+    /// Seed error flag (for example STM32 `SECS`).
+    SeedError = 1,
+    /// Clock error flag (for example STM32 `CECS`).
+    ClockError = 2,
+    /// Any other failure (timeout, peripheral not ready).
+    Failed = 3,
+}
+
+/// Why no random bytes were produced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RngError {
+    /// No TRNG is registered (and no operating-system source is built in).
+    NoSource,
+    /// Every attempt reported an error flag or failure.
+    SourceFailed,
+    /// Every attempt failed the continuous repetition test.
+    HealthTest,
+    /// The request is larger than one DRBG call allows.
+    TooLarge,
+}
+
+/// Counters for diagnostics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RngStats {
+    pub seed_errors: u32,
+    pub clock_errors: u32,
+    pub other_failures: u32,
+    pub health_failures: u32,
+    pub reinits: u32,
+    pub reseeds: u32,
+    pub failed_requests: u32,
+}
+
+/// Rust TRNG fill callback.
+pub type TrngFill = fn(&mut [u8]) -> TrngStatus;
+/// Rust TRNG re-initialise callback; `true` when the peripheral restarted.
+pub type TrngReinit = fn() -> bool;
+/// C TRNG fill callback: returns a [`TrngStatus`] value.
+pub type CTrngFill = unsafe extern "C" fn(out: *mut u8, len: usize, user: *mut core::ffi::c_void) -> i32;
+/// C TRNG re-initialise callback: returns 0 when the peripheral restarted.
+pub type CTrngReinit = unsafe extern "C" fn(user: *mut core::ffi::c_void) -> i32;
+
+#[derive(Clone, Copy)]
+enum Source {
+    None,
+    Rust(TrngFill, Option<TrngReinit>),
+    C(CTrngFill, Option<CTrngReinit>, *mut core::ffi::c_void),
+}
+
+// SAFETY: the C user pointer is the firmware's; it is only passed back to its
+// own callbacks, under the module lock.
+unsafe impl Send for Source {}
+
+impl Source {
+    fn fill(&self, out: &mut [u8]) -> Option<TrngStatus> {
+        match *self {
+            Source::None => None,
+            Source::Rust(fill, _) => Some(fill(out)),
+            Source::C(fill, _, user) => {
+                // SAFETY: registered by the firmware with this contract.
+                let raw = unsafe { fill(out.as_mut_ptr(), out.len(), user) };
+                Some(match raw {
+                    0 => TrngStatus::Ok,
+                    1 => TrngStatus::SeedError,
+                    2 => TrngStatus::ClockError,
+                    _ => TrngStatus::Failed,
+                })
+            }
+        }
+    }
+
+    fn reinit(&self) -> bool {
+        match *self {
+            Source::Rust(_, Some(reinit)) => reinit(),
+            // SAFETY: registered by the firmware with this contract.
+            Source::C(_, Some(reinit), user) => unsafe { reinit(user) == 0 },
+            _ => false,
+        }
+    }
+}
+
+struct Drbg {
+    k: [u8; 32],
+    v: [u8; 32],
+    seeded: bool,
+    since_reseed: u32,
+}
+
+impl Drbg {
+    const fn new() -> Self {
+        Self {
+            k: [0; 32],
+            v: [0; 32],
+            seeded: false,
+            since_reseed: 0,
+        }
+    }
+
+    fn hmac(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("32-byte key");
+        for part in parts {
+            mac.update(part);
+        }
+        mac.finalize().into_bytes().into()
+    }
+
+    /// HMAC_DRBG_Update.
+    fn update(&mut self, provided: &[&[u8]]) {
+        let nonempty = provided.iter().any(|p| !p.is_empty());
+        let mut parts: [&[u8]; 6] = [&[]; 6];
+        parts[0] = &self.v;
+        parts[1] = &[0x00];
+        for (slot, part) in parts[2..].iter_mut().zip(provided) {
+            *slot = part;
+        }
+        let k = Self::hmac(&self.k, &parts[..2 + provided.len().min(4)]);
+        self.k = k;
+        self.v = Self::hmac(&self.k, &[&self.v]);
+        if nonempty {
+            let mut parts: [&[u8]; 6] = [&[]; 6];
+            parts[0] = &self.v;
+            parts[1] = &[0x01];
+            for (slot, part) in parts[2..].iter_mut().zip(provided) {
+                *slot = part;
+            }
+            let k = Self::hmac(&self.k, &parts[..2 + provided.len().min(4)]);
+            self.k = k;
+            self.v = Self::hmac(&self.k, &[&self.v]);
+        }
+    }
+
+    /// HMAC_DRBG_Instantiate (entropy || nonce already concatenated).
+    fn instantiate(&mut self, seed: &[u8], personalization: &[u8]) {
+        self.k = [0x00; 32];
+        self.v = [0x01; 32];
+        self.update(&[seed, personalization]);
+        self.seeded = true;
+        self.since_reseed = 0;
+    }
+
+    /// HMAC_DRBG_Reseed.
+    fn reseed(&mut self, entropy: &[u8], additional: &[u8]) {
+        self.update(&[entropy, additional]);
+        self.seeded = true;
+        self.since_reseed = 0;
+    }
+
+    /// HMAC_DRBG_Generate.
+    fn generate(&mut self, out: &mut [u8], additional: &[u8]) {
+        if !additional.is_empty() {
+            self.update(&[additional]);
+        }
+        for chunk in out.chunks_mut(32) {
+            self.v = Self::hmac(&self.k, &[&self.v]);
+            chunk.copy_from_slice(&self.v[..chunk.len()]);
+        }
+        self.update(&[additional]);
+        self.since_reseed += 1;
+    }
+
+    fn wipe(&mut self) {
+        self.k.zeroize();
+        self.v.zeroize();
+        self.seeded = false;
+    }
+}
+
+struct State {
+    source: Source,
+    drbg: Drbg,
+    stats: RngStats,
+}
+
+static STATE: RouterMutex<State> = RouterMutex::constant(State {
+    source: Source::None,
+    drbg: Drbg::new(),
+    stats: RngStats {
+        seed_errors: 0,
+        clock_errors: 0,
+        other_failures: 0,
+        health_failures: 0,
+        reinits: 0,
+        reseeds: 0,
+        failed_requests: 0,
+    },
+});
+
+/// Registers the firmware's TRNG (Rust). Replaces any earlier source and
+/// forces a reseed before the next output.
+pub fn register_trng(fill: TrngFill, reinit: Option<TrngReinit>) {
+    let mut st = STATE.lock();
+    st.source = Source::Rust(fill, reinit);
+    st.drbg.wipe();
+}
+
+/// Registers the firmware's TRNG (C callbacks; see `seds_pq_register_trng`).
+///
+/// # Safety
+/// The callbacks must be callable from any context SEDSnet runs in and must
+/// write at most `len` bytes; `user` is passed back unchanged.
+pub unsafe fn register_c_trng(
+    fill: CTrngFill,
+    reinit: Option<CTrngReinit>,
+    user: *mut core::ffi::c_void,
+) {
+    let mut st = STATE.lock();
+    st.source = Source::C(fill, reinit, user);
+    st.drbg.wipe();
+}
+
+/// Removes the TRNG and wipes the DRBG.
+pub fn clear_trng() {
+    let mut st = STATE.lock();
+    st.source = Source::None;
+    st.drbg.wipe();
+}
+
+/// Diagnostic counters.
+pub fn stats() -> RngStats {
+    STATE.lock().stats
+}
+
+/// Continuous repetition test over 32-bit words.
+fn passes_repetition_test(bytes: &[u8]) -> bool {
+    let (words, _) = bytes.as_chunks::<4>();
+    !words.windows(2).any(|pair| pair[0] == pair[1])
+}
+
+/// Draws one health-checked seed into `seed`.
+fn draw_seed(st: &mut State, seed: &mut [u8; SEED_BYTES]) -> Result<(), RngError> {
+    let mut last = RngError::SourceFailed;
+    for attempt in 0..MAX_ATTEMPTS {
+        if attempt > 0 && st.source.reinit() {
+            st.stats.reinits += 1;
+        }
+        let Some(status) = st.source.fill(seed) else {
+            return Err(RngError::NoSource);
+        };
+        match status {
+            TrngStatus::Ok if passes_repetition_test(seed) => return Ok(()),
+            TrngStatus::Ok => {
+                st.stats.health_failures += 1;
+                last = RngError::HealthTest;
+            }
+            TrngStatus::SeedError => {
+                st.stats.seed_errors += 1;
+                last = RngError::SourceFailed;
+            }
+            TrngStatus::ClockError => {
+                st.stats.clock_errors += 1;
+                last = RngError::SourceFailed;
+            }
+            TrngStatus::Failed => {
+                st.stats.other_failures += 1;
+                last = RngError::SourceFailed;
+            }
+        }
+        // Discard whatever the failed attempt wrote.
+        seed.zeroize();
+    }
+    Err(last)
+}
+
+fn reseed_locked(st: &mut State) -> Result<(), RngError> {
+    let mut seed = [0u8; SEED_BYTES];
+    let result = draw_seed(st, &mut seed);
+    match result {
+        Ok(()) => {
+            if st.drbg.seeded {
+                st.drbg.reseed(&seed, b"");
+            } else {
+                st.drbg.instantiate(&seed, b"SEDSnet pq rng");
+            }
+            st.stats.reseeds += 1;
+        }
+        Err(_) => st.drbg.wipe(),
+    }
+    seed.zeroize();
+    result
+}
+
+/// Forces a reseed from the TRNG now.
+pub fn reseed() -> Result<(), RngError> {
+    let mut st = STATE.lock();
+    reseed_locked(&mut st)
+}
+
+/// Fills `out` with DRBG output, reseeding first when due.
+pub fn fill(out: &mut [u8]) -> Result<(), RngError> {
+    if out.len() > MAX_REQUEST {
+        return Err(RngError::TooLarge);
+    }
+    let mut st = STATE.lock();
+    #[cfg(feature = "crypto-aws-lc")]
+    if matches!(st.source, Source::None) {
+        drop(st);
+        return aws_lc_rs::rand::fill(out).map_err(|_| RngError::SourceFailed);
+    }
+    if (!st.drbg.seeded || st.drbg.since_reseed >= RESEED_INTERVAL)
+        && let Err(error) = reseed_locked(&mut st)
+    {
+        st.stats.failed_requests += 1;
+        out.zeroize();
+        return Err(error);
+    }
+    st.drbg.generate(out, b"");
+    Ok(())
+}
+
+/// The randomness hook of the vendored C libraries.
+#[cfg(any(feature = "pq-kem", feature = "pq-dsa", feature = "pq-dsa-verify"))]
+#[unsafe(no_mangle)]
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // C ABI hook; the C libraries pass valid buffers
+pub extern "C" fn seds_pq_randombytes(out: *mut u8, len: usize) -> i32 {
+    if out.is_null() && len != 0 {
+        return -1;
+    }
+    if len == 0 {
+        return 0;
+    }
+    // SAFETY: the C libraries pass a writable buffer of `len` bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(out, len) };
+    match fill(out) {
+        Ok(()) => 0,
+        Err(_) => -1,
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+pub(crate) mod testing {
+    //! Direct access to the DRBG construction for the CAVP vectors.
+    pub fn drbg_kat(
+        entropy: &[u8],
+        nonce: &[u8],
+        personalization: &[u8],
+        reseed_entropy: Option<&[u8]>,
+        out: &mut [u8],
+    ) {
+        let mut drbg = super::Drbg::new();
+        let mut seed = [0u8; 128];
+        seed[..entropy.len()].copy_from_slice(entropy);
+        seed[entropy.len()..entropy.len() + nonce.len()].copy_from_slice(nonce);
+        drbg.instantiate(&seed[..entropy.len() + nonce.len()], personalization);
+        if let Some(entropy) = reseed_entropy {
+            drbg.reseed(entropy, b"");
+        }
+        let mut scratch = [0u8; 256];
+        drbg.generate(&mut scratch[..out.len()], b"");
+        drbg.generate(out, b"");
+    }
+}

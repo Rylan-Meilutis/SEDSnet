@@ -141,6 +141,12 @@ C_ONLY = {
     "seds_router_rx_packed_packet_to_queue_from_side_isr": "interrupt-context enqueue; Python has no ISRs (use receive_packed_queue_from_side)",
     "seds_fec_encoder_free": "Python objects are garbage collected",
     "seds_fec_decoder_free": "Python objects are garbage collected",
+    "seds_pq_register_trng": "firmware hardware TRNG hook (function pointers); not built into Python wheels",
+    "seds_pq_clear_trng": "firmware hardware TRNG hook; not built into Python wheels",
+    "seds_pq_random": "post-quantum back end is not built into Python wheels in stage 1",
+    "seds_pq_register_hw_hash": "firmware HASH peripheral hook (function pointers)",
+    "seds_pq_register_hw_aes": "firmware AES/CRYP peripheral hook (function pointers)",
+    "seds_pq_clear_hw": "firmware peripheral hooks",
 }
 
 # Present in Python only when the extension is built with the named feature.
