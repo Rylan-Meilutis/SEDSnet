@@ -803,3 +803,139 @@ fn a_tampered_copy_of_a_sealed_frame_arriving_first_does_not_mark_it_seen() {
         assert_eq!(hits.lock().unwrap().len(), 1, "{mode:?}: copy redelivered");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Plaintext where a sealed frame is due.
+// ---------------------------------------------------------------------------
+
+fn required_type() -> (DataType, DataEndpoint) {
+    let (_, ep) = sealed_type(ReliableMode::None);
+    let ty = DataType(3_924);
+    if DataType::try_named("E2E_HOP_REQUIRED").is_none() {
+        register_data_type_id_with_description_and_e2e_encryption(
+            ty,
+            "E2E_HOP_REQUIRED",
+            "sealed-only test stream",
+            MessageElement::Static(4, MessageDataType::UInt8, MessageClass::Data),
+            &[ep],
+            ReliableMode::None,
+            10,
+            E2eEncryptionPolicy::RequireOn,
+        )
+        .unwrap();
+    }
+    (ty, ep)
+}
+
+/// A plaintext frame of `ty` from `sender` with a fresh origin.
+fn plaintext(ty: DataType, ep: DataEndpoint, sender: &str, seq: u16, v: u8) -> Vec<u8> {
+    let mut pkt = Packet::new(
+        ty,
+        &[ep],
+        sender,
+        1_000 + u64::from(seq),
+        Arc::from([v, 0, 0, 0]),
+    )
+    .unwrap();
+    pkt.set_reliable_origin(Some(wire_format::ReliableOrigin { epoch: 77, seq }));
+    wire_format::pack_routed_packet(&pkt, None, None, &[], None)
+        .unwrap()
+        .to_vec()
+}
+
+#[test]
+fn plaintext_of_a_sealed_only_type_is_never_consumed() {
+    let _guard = recorder_guard();
+    let (ty, ep) = required_type();
+    let hits: Hits = Arc::new(Mutex::new(Vec::new()));
+    for mode in [
+        RouterE2eEncryptionMode::RequiredOnly,
+        RouterE2eEncryptionMode::Preferred,
+        RouterE2eEncryptionMode::ForceAll,
+    ] {
+        let end = Router::new_with_clock(
+            endpoint_cfg("E2E_REQ_END", ep, &hits).with_e2e_encryption(mode),
+            Box::new(|| 0),
+        );
+        let side = end.add_side_packed_with_options("in", |_| Ok(()), RouterSideOptions::default());
+        let frame = plaintext(ty, ep, "E2E_REQ_FORGER", 1, 9);
+        let result = end
+            .rx_packed_from_side(&frame, side)
+            .and_then(|()| end.process_all_queues());
+        assert!(result.is_err(), "{mode:?}: plaintext accepted");
+        assert!(
+            hits.lock().unwrap().is_empty(),
+            "{mode:?}: plaintext delivered"
+        );
+    }
+}
+
+#[test]
+fn plaintext_from_a_source_that_sealed_before_is_a_refused_downgrade() {
+    let _guard = recorder_guard();
+    let (ty, ep) = sealed_type(ReliableMode::None);
+    let hits: Hits = Arc::new(Mutex::new(Vec::new()));
+    let end = Router::new_with_clock(endpoint_cfg("E2E_DG_END", ep, &hits), Box::new(|| 0));
+    let side = end.add_side_packed_with_options("in", |_| Ok(()), RouterSideOptions::default());
+    let rx = |frame: &[u8]| {
+        end.rx_packed_from_side(frame, side)
+            .and_then(|()| end.process_all_queues())
+    };
+    let wire = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let tap = wire.clone();
+    let sealer = Router::new_with_clock(origin_cfg("E2E_DG_SEALER"), Box::new(|| 0));
+    sealer.add_side_packed_with_options(
+        "out",
+        move |b: &[u8]| {
+            tap.lock().unwrap().push(b.to_vec());
+            Ok(())
+        },
+        RouterSideOptions::default(),
+    );
+    sealer.log(ty, &[1u8, 0, 0, 0]).unwrap();
+    let sealed = wire
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|f| wire_format::peek_routing_frame_info(f).is_ok_and(|i| i.envelope.ty == ty))
+        .unwrap()
+        .clone();
+    assert!(wire_format::frame_is_sealed(&sealed));
+    // A source never seen sealing may send plaintext (the type prefers
+    // sealing, it does not require it).
+    rx(&plaintext(ty, ep, "E2E_DG_PLAIN", 1, 2)).unwrap();
+    // An unopenable sealed frame claiming the sealer proves nothing: its
+    // plaintext is still taken.
+    let mut forged = sealed.clone();
+    let n = forged.len() - 4;
+    forged[n - 1] ^= 0x40;
+    let crc = crc32fast::hash(&forged[..n]);
+    forged[n..].copy_from_slice(&crc.to_le_bytes());
+    assert!(rx(&forged).is_err());
+    rx(&plaintext(ty, ep, "E2E_DG_SEALER", 40, 3)).unwrap();
+    // The sealer's frame opens; plaintext claiming the sealer is refused.
+    rx(&sealed).unwrap();
+    assert!(rx(&plaintext(ty, ep, "E2E_DG_SEALER", 50, 4)).is_err());
+    assert_eq!(
+        hits.lock()
+            .unwrap()
+            .iter()
+            .map(|p| p[0])
+            .collect::<Vec<_>>(),
+        [2, 3, 1]
+    );
+    // A router that takes such plaintext runs RequiredOnly.
+    let lax_hits: Hits = Arc::new(Mutex::new(Vec::new()));
+    let lax = Router::new_with_clock(
+        endpoint_cfg("E2E_DG_LAX", ep, &lax_hits)
+            .with_e2e_encryption(RouterE2eEncryptionMode::RequiredOnly),
+        Box::new(|| 0),
+    );
+    let lax_side = lax.add_side_packed_with_options("in", |_| Ok(()), RouterSideOptions::default());
+    lax.rx_packed_from_side(&sealed, lax_side).unwrap();
+    lax.rx_packed_from_side(&plaintext(ty, ep, "E2E_DG_SEALER", 51, 5), lax_side)
+        .unwrap();
+    lax.process_all_queues().unwrap();
+    assert_eq!(lax_hits.lock().unwrap().len(), 2);
+}

@@ -87,6 +87,9 @@ struct ReplayPeer {
     epoch: u16,
     prev_epoch: u16,
     hwm: u16,
+    /// A sealed frame of this source has opened here (kept across its
+    /// restarts): its plaintext of a preferred-sealed type is refused.
+    sealed_seen: bool,
     last_ms: u64,
     /// Newest timestamp of a frame accepted in this epoch.
     max_ts: u64,
@@ -125,6 +128,7 @@ impl ReplayPeer {
             epoch: origin.epoch,
             prev_epoch,
             hwm: origin.seq,
+            sealed_seen: false,
             last_ms: now_ms,
             max_ts: ts,
             old_run_ts: 0,
@@ -166,8 +170,10 @@ impl ReplayPeer {
         prev.hwm = self.hwm;
         prev.bits = self.bits;
         let prev_epoch = self.epoch;
+        let sealed_seen = self.sealed_seen;
         *self = ReplayPeer::start(self.source, origin, ts, prev_epoch, now_ms);
         self.prev = Some(prev);
+        self.sealed_seen = sealed_seen;
     }
 }
 
@@ -356,8 +362,10 @@ impl ReplayTable {
                 // copy: it restarted with the same epoch.
                 let old_run_ts = peer.max_ts;
                 let prev = peer.prev.take();
+                let sealed_seen = peer.sealed_seen;
                 *peer = ReplayPeer::start(source, origin, ts, peer.prev_epoch, now_ms);
                 peer.prev = prev;
+                peer.sealed_seen = sealed_seen;
                 peer.old_run_ts = old_run_ts;
                 self.stats.restarts += 1;
                 self.stats.epoch_reuses += 1;
@@ -419,6 +427,21 @@ impl ReplayTable {
                     && (seq.wrapping_sub(p.hwm) as i16) <= 0
                     && usize::from(block(p.hwm).wrapping_sub(block(seq)) & 0x3FF) < WORDS
             })
+    }
+
+    /// Note that a sealed frame from `source` opened here.
+    pub(super) fn note_sealed(&mut self, source: u32) {
+        if let Some(peer) = self.peers.iter_mut().find(|p| p.source == source) {
+            peer.sealed_seen = true;
+        }
+    }
+
+    /// Whether a sealed frame from `source` has opened here (while it has a
+    /// window).
+    pub(super) fn sealed_seen(&self, source: u32) -> bool {
+        self.peers
+            .iter()
+            .any(|p| p.source == source && p.sealed_seen)
     }
 
     /// Un-mark a frame whose local handling failed, so its re-send is

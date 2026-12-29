@@ -418,6 +418,15 @@ impl Router {
                 }
 
                 self.note_heard_address(env.source_address, item.src);
+                let sealed = wire_format::frame_is_sealed(bytes.as_ref());
+                if !sealed
+                    && self.plaintext_refused(env.ty, env.source_address)
+                    && env.endpoints.iter().copied().any(|ep| {
+                        self.endpoint_has_packet_handler(ep) || self.endpoint_has_packed_handler(ep)
+                    })
+                {
+                    return Err(TelemetryError::PermissionDenied);
+                }
                 let any_packet_needed = env
                     .endpoints
                     .iter()
@@ -497,6 +506,11 @@ impl Router {
                 if let Some(guard) = admission {
                     guard.begin_commit(local_delivery_error.is_none())?;
                 }
+                // Opened, so authenticated: plaintext from this source is a
+                // downgrade from now on (see `plaintext_refused`).
+                if sealed && pkt_opt.is_some() {
+                    self.state.lock().rx_replay.note_sealed(env.source_address);
+                }
 
                 if item.src.is_some()
                     && had_local_delivery
@@ -533,9 +547,7 @@ impl Router {
                 if has_remote {
                     // A sealed frame travels on as its origin sealed it.
                     let relay_item = match pkt_opt {
-                        Some(ref p) if !wire_format::frame_is_sealed(bytes.as_ref()) => {
-                            RouterItem::Packet(p.clone())
-                        }
+                        Some(ref p) if !sealed => RouterItem::Packet(p.clone()),
                         _ => RouterItem::Packed(bytes.clone()),
                     };
                     self.relay_send(relay_item, item.src, called_from_queue)?;

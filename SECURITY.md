@@ -19,9 +19,15 @@ preferred, or required. Routers can run in `Disabled`,
 rejected when cryptography support is unavailable instead of silently falling
 back to plaintext.
 
-Encrypted payloads authenticate selected visible routing/header bytes as
-associated data, so payload or authenticated-header tampering fails during
-unpack/open. Cryptography providers can be registered from C, Rust, OS crypto
+Encrypted payloads authenticate the frame header as associated data (all of
+it but the hop-by-hop reliable header that relays rewrite), so payload or
+header tampering fails during unpack/open. Frames are sealed once, by their
+origin, with a nonce that never repeats; relays forward them unchanged. A
+receiver never consumes plaintext of a type that requires sealing, nor (in
+`Preferred` mode) plaintext of a preferred-sealed type from a source it has
+opened sealed frames from. Duplicate suppression is undone for a frame that
+fails to open, and never drops a frame on the strength of window state an
+unauthenticated frame can move. Cryptography providers can be registered from C, Rust, OS crypto
 wrappers, hardware crypto, secure elements, or a software fallback key for host
 and test deployments.
 

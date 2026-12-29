@@ -1,42 +1,48 @@
-//! One injected frame must not silence a source. The anti-replay window is
-//! judged before any authentication (and plaintext links have none), so a
-//! frame carrying a victim's source address and a forged origin (a new boot
-//! epoch, a sequence far ahead) moves the victim's window. The victim's
-//! genuine frames that follow, an urgent reliable command among them, are
-//! still delivered exactly once, and a genuine restart is still heard at its
-//! first frame.
+//! One injected frame must not silence a source, plaintext or sealed. The
+//! anti-replay window is judged before any authentication (a sealed frame
+//! before it is opened), so a frame carrying a victim's source address and a
+//! forged origin (a new boot epoch, a sequence far ahead; plaintext, which
+//! needs no key, or a sealed frame that will not open) moves the victim's
+//! window. The victim's genuine frames that follow, an urgent reliable
+//! command among them, are still delivered exactly once, and a genuine
+//! restart is still heard at its first frame.
 
 use crate::config::{DataEndpoint, DataType};
+use crate::router::RouterE2eEncryptionMode;
 use crate::router::{EndpointHandler, Router, RouterConfig, RouterSideOptions};
+use crate::tests::e2e_transit_crypto::{ORIGIN_KEY, recorder_guard};
 use crate::wire_format::{ReliableOrigin, with_reliable_origin};
-use crate::{MessageClass, MessageDataType, MessageElement, ReliableMode};
+use crate::{E2eEncryptionPolicy, MessageClass, MessageDataType, MessageElement, ReliableMode};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// An urgent reliable command (Unordered, like a typical abort) and a
-/// best-effort liveness stream, both to one endpoint.
+/// best-effort liveness stream, both to one endpoint, sealed by routers in
+/// `Preferred` mode and plaintext from routers with E2E disabled.
 fn schema() -> (DataType, DataType, DataEndpoint) {
     static IDS: OnceLock<(DataType, DataType, DataEndpoint)> = OnceLock::new();
     *IDS.get_or_init(|| {
         crate::tests::ensure_common_test_schema();
         let ep = crate::config::register_endpoint("FORGE_EP", false).unwrap();
         let element = MessageElement::Static(1, MessageDataType::UInt32, MessageClass::Data);
-        let urgent = crate::config::register_data_type_with_description(
+        let urgent = crate::config::register_data_type_with_description_and_e2e_encryption(
             "FORGE_URGENT_COMMAND",
             "forged-origin test: urgent reliable command",
             element,
             &[ep],
             ReliableMode::Unordered,
             0,
+            E2eEncryptionPolicy::PreferOn,
         )
         .unwrap();
-        let liveness = crate::config::register_data_type_with_description(
+        let liveness = crate::config::register_data_type_with_description_and_e2e_encryption(
             "FORGE_LIVENESS",
             "forged-origin test: best-effort liveness",
             element,
             &[ep],
             ReliableMode::None,
             50,
+            E2eEncryptionPolicy::PreferOn,
         )
         .unwrap();
         (urgent, liveness, ep)
@@ -53,6 +59,16 @@ fn side_opts() -> RouterSideOptions {
 
 type Wire = Arc<Mutex<Vec<Vec<u8>>>>;
 
+/// E2E for a router of a sealed (`true`) or plaintext network.
+fn e2e(cfg: RouterConfig, sealed: bool) -> RouterConfig {
+    if sealed {
+        cfg.with_e2e_encryption(RouterE2eEncryptionMode::Preferred)
+            .with_e2e_key_id(ORIGIN_KEY)
+    } else {
+        cfg.with_e2e_encryption(RouterE2eEncryptionMode::Disabled)
+    }
+}
+
 fn clocked(cfg: RouterConfig, now: &Arc<AtomicU64>) -> Router {
     let now = now.clone();
     Router::new_with_clock(cfg, Box::new(move || now.load(Ordering::SeqCst)))
@@ -64,8 +80,8 @@ struct Source {
 }
 
 impl Source {
-    fn new(name: &str, now: &Arc<AtomicU64>) -> Self {
-        let router = clocked(RouterConfig::default().with_sender(name), now);
+    fn new(name: &str, now: &Arc<AtomicU64>, sealed: bool) -> Self {
+        let router = clocked(e2e(RouterConfig::default().with_sender(name), sealed), now);
         let wire: Wire = Arc::new(Mutex::new(Vec::new()));
         let out = wire.clone();
         router.add_side_packed_with_options(
@@ -103,28 +119,35 @@ struct Sink {
 }
 
 impl Sink {
-    fn new(name: &str, now: &Arc<AtomicU64>) -> Self {
+    fn new(name: &str, now: &Arc<AtomicU64>, sealed: bool) -> Self {
         let (_, _, ep) = schema();
         let hits = Arc::new(Mutex::new(Vec::new()));
         let seen = hits.clone();
         let router = clocked(
-            RouterConfig::new(vec![EndpointHandler::new_packet_handler(ep, move |pkt| {
-                seen.lock().unwrap().push((
-                    pkt.data_type(),
-                    u32::from_le_bytes(pkt.payload()[..4].try_into().unwrap()),
-                ));
-                Ok(())
-            })])
-            .with_sender(name),
+            e2e(
+                RouterConfig::new(vec![EndpointHandler::new_packet_handler(ep, move |pkt| {
+                    seen.lock().unwrap().push((
+                        pkt.data_type(),
+                        u32::from_le_bytes(pkt.payload()[..4].try_into().unwrap()),
+                    ));
+                    Ok(())
+                })])
+                .with_sender(name),
+                sealed,
+            ),
             now,
         );
         let side = router.add_side_packed_with_options("radio", |_| Ok(()), side_opts());
         Self { router, side, hits }
     }
 
+    /// Receive `frame`; a frame the router refuses (one that does not
+    /// open, or plaintext where sealing is due) is simply not delivered.
     fn rx(&self, frame: &[u8]) {
-        self.router.rx_packed_from_side(frame, self.side).unwrap();
-        self.router.process_all_queues().unwrap();
+        let _ = self
+            .router
+            .rx_packed_from_side(frame, self.side)
+            .and_then(|()| self.router.process_all_queues());
     }
 
     fn delivered(&self, ty: DataType, value: u32) -> usize {
@@ -158,22 +181,55 @@ fn other_epoch(epoch: u16, n: u16) -> u16 {
     if forged == 0 { 1 } else { forged }
 }
 
-/// The victim streams, the attacker injects `forged` frames, the victim's
-/// genuine traffic (liveness and an urgent command) must still arrive once.
-fn assert_victim_still_heard(name: &str, forged: impl Fn(&[u8]) -> Vec<Vec<u8>>) {
+/// What the attacker heard: one of the victim's sealed frames and a
+/// plaintext frame under the victim's name (anyone can build one).
+struct Heard {
+    sealed: Vec<u8>,
+    plain: Vec<u8>,
+}
+
+/// Both kinds of forgery of `origin`: plaintext, and a sealed frame
+/// re-stamped (it will not open).
+fn forge_both(heard: &Heard, origin: ReliableOrigin) -> Vec<Vec<u8>> {
+    vec![forge(&heard.plain, origin), forge(&heard.sealed, origin)]
+}
+
+/// A victim (sealed, then plaintext) streams, the attacker injects
+/// `forged` frames, the victim's genuine traffic (liveness and an urgent
+/// command) must still arrive once.
+fn assert_victim_still_heard(name: &str, forged: impl Fn(&Heard) -> Vec<Vec<u8>>) {
+    for sealed in [true, false] {
+        victim_still_heard(&format!("{name}_{sealed}"), sealed, &forged);
+    }
+}
+
+fn victim_still_heard(name: &str, sealed: bool, forged: &impl Fn(&Heard) -> Vec<Vec<u8>>) {
+    let _guard = recorder_guard();
     let (urgent, liveness, _) = schema();
     let now = Arc::new(AtomicU64::new(1_000));
-    let victim = Source::new(&format!("FORGE_SRC_{name}"), &now);
-    let sink = Sink::new(&format!("FORGE_SINK_{name}"), &now);
-    let mut heard = Vec::new();
+    let victim = Source::new(&format!("FORGE_SRC_{name}"), &now, sealed);
+    let impostor = Source::new(&format!("FORGE_SRC_{name}"), &now, false);
+    let sink = Sink::new(&format!("FORGE_SINK_{name}"), &now, sealed);
+    let mut last = Vec::new();
     for v in 1..=40 {
-        let frame = victim.send(liveness, v);
-        sink.rx(&frame);
-        heard.push(frame);
+        last = victim.send(liveness, v);
+        assert_eq!(crate::wire_format::frame_is_sealed(&last), sealed);
+        sink.rx(&last);
         now.fetch_add(10, Ordering::SeqCst);
     }
-    for frame in forged(&heard[heard.len() - 1]) {
+    let heard = Heard {
+        sealed: last,
+        plain: impostor.send(liveness, 999),
+    };
+    for frame in forged(&heard) {
         sink.rx(&frame);
+    }
+    if sealed {
+        assert_eq!(
+            sink.delivered(liveness, 999),
+            0,
+            "{name}: forgery delivered"
+        );
     }
     now.fetch_add(10, Ordering::SeqCst);
     let command = victim.send(urgent, 7);
@@ -200,24 +256,24 @@ fn assert_victim_still_heard(name: &str, forged: impl Fn(&[u8]) -> Vec<Vec<u8>>)
 #[test]
 fn a_forged_new_boot_epoch_does_not_silence_the_source() {
     assert_victim_still_heard("EPOCH", |seen| {
-        let o = origin_of(seen);
-        vec![forge(
+        let o = origin_of(&seen.sealed);
+        forge_both(
             seen,
             ReliableOrigin {
                 epoch: other_epoch(o.epoch, 0),
                 seq: 1,
             },
-        )]
+        )
     });
 }
 
 #[test]
 fn forged_epochs_in_turn_do_not_silence_the_source() {
     assert_victim_still_heard("EPOCHS", |seen| {
-        let o = origin_of(seen);
+        let o = origin_of(&seen.sealed);
         (0..3)
-            .map(|n| {
-                forge(
+            .flat_map(|n| {
+                forge_both(
                     seen,
                     ReliableOrigin {
                         epoch: other_epoch(o.epoch, n),
@@ -232,30 +288,31 @@ fn forged_epochs_in_turn_do_not_silence_the_source() {
 #[test]
 fn a_forged_sequence_far_ahead_does_not_silence_the_source() {
     assert_victim_still_heard("AHEAD", |seen| {
-        let o = origin_of(seen);
-        vec![forge(
+        let o = origin_of(&seen.sealed);
+        forge_both(
             seen,
             ReliableOrigin {
                 epoch: o.epoch,
                 seq: o.seq.wrapping_add(30_000),
             },
-        )]
+        )
     });
 }
 
 #[test]
 fn a_genuine_restart_is_still_heard_at_its_first_frame() {
+    let _guard = recorder_guard();
     let (urgent, liveness, _) = schema();
     let now = Arc::new(AtomicU64::new(1_000));
-    let sink = Sink::new("FORGE_SINK_REBOOT", &now);
-    let before = Source::new("FORGE_SRC_REBOOT", &now);
+    let sink = Sink::new("FORGE_SINK_REBOOT", &now, true);
+    let before = Source::new("FORGE_SRC_REBOOT", &now, true);
     for v in 1..=50 {
         sink.rx(&before.send(liveness, v));
         now.fetch_add(10, Ordering::SeqCst);
     }
     let epoch = origin_of(&before.send(liveness, 51)).epoch;
     drop(before);
-    let after = Source::new("FORGE_SRC_REBOOT", &now);
+    let after = Source::new("FORGE_SRC_REBOOT", &now, true);
     let command = after.send(urgent, 9);
     assert_ne!(origin_of(&command).epoch, epoch, "a new boot epoch");
     sink.rx(&command);
@@ -274,12 +331,23 @@ fn a_genuine_restart_is_still_heard_at_its_first_frame() {
 
 #[test]
 fn a_relay_keeps_forwarding_the_source_after_a_forged_frame() {
-    // Source -> relay -> sink; the attacker is heard by the relay. The
-    // relay judges transit frames by the same window before forwarding.
+    relay_keeps_forwarding(true);
+    relay_keeps_forwarding(false);
+}
+
+fn relay_keeps_forwarding(sealed: bool) {
+    // Source -> keyless relay -> sink; the attacker is heard by the relay.
+    // The relay judges transit frames by the same window before forwarding.
+    let _guard = recorder_guard();
     let (urgent, liveness, ep) = schema();
     let now = Arc::new(AtomicU64::new(1_000));
-    let victim = Source::new("FORGE_SRC_RELAY", &now);
-    let relay = clocked(RouterConfig::relay().with_sender("FORGE_RELAY"), &now);
+    let name = format!("FORGE_SRC_RELAY_{sealed}");
+    let victim = Source::new(&name, &now, sealed);
+    let impostor = Source::new(&name, &now, false);
+    let relay = clocked(
+        e2e(RouterConfig::relay().with_sender("FORGE_RELAY"), false),
+        &now,
+    );
     let radio = relay.add_side_packed_with_options("radio", |_| Ok(()), side_opts());
     let forwarded: Wire = Arc::new(Mutex::new(Vec::new()));
     let out = forwarded.clone();
@@ -292,14 +360,16 @@ fn a_relay_keeps_forwarding_the_source_after_a_forged_frame() {
         side_opts(),
     );
     let announce =
-        crate::discovery::build_discovery_announce("FORGE_SINK_RELAY", 0, &[ep]).unwrap();
+        crate::discovery::build_discovery_announce(&format!("FORGE_SINK_RELAY_{sealed}"), 0, &[ep])
+            .unwrap();
     relay.rx_from_side(&announce, to_sink).unwrap();
     relay.process_all_queues().unwrap();
-    let sink = Sink::new("FORGE_SINK_RELAY", &now);
+    let sink = Sink::new(&format!("FORGE_SINK_RELAY_{sealed}"), &now, sealed);
     let pass = |frame: &[u8]| {
         forwarded.lock().unwrap().clear();
-        relay.rx_packed_from_side(frame, radio).unwrap();
-        relay.process_all_queues().unwrap();
+        let _ = relay
+            .rx_packed_from_side(frame, radio)
+            .and_then(|()| relay.process_all_queues());
         for f in forwarded.lock().unwrap().drain(..) {
             sink.rx(&f);
         }
@@ -311,20 +381,23 @@ fn a_relay_keeps_forwarding_the_source_after_a_forged_frame() {
         now.fetch_add(10, Ordering::SeqCst);
     }
     let o = origin_of(&last);
-    pass(&forge(
-        &last,
-        ReliableOrigin {
-            epoch: other_epoch(o.epoch, 0),
-            seq: 1,
-        },
-    ));
-    pass(&forge(
-        &last,
-        ReliableOrigin {
-            epoch: o.epoch,
-            seq: o.seq.wrapping_add(30_000),
-        },
-    ));
+    let plain = impostor.send(liveness, 999);
+    for template in [&plain, &last] {
+        pass(&forge(
+            template,
+            ReliableOrigin {
+                epoch: other_epoch(o.epoch, 0),
+                seq: 1,
+            },
+        ));
+        pass(&forge(
+            template,
+            ReliableOrigin {
+                epoch: o.epoch,
+                seq: o.seq.wrapping_add(30_000),
+            },
+        ));
+    }
     let command = victim.send(urgent, 5);
     pass(&command);
     for v in 21..=40 {

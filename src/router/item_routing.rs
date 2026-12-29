@@ -190,6 +190,30 @@ impl Router {
         }
     }
 
+    /// Whether a plaintext frame of `ty` from `source` is refused for local
+    /// consumption: always for `RequireOn` types and under `ForceAll`; under
+    /// `Preferred`, a `PreferOn` type from a source this router has opened a
+    /// sealed frame from (a downgrade: that source has the key). A router
+    /// that should take plaintext `PreferOn` frames from such a source runs
+    /// `RequiredOnly`.
+    pub(super) fn plaintext_refused(&self, ty: DataType, source: u32) -> bool {
+        if is_internal_control_type(ty) {
+            return false;
+        }
+        let mode = self.cfg.e2e_encryption();
+        if mode == RouterE2eEncryptionMode::ForceAll {
+            return true;
+        }
+        match message_e2e_encryption_policy(ty) {
+            E2eEncryptionPolicy::RequireOn => true,
+            E2eEncryptionPolicy::PreferOn => {
+                mode == RouterE2eEncryptionMode::Preferred
+                    && self.state.lock().rx_replay.sealed_seen(source)
+            }
+            E2eEncryptionPolicy::PreferOff => false,
+        }
+    }
+
     pub(super) fn ensure_e2e_policy_supported_for_type(&self, ty: DataType) -> TelemetryResult<()> {
         if self.should_require_e2e_for_type(ty) && !self.e2e_crypto_supported() {
             return Err(TelemetryError::BadArg);

@@ -159,6 +159,17 @@ C++ code that stored those returns as `SedsResult` must follow (see
   it was when the frame then fails to open, so a forged sealed frame can
   neither mark a genuine frame's (epoch, sequence) as seen nor move its
   source's window.
+- Plaintext where a sealed frame is due is no longer consumed. A receiver
+  delivered plaintext frames of every type, `RequireOn` types included, so
+  an attacker could inject plaintext for a sealed-only type, or downgrade a
+  sealing sender's preferred-sealed type to plaintext. Now a router refuses
+  (`PermissionDenied`, not delivered) plaintext of a `RequireOn` type in
+  every mode, of every non-control type in `ForceAll`, and in `Preferred`
+  of a `PreferOn` type from a source it has opened a sealed frame from (a
+  flag kept with the source's anti-replay window, set only by a frame that
+  opened, kept across the source's restarts). A router that should still
+  take such plaintext runs `RequiredOnly`. Transit routers forward
+  plaintext as before.
 
 ### Fixed
 

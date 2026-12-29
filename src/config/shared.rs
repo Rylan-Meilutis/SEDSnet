@@ -82,9 +82,12 @@ pub(crate) fn message_e2e_policy(data_type: DataType) -> E2eEncryptionPolicy {
     {
         delivery_meta_cache::get(data_type).e2e_encryption
     }
+    // The definition's field only: building the whole `MessageMeta` cost
+    // about a hundred instructions on every received frame.
     #[cfg(not(feature = "std"))]
     {
-        get_message_meta(data_type).e2e_encryption
+        super::embedded_store::embedded_type_definition(data_type)
+            .map_or(E2eEncryptionPolicy::PreferOff, |def| def.e2e_encryption)
     }
 }
 

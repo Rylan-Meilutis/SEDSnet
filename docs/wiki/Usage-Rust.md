@@ -270,7 +270,12 @@ Cryptography is always built in and uses this provider order:
 - built-in software fallback, only after the application registers a key for the packet `key_id`
 
 Packed side traffic carries visible routing metadata and an encrypted payload; the visible
-header is authenticated as AAD so header tampering fails during open. The built-in fallback uses the
+header (all but the per-hop reliable header) is authenticated as AAD so header tampering fails
+during open. Frames are sealed once by their origin and relays forward them unchanged. A receiver
+refuses plaintext of a `RequireOn` type, every plaintext type under `ForceAll`, and under
+`Preferred` plaintext of a `PreferOn` type from a source it has opened sealed frames from. Embedded
+builds call `set_boot_epoch` or `set_boot_entropy` before creating a router that seals (see
+[Technical-Wire-Format](Technical-Wire-Format.md#e2e-sealing)). The built-in fallback uses the
 provisioned key for authenticated cryptography, but it does not create identity by itself.
 
 ```rust
