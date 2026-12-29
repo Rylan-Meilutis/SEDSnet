@@ -52,7 +52,7 @@ pub(crate) const MAX_SEQUENCED_NONCE: u32 = 16_383;
 
 /// Test only: restart the packet nonce sequence from `seed`, so a test can
 /// replay a scenario under the nonce sequences other test orders produce.
-/// Only the time-sync radio simulation uses it.
+/// (Also used to boot a source twice identically.)
 #[cfg(all(test, feature = "timesync", feature = "std"))]
 pub(crate) fn seed_packet_nonce(seed: u32) {
     PACKET_NONCE_COUNTER.store(seed, Ordering::Relaxed);

@@ -507,6 +507,7 @@ pub(super) fn runtime_stats_snapshot_to_pydict(
         ("plaintext_downgrades", ar.plaintext_downgrades),
         ("plaintext_refused", ar.plaintext_refused),
         ("sealed_sources_untracked", ar.sealed_sources_untracked),
+        ("old_epoch_frames", ar.old_epoch_frames),
     ] {
         anti_replay.set_item(key, value)?;
     }

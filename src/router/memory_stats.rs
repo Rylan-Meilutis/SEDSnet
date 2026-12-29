@@ -475,22 +475,11 @@ impl Router {
                 if trust == RxTrust::Opened {
                     st.rx_replay.note_sealed(remote.source);
                 }
-                // A frame that would start its source's window again (a new
-                // epoch, or a restart with the same one) may be a recorded
-                // frame of an earlier run: confirmed by packet ID first.
-                #[cfg(feature = "cryptography")]
-                if st.rx_replay.would_restart(remote) {
-                    let id = Self::get_hash(item);
-                    if Self::delivered_id_locked(&st, id, now, reliable_ty.is_some()) {
-                        st.rx_replay.stats.duplicates += 1;
-                        return Ok(ReplayVerdict::Duplicate);
-                    }
-                }
                 match st.rx_replay.check(remote, now) {
                     ReplayVerdict::New => {
-                        // Reliable receipts look delivered IDs up here, and so
-                        // does the restart check above (over the senders'
-                        // re-send window too).
+                        // Reliable receipts look delivered IDs up here (over
+                        // the senders' re-send window too), and so does a
+                        // frame of a sealing source's earlier run.
                         if reliable_ty.is_some() {
                             let id = Self::get_hash(item);
                             st.push_recent_rx(id)?;
@@ -574,23 +563,6 @@ impl Router {
             }
         }
         Ok(verdict(duplicate))
-    }
-
-    /// Whether `id` was delivered recently (the caches `is_duplicate_packet_id`
-    /// reads; `windowed`: also the senders' re-send window). Changes nothing.
-    #[cfg(feature = "cryptography")]
-    fn delivered_id_locked(st: &RouterInner, id: u64, now: u64, windowed: bool) -> bool {
-        let window = Self::e2e_rx_window_ms();
-        st.recent_rx.contains_id(id)
-            || st
-                .reliable_return_routes
-                .get(&id)
-                .is_some_and(|route| route.delivery_completed)
-            || (windowed
-                && st
-                    .e2e_rx_seen
-                    .iter()
-                    .any(|(seen, at)| *seen == id && now.saturating_sub(*at) <= window))
     }
 
     /// Remember a reliable frame's ID over the senders' re-send window.

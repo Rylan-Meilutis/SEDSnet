@@ -220,6 +220,13 @@ pub struct AntiReplayStats {
     /// downgrade and moves their window.
     #[cfg(feature = "cryptography")]
     pub sealed_sources_untracked: u64,
+    /// Frames that opened but belong to a sealing source's earlier run (an
+    /// epoch whose window is gone, stamped no later than its newest frame):
+    /// recorded frames. They start no window and are judged by packet ID
+    /// (delivered if the ID caches do not know them); a rising count means
+    /// someone is replaying recorded traffic.
+    #[cfg(feature = "cryptography")]
+    pub old_epoch_frames: u64,
 }
 
 /// Reliable deliveries given up after the last retry, by path and mode. An

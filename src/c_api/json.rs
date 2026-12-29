@@ -652,10 +652,11 @@ pub(super) fn runtime_stats_snapshot_to_json(
         &mut out,
         format_args!(
             ",\"plaintext_downgrades\":{},\"plaintext_refused\":{},\
-              \"sealed_sources_untracked\":{}",
+              \"sealed_sources_untracked\":{},\"old_epoch_frames\":{}",
             snap.reliable.anti_replay.plaintext_downgrades,
             snap.reliable.anti_replay.plaintext_refused,
-            snap.reliable.anti_replay.sealed_sources_untracked
+            snap.reliable.anti_replay.sealed_sources_untracked,
+            snap.reliable.anti_replay.old_epoch_frames
         ),
     );
     out.push_str("}}");

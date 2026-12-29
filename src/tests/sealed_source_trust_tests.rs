@@ -916,3 +916,108 @@ fn a_plaintext_frame_whose_handler_failed_is_delivered_when_sent_again() {
 fn a_sealed_frame_whose_handler_failed_is_delivered_when_sent_again() {
     resend_after_a_failed_handler(true);
 }
+
+// ---------------------------------------------------------------------------
+// N1: recorded frames of earlier boots never discard the current run's window.
+// N2: a genuine first frame after a reboot is new, whatever its packet ID.
+// ---------------------------------------------------------------------------
+
+/// Pushes every earlier ID out of the recent-ID cache (frames without an
+/// origin are judged by it alone).
+fn flush_recent_ids(end: &End) {
+    let open = open_type();
+    let (_, ep) = sealed_type(ReliableMode::None);
+    for i in 0..300u32 {
+        let pkt = Packet::new(
+            open,
+            &[ep],
+            "TRUST_N1_FILLER",
+            0,
+            Arc::from([0xFF, i as u8, (i >> 8) as u8, 0]),
+        )
+        .unwrap();
+        let frame = wire_format::pack_routed_packet(&pkt, None, None, &[], None).unwrap();
+        let _ = end.rx(&frame);
+    }
+}
+
+/// A source's boots E-2, E-1 and E with clocks reading `stamps`; whether
+/// `end` hears the first two. Then a frame of E-2 and one of E-1 replayed,
+/// and E's first frame replayed once the recent IDs have turned over.
+fn replay_two_earlier_boots(name: &str, end_name: &str, heard_before: bool, stamps: [u64; 3]) {
+    let _guard = recorder_guard();
+    let (ty, _) = sealed_type(ReliableMode::None);
+    let hits = hits();
+    let end = End::new(end_name, &hits);
+    let mut recorded = Vec::new();
+    for (boot, stamp) in stamps.into_iter().enumerate() {
+        let (origin, wire) = sealer_with_clock(name, Box::new(move || stamp));
+        let frame = send(&origin, &wire, ty, 10 * boot as u8 + 1);
+        if heard_before || boot == 2 {
+            end.rx(&frame).unwrap();
+        }
+        if boot == 2 {
+            for v in 22..26 {
+                end.rx(&send(&origin, &wire, ty, v)).unwrap();
+            }
+        }
+        recorded.push(frame);
+    }
+    let epochs: Vec<u16> = recorded.iter().map(|f| origin_of(f).epoch).collect();
+    assert!(
+        epochs[0] != epochs[1] && epochs[1] != epochs[2] && epochs[0] != epochs[2],
+        "boots drew one epoch twice"
+    );
+    flush_recent_ids(&end);
+    let _ = end.rx(&recorded[0]);
+    let _ = end.rx(&recorded[1]);
+    let before = values(&hits).into_iter().filter(|v| *v == 21).count();
+    assert_eq!(before, 1);
+    let _ = end.rx(&recorded[2]);
+    let after = values(&hits).into_iter().filter(|v| *v == 21).count();
+    assert_eq!(after, 1, "a frame of the current run was delivered again");
+}
+
+#[test]
+fn frames_of_two_earlier_boots_replayed_do_not_reopen_the_current_run() {
+    replay_two_earlier_boots("TRUST_N1_ORIGIN", "TRUST_N1_END", true, [0, 0, 0]);
+}
+
+#[test]
+fn frames_of_boots_never_heard_replayed_do_not_reopen_the_current_run() {
+    // Recorded before this receiver heard the source; the source stamps
+    // network time, so its current run is the newest.
+    replay_two_earlier_boots(
+        "TRUST_N1U_ORIGIN",
+        "TRUST_N1U_END",
+        false,
+        [1_000, 2_000, 3_000],
+    );
+}
+
+#[cfg(feature = "timesync")]
+#[test]
+fn a_first_frame_after_a_reboot_matching_an_earlier_one_is_delivered() {
+    // A board that boots identically sends the same value at the same
+    // stamp with the same packet nonce (its sequence starts again at boot):
+    // the same packet ID as the frame of its run before, but a new boot
+    // epoch. It is new, not a copy.
+    let _guard = recorder_guard();
+    let (ty, _) = sealed_type(ReliableMode::Unordered);
+    let hits = hits();
+    let end = End::new("TRUST_N2_END", &hits);
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let (origin, wire) = sealer("TRUST_N2_ORIGIN");
+        crate::packet::seed_packet_nonce(0x0B00_7000);
+        let frame = send(&origin, &wire, ty, 7);
+        ids.push(wire_format::packet_id_from_wire_unchecked(&frame).unwrap());
+        end.rx(&frame).unwrap();
+    }
+    assert_eq!(ids[0], ids[1], "the two boots' frames differ in packet ID");
+    assert_eq!(
+        values(&hits),
+        [7, 7],
+        "the rebooted source's frame was taken for a copy"
+    );
+}
