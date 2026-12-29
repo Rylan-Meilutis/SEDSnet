@@ -278,6 +278,23 @@ impl Router {
         if routing.ack_only() || self.e2e_seal_config_for_type(routing.envelope.ty).is_none() {
             return Ok(bytes);
         }
+        // Sealed once, by its origin: never opened and sealed again here (a
+        // second seal could reuse the origin's nonce over other bytes). Only
+        // the hop's reliable header changes, which is not authenticated.
+        if wire_format::frame_is_sealed(bytes.as_ref()) {
+            return match reliable_override {
+                Some(Some(hdr)) if routing.reliable != Some(hdr) => {
+                    Ok(wire_format::rewrite_reliable_header_owned(
+                        bytes.as_ref(),
+                        hdr.flags,
+                        hdr.seq,
+                        hdr.ack,
+                    )?
+                    .map_or(bytes, crate::shared_bytes::convert))
+                }
+                _ => Ok(bytes),
+            };
+        }
         let frame = wire_format::peek_frame_info_unchecked(bytes.as_ref())?;
         let reliable = reliable_override.unwrap_or(frame.reliable);
         let pkt = self.unpack_packet_for_role(bytes.as_ref())?;

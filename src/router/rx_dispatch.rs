@@ -531,9 +531,12 @@ impl Router {
                     guard.check()?;
                 }
                 if has_remote {
+                    // A sealed frame travels on as its origin sealed it.
                     let relay_item = match pkt_opt {
-                        Some(ref p) => RouterItem::Packet(p.clone()),
-                        None => RouterItem::Packed(bytes.clone()),
+                        Some(ref p) if !wire_format::frame_is_sealed(bytes.as_ref()) => {
+                            RouterItem::Packet(p.clone())
+                        }
+                        _ => RouterItem::Packed(bytes.clone()),
                     };
                     self.relay_send(relay_item, item.src, called_from_queue)?;
                 }

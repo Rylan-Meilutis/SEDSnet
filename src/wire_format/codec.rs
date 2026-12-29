@@ -289,11 +289,50 @@ fn e2e_nonce_for_packet(pkt: &Packet) -> [u8; E2E_NONCE_LEN] {
 // The tag length is written as a single ULEB128 byte.
 const _: () = assert!(E2E_TAG_CAP < 0x80);
 
+/// Call `f` with a sealed frame's associated data: its header (`header`,
+/// everything before the payload) without the reliable header at
+/// `reliable` (an empty range when there is none).
+///
+/// The reliable header (flags, hop sequence, ACK) is per-hop transport
+/// state: the origin writes a new one for each side and retransmission and
+/// every relay rewrites it, while the nonce stays the frame's. Were it
+/// authenticated, one nonce would be sealed under many associated data (with
+/// AES-GCM that reveals the authentication key, with ChaCha20-Poly1305 it
+/// allows forgeries), and a relay without the key that rewrote it would
+/// make the frame fail to open. Everything else in the header, the origin
+/// included, is authenticated; the flags byte still says whether a reliable
+/// header is present, so the remaining bytes parse one way only.
+pub(super) fn with_e2e_aad<T>(
+    header: &[u8],
+    reliable: core::ops::Range<usize>,
+    f: impl FnOnce(&[u8]) -> T,
+) -> T {
+    if reliable.is_empty() {
+        return f(header);
+    }
+    const STACK: usize = 96;
+    let len = header.len() - reliable.len();
+    let mut stack = [0u8; STACK];
+    let mut heap;
+    let aad: &mut [u8] = if len <= STACK {
+        &mut stack[..len]
+    } else {
+        heap = vec![0u8; len];
+        &mut heap
+    };
+    aad[..reliable.start].copy_from_slice(&header[..reliable.start]);
+    aad[reliable.start..].copy_from_slice(&header[reliable.end..]);
+    f(aad)
+}
+
+/// `out` holds the frame header, whose reliable header (if any) spans
+/// `reliable`.
 pub(super) fn write_encrypted_payload(
     pkt: &Packet,
     key_id: u32,
     plaintext_wire_payload: &[u8],
     out: &mut Vec<u8>,
+    reliable: core::ops::Range<usize>,
 ) -> TelemetryResult<()> {
     let aad_end = out.len();
     let nonce = e2e_nonce_for_packet(pkt);
@@ -313,14 +352,16 @@ pub(super) fn write_encrypted_payload(
     out.resize(ciphertext_at + plaintext_wire_payload.len(), 0);
     let (head, ciphertext) = out.split_at_mut(ciphertext_at);
     let (head, tag) = head.split_at_mut(tag_len_at + 1);
-    let (ciphertext_len, tag_len) = crate::crypto::seal_with_registered_crypto(
-        key_id,
-        &nonce,
-        &head[..aad_end],
-        plaintext_wire_payload,
-        ciphertext,
-        tag,
-    )?;
+    let (ciphertext_len, tag_len) = with_e2e_aad(&head[..aad_end], reliable, |aad| {
+        crate::crypto::seal_with_registered_crypto(
+            key_id,
+            &nonce,
+            aad,
+            plaintext_wire_payload,
+            ciphertext,
+            tag,
+        )
+    })?;
     if ciphertext_len > plaintext_wire_payload.len() || tag_len > E2E_TAG_CAP {
         return Err(TelemetryError::SizeMismatchError);
     }
@@ -337,9 +378,12 @@ pub(super) fn write_encrypted_payload(
     Ok(())
 }
 
+/// `header`: the frame data before the payload, whose reliable header (if
+/// any) spans `reliable` (see [`with_e2e_aad`]).
 pub(super) fn read_encrypted_payload(
     r: &mut ByteReader,
-    aad: &[u8],
+    header: &[u8],
+    reliable: core::ops::Range<usize>,
     plaintext_len: usize,
 ) -> TelemetryResult<Vec<u8>> {
     let key_id = u32::try_from(read_uleb128(r)?)
@@ -351,7 +395,9 @@ pub(super) fn read_encrypted_payload(
     }
     let nonce_len = usize::try_from(read_uleb128(r)?)
         .map_err(|_| TelemetryError::Unpack("e2e nonce length"))?;
-    if nonce_len == 0 || nonce_len > 64 {
+    // Exactly the nonce this codec seals with: a receiver never lets the
+    // wire choose another nonce size for the provider.
+    if nonce_len != E2E_NONCE_LEN {
         return Err(TelemetryError::Unpack("bad e2e nonce length"));
     }
     let nonce = r.read_bytes(nonce_len)?;
@@ -364,14 +410,16 @@ pub(super) fn read_encrypted_payload(
     let ciphertext_len = r.remaining();
     let ciphertext = r.read_bytes(ciphertext_len)?;
     let mut plaintext = vec![0u8; wire_payload_len];
-    let opened_len = crate::crypto::open_with_registered_crypto(
-        key_id,
-        nonce,
-        aad,
-        ciphertext,
-        tag,
-        &mut plaintext,
-    )?;
+    let opened_len = with_e2e_aad(header, reliable, |aad| {
+        crate::crypto::open_with_registered_crypto(
+            key_id,
+            nonce,
+            aad,
+            ciphertext,
+            tag,
+            &mut plaintext,
+        )
+    })?;
     if opened_len != wire_payload_len {
         return Err(TelemetryError::SizeMismatchError);
     }

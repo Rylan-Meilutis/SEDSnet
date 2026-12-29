@@ -1,0 +1,503 @@
+//! End-to-end sealed frames across hops: one nonce is never sealed under two
+//! associated data, relays never seal again, and the reliable header a
+//! relay rewrites (with or without the key) never breaks authentication.
+//!
+//! A recording provider stands in for an AEAD: it keeps every
+//! (key, nonce, associated data) it seals under, so a test can check the
+//! rule an AEAD such as AES-GCM or ChaCha20-Poly1305 depends on.
+
+use crate::config::{
+    DataEndpoint, DataType, register_data_type_id_with_description_and_e2e_encryption,
+};
+use crate::crypto::CryptographyProvider;
+use crate::router::{
+    EndpointHandler, Router, RouterConfig, RouterE2eEncryptionMode, RouterSideOptions,
+};
+use crate::wire_format::{self, ReliableHeader};
+use crate::{
+    E2eEncryptionPolicy, MessageClass, MessageDataType, MessageElement, ReliableMode,
+    TelemetryError, TelemetryResult, packet::Packet,
+};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+pub(crate) const ORIGIN_KEY: u32 = 0x66;
+pub(crate) const RELAY_KEY: u32 = 0x77;
+
+/// (key, nonce, associated data) of one seal.
+pub(crate) type Seal = (u32, Vec<u8>, Vec<u8>);
+
+/// Every seal since the last `recorder_guard`.
+pub(crate) static SEALS: Mutex<Vec<Seal>> = Mutex::new(Vec::new());
+
+pub(crate) fn seals() -> MutexGuard<'static, Vec<Seal>> {
+    SEALS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Nonce lengths the provider was asked to open with.
+static OPEN_NONCE_LENS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// A deterministic stand-in AEAD: keystream and 16-byte tag from the key,
+/// nonce and (for the tag) associated data and ciphertext.
+pub(crate) struct Recorder;
+
+fn mix(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn absorb(mut h: u64, bytes: &[u8]) -> u64 {
+    h = mix(h ^ bytes.len() as u64);
+    for b in bytes {
+        h = mix(h ^ u64::from(*b));
+    }
+    h
+}
+
+fn keystream(key: u32, nonce: &[u8], i: usize) -> u8 {
+    (mix(absorb(u64::from(key), nonce) ^ i as u64) >> 24) as u8
+}
+
+fn tag(key: u32, nonce: &[u8], aad: &[u8], ct: &[u8]) -> [u8; 16] {
+    let h = absorb(absorb(absorb(u64::from(key) ^ 0x7A67, nonce), aad), ct);
+    let mut out = [0u8; 16];
+    out[..8].copy_from_slice(&h.to_le_bytes());
+    out[8..].copy_from_slice(&mix(h ^ 0x55).to_le_bytes());
+    out
+}
+
+fn known(key: u32) -> TelemetryResult<()> {
+    if key == ORIGIN_KEY || key == RELAY_KEY {
+        Ok(())
+    } else {
+        Err(TelemetryError::BadArg)
+    }
+}
+
+impl CryptographyProvider for Recorder {
+    fn seal(
+        &self,
+        key_id: u32,
+        nonce: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+        ciphertext_out: &mut [u8],
+        tag_out: &mut [u8],
+    ) -> TelemetryResult<(usize, usize)> {
+        known(key_id)?;
+        seals().push((key_id, nonce.to_vec(), aad.to_vec()));
+        for (i, b) in plaintext.iter().enumerate() {
+            ciphertext_out[i] = b ^ keystream(key_id, nonce, i);
+        }
+        let t = tag(key_id, nonce, aad, &ciphertext_out[..plaintext.len()]);
+        tag_out[..16].copy_from_slice(&t);
+        Ok((plaintext.len(), 16))
+    }
+
+    fn open(
+        &self,
+        key_id: u32,
+        nonce: &[u8],
+        aad: &[u8],
+        ciphertext: &[u8],
+        tag_in: &[u8],
+        plaintext_out: &mut [u8],
+    ) -> TelemetryResult<usize> {
+        known(key_id)?;
+        OPEN_NONCE_LENS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(nonce.len());
+        if tag_in != tag(key_id, nonce, aad, ciphertext) {
+            return Err(TelemetryError::HandlerError("crypto open"));
+        }
+        for (i, b) in ciphertext.iter().enumerate() {
+            plaintext_out[i] = b ^ keystream(key_id, nonce, i);
+        }
+        Ok(ciphertext.len())
+    }
+}
+
+static RECORDER: Recorder = Recorder;
+
+/// Holds the process-wide provider for one test; unregisters it when
+/// dropped, so tests that run beside it see no cryptography.
+pub(crate) struct RecorderGuard {
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl Drop for RecorderGuard {
+    fn drop(&mut self) {
+        crate::crypto::clear_rust_cryptography_provider();
+    }
+}
+
+/// Serialise the tests that install the process-wide provider.
+pub(crate) fn recorder_guard() -> RecorderGuard {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    crate::crypto::clear_c_cryptography_provider();
+    crate::crypto::clear_software_keys();
+    crate::crypto::register_rust_cryptography_provider(&RECORDER);
+    seals().clear();
+    RecorderGuard { _lock: lock }
+}
+
+/// No (key, nonce) was sealed under two different associated data.
+pub(crate) fn assert_no_nonce_reuse(what: &str) {
+    let seals = seals();
+    for (i, (key, nonce, aad)) in seals.iter().enumerate() {
+        for (other_key, other_nonce, other_aad) in &seals[..i] {
+            assert!(
+                !(key == other_key && nonce == other_nonce && aad != other_aad),
+                "{what}: key {key:#x} nonce {nonce:02x?} sealed under two associated data"
+            );
+        }
+    }
+}
+
+fn seal_count(key: u32) -> usize {
+    seals().iter().filter(|s| s.0 == key).count()
+}
+
+/// Test types sealed when the router prefers it, one per reliability mode.
+fn sealed_type(mode: ReliableMode) -> (DataType, DataEndpoint) {
+    crate::tests::ensure_common_test_schema();
+    let ep = DataEndpoint::try_named("E2E_HOP_EP")
+        .unwrap_or_else(|| crate::config::register_endpoint("E2E_HOP_EP", false).unwrap());
+    let (id, name) = match mode {
+        ReliableMode::None => (3_921, "E2E_HOP_PLAIN"),
+        ReliableMode::Unordered => (3_922, "E2E_HOP_UNORDERED"),
+        ReliableMode::Ordered => (3_923, "E2E_HOP_ORDERED"),
+    };
+    let ty = DataType(id);
+    if DataType::try_named(name).is_none() {
+        register_data_type_id_with_description_and_e2e_encryption(
+            ty,
+            name,
+            "sealed hop test stream",
+            MessageElement::Static(4, MessageDataType::UInt8, MessageClass::Data),
+            &[ep],
+            mode,
+            10,
+            E2eEncryptionPolicy::PreferOn,
+        )
+        .unwrap();
+    }
+    (ty, ep)
+}
+
+#[test]
+fn hop_encodings_of_one_sealed_frame_never_reuse_a_nonce_under_other_data() {
+    let _guard = recorder_guard();
+    let (ty, ep) = sealed_type(ReliableMode::Unordered);
+    let mut pkt = Packet::new(ty, &[ep], "E2E_HOP_SRC", 1_000, Arc::from([1u8, 2, 3, 4])).unwrap();
+    pkt.set_reliable_origin(Some(wire_format::ReliableOrigin { epoch: 9, seq: 3 }));
+    let seal = Some(wire_format::E2eSealConfig { key_id: ORIGIN_KEY });
+    let hop = |flags, seq| ReliableHeader { flags, seq, ack: 0 };
+    // The origin encodes the frame once per side and hop sequence.
+    let first = wire_format::pack_routed_packet(&pkt, Some(hop(0, 1)), None, &[], seal).unwrap();
+    let encodings = [
+        first.clone(),
+        wire_format::pack_routed_packet(&pkt, Some(hop(0, 2)), None, &[], seal).unwrap(),
+        wire_format::pack_routed_packet(&pkt, Some(hop(0, 300)), None, &[], seal).unwrap(),
+        wire_format::pack_routed_packet(
+            &pkt,
+            Some(hop(wire_format::RELIABLE_FLAG_UNSEQUENCED, 0)),
+            None,
+            &[],
+            seal,
+        )
+        .unwrap(),
+    ];
+    assert_no_nonce_reuse("origin hop encodings");
+    // A relay (with or without the key) rewrites only the hop header.
+    let rewritten = wire_format::rewrite_reliable_header_owned(&first, 0, 70_000, 5)
+        .unwrap()
+        .unwrap();
+    for frame in encodings.iter().chain([&rewritten]) {
+        let opened = wire_format::unpack_packet(frame).expect("every hop encoding opens");
+        assert_eq!(opened.payload(), &[1, 2, 3, 4]);
+    }
+    // The rest of the header stays authenticated.
+    let mut tampered = rewritten.to_vec();
+    tampered[1] ^= 1;
+    let n = tampered.len() - 4;
+    let crc = crc32fast::hash(&tampered[..n]);
+    tampered[n..].copy_from_slice(&crc.to_le_bytes());
+    assert!(wire_format::unpack_packet(&tampered).is_err());
+}
+
+/// A wire nonce of another length is refused before the provider sees it.
+#[test]
+fn a_wire_nonce_of_another_length_is_refused() {
+    let _guard = recorder_guard();
+    let (ty, ep) = sealed_type(ReliableMode::None);
+    let pkt = Packet::new(ty, &[ep], "E2E_HOP_SRC", 1_000, Arc::from([5u8, 6, 7, 8])).unwrap();
+    let seal = Some(wire_format::E2eSealConfig { key_id: ORIGIN_KEY });
+    let frame = wire_format::pack_routed_packet(&pkt, None, None, &[], seal).unwrap();
+    // The sealed section starts with the key id, the payload length and the
+    // nonce length (12): find that run and declare 13.
+    let at = frame
+        .windows(3)
+        .position(|w| w == [ORIGIN_KEY as u8, 4, 12])
+        .expect("sealed section");
+    let mut bad = frame[..at + 2].to_vec();
+    bad.push(13);
+    bad.extend_from_slice(&frame[at + 3..at + 3 + 12]);
+    bad.push(0);
+    bad.extend_from_slice(&frame[at + 3 + 12..frame.len() - 4]);
+    let crc = crc32fast::hash(&bad);
+    bad.extend_from_slice(&crc.to_le_bytes());
+    OPEN_NONCE_LENS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    assert!(wire_format::unpack_packet(&bad).is_err());
+    assert!(
+        OPEN_NONCE_LENS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty(),
+        "the provider was handed a nonce of the wire's choosing"
+    );
+    assert_eq!(
+        wire_format::unpack_packet(&frame).unwrap().payload(),
+        &[5, 6, 7, 8]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// A small network of routers on a shared clock.
+// ---------------------------------------------------------------------------
+
+type Wire = Arc<Mutex<VecDeque<(usize, usize, Vec<u8>)>>>;
+
+pub(crate) struct Net {
+    pub now: Arc<AtomicU64>,
+    pub nodes: Vec<Router>,
+    wire: Wire,
+    /// Frames lost per call to `lossy`: drop every n-th frame (0: none).
+    pub drop_every: Arc<AtomicU64>,
+    sent: Arc<AtomicU64>,
+    pub errors: Arc<Mutex<Vec<TelemetryError>>>,
+}
+
+impl Net {
+    pub(crate) fn new() -> Self {
+        Self {
+            now: Arc::new(AtomicU64::new(10_000)),
+            nodes: Vec::new(),
+            wire: Arc::new(Mutex::new(VecDeque::new())),
+            drop_every: Arc::new(AtomicU64::new(0)),
+            sent: Arc::new(AtomicU64::new(0)),
+            errors: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    pub(crate) fn add(&mut self, cfg: RouterConfig) -> usize {
+        let now = self.now.clone();
+        self.nodes.push(Router::new_with_clock(
+            cfg,
+            Box::new(move || now.load(Ordering::SeqCst)),
+        ));
+        self.nodes.len() - 1
+    }
+
+    fn half(&self, from: usize, to: usize, peer: Arc<Mutex<Option<usize>>>) -> usize {
+        let wire = self.wire.clone();
+        let drop_every = self.drop_every.clone();
+        let sent = self.sent.clone();
+        self.nodes[from].add_side_packed_with_options(
+            format!("link_{from}_{to}"),
+            move |bytes: &[u8]| {
+                let n = sent.fetch_add(1, Ordering::SeqCst) + 1;
+                let every = drop_every.load(Ordering::SeqCst);
+                if every != 0 && n.is_multiple_of(every) {
+                    return Ok(());
+                }
+                let side = peer.lock().unwrap().expect("linked");
+                wire.lock().unwrap().push_back((to, side, bytes.to_vec()));
+                Ok(())
+            },
+            // Hop-by-hop reliability on: every hop writes its own reliable
+            // header (sequence and ACK) into the frames it forwards.
+            RouterSideOptions {
+                reliable_enabled: true,
+                ..RouterSideOptions::default()
+            },
+        )
+    }
+
+    /// A bidirectional link between `a` and `b`.
+    pub(crate) fn link(&mut self, a: usize, b: usize) {
+        let at_a = Arc::new(Mutex::new(None));
+        let at_b = Arc::new(Mutex::new(None));
+        let side_a = self.half(a, b, at_b.clone());
+        let side_b = self.half(b, a, at_a.clone());
+        *at_a.lock().unwrap() = Some(side_a);
+        *at_b.lock().unwrap() = Some(side_b);
+    }
+
+    /// Deliver queued frames and run every router until nothing moves.
+    pub(crate) fn pump(&self) {
+        for _ in 0..500 {
+            let mut moved = false;
+            loop {
+                let next = self.wire.lock().unwrap().pop_front();
+                let Some((node, side, bytes)) = next else {
+                    break;
+                };
+                moved = true;
+                if let Err(e) = self.nodes[node].rx_packed_from_side(&bytes, side) {
+                    self.errors.lock().unwrap().push(e);
+                }
+            }
+            for node in &self.nodes {
+                if let Err(e) = node.process_all_queues() {
+                    self.errors.lock().unwrap().push(e);
+                }
+            }
+            if !moved && self.wire.lock().unwrap().is_empty() {
+                return;
+            }
+        }
+    }
+
+    /// Advance the clock `ms` in `step` steps, pumping after each.
+    pub(crate) fn run(&self, ms: u64, step: u64) {
+        let mut t = 0;
+        while t < ms {
+            self.now.fetch_add(step, Ordering::SeqCst);
+            self.pump();
+            t += step;
+        }
+    }
+}
+
+pub(crate) type Hits = Arc<Mutex<Vec<Vec<u8>>>>;
+
+pub(crate) fn endpoint_cfg(name: &str, ep: DataEndpoint, hits: &Hits) -> RouterConfig {
+    let hits = hits.clone();
+    RouterConfig::new(vec![EndpointHandler::new_packet_handler(ep, move |pkt| {
+        hits.lock().unwrap().push(pkt.payload().to_vec());
+        Ok(())
+    })])
+    .with_sender(name)
+    .with_e2e_encryption(RouterE2eEncryptionMode::Preferred)
+    .with_e2e_key_id(ORIGIN_KEY)
+}
+
+fn origin_cfg(name: &str) -> RouterConfig {
+    RouterConfig::default()
+        .with_sender(name)
+        .with_e2e_encryption(RouterE2eEncryptionMode::Preferred)
+        .with_e2e_key_id(ORIGIN_KEY)
+}
+
+/// A transit router: no handler for the stream; `keyed` relays could seal.
+fn relay_cfg(name: &str, keyed: bool) -> RouterConfig {
+    let cfg = RouterConfig::default().with_sender(name);
+    if keyed {
+        cfg.with_e2e_encryption(RouterE2eEncryptionMode::Preferred)
+            .with_e2e_key_id(RELAY_KEY)
+    } else {
+        cfg.with_e2e_encryption(RouterE2eEncryptionMode::Disabled)
+    }
+}
+
+/// origin -> `relays` transit routers in a chain -> endpoint; `n` sealed
+/// frames of `mode`, with every `drop_every`-th frame on the wire lost.
+fn chain(tag: &str, mode: ReliableMode, relays: usize, keyed: bool, drop_every: u64) -> Net {
+    let (ty, ep) = sealed_type(mode);
+    let hits: Hits = Arc::new(Mutex::new(Vec::new()));
+    let mut net = Net::new();
+    let origin = net.add(origin_cfg(&format!("E2E_{tag}_ORIGIN")));
+    let mut prev = origin;
+    for i in 0..relays {
+        let relay = net.add(relay_cfg(&format!("E2E_{tag}_RELAY_{i}"), keyed));
+        net.link(prev, relay);
+        prev = relay;
+    }
+    let end = net.add(endpoint_cfg(&format!("E2E_{tag}_END"), ep, &hits));
+    net.link(prev, end);
+    net.run(3_000, 100);
+    net.drop_every.store(drop_every, Ordering::SeqCst);
+    seals().clear();
+    const N: u8 = 12;
+    for v in 0..N {
+        net.nodes[origin].log(ty, &[v, 1, 2, 3]).unwrap();
+        net.run(50, 10);
+    }
+    net.run(30_000, 100);
+    let mut got: Vec<u8> = hits.lock().unwrap().iter().map(|p| p[0]).collect();
+    got.sort_unstable();
+    let auth: Vec<_> = net
+        .errors
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| matches!(e, TelemetryError::HandlerError("crypto open")))
+        .cloned()
+        .collect();
+    assert!(auth.is_empty(), "{tag}: frames failed to open: {auth:?}");
+    if mode != ReliableMode::None || drop_every == 0 {
+        assert_eq!(
+            got,
+            (0..N).collect::<Vec<_>>(),
+            "{tag}: every sealed frame delivered once"
+        );
+    } else {
+        assert!(
+            got.windows(2).all(|w| w[0] < w[1]),
+            "{tag}: delivered twice"
+        );
+    }
+    assert_no_nonce_reuse(tag);
+    net
+}
+
+#[test]
+fn sealed_frames_open_after_keyless_relays_rewrite_the_hop_header() {
+    let _guard = recorder_guard();
+    for (mode, tag) in [
+        (ReliableMode::None, "PLAIN"),
+        (ReliableMode::Unordered, "UNORD"),
+        (ReliableMode::Ordered, "ORD"),
+    ] {
+        for relays in [1, 2] {
+            chain(&format!("KL{relays}_{tag}"), mode, relays, false, 0);
+        }
+    }
+}
+
+#[test]
+fn sealed_reliable_frames_survive_loss_and_retransmission_through_relays() {
+    let _guard = recorder_guard();
+    for (mode, tag) in [
+        (ReliableMode::None, "PLAIN"),
+        (ReliableMode::Unordered, "UNORD"),
+        (ReliableMode::Ordered, "ORD"),
+    ] {
+        chain(&format!("LOSS_{tag}"), mode, 2, false, 5);
+    }
+}
+
+#[test]
+fn a_keyed_relay_forwards_sealed_frames_without_sealing_again() {
+    let _guard = recorder_guard();
+    for (mode, tag) in [
+        (ReliableMode::None, "PLAIN"),
+        (ReliableMode::Ordered, "ORD"),
+    ] {
+        chain(&format!("KEYED_{tag}"), mode, 2, true, 0);
+        assert_eq!(
+            seal_count(RELAY_KEY),
+            0,
+            "{tag}: a keyed relay sealed a frame its origin had sealed"
+        );
+        assert!(seal_count(ORIGIN_KEY) > 0);
+    }
+}

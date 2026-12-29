@@ -124,7 +124,12 @@ fn unpack_packet_frame(buf: &[u8], managed: bool, verify: bool) -> Result<Packet
         let payload_wire: &[u8] = if payload_is_encrypted {
             let mut r = ByteReader::new(data);
             r.off = header.payload_off;
-            payload_wire_owned = read_encrypted_payload(&mut r, &data[..header.payload_off], dsz)?;
+            payload_wire_owned = read_encrypted_payload(
+                &mut r,
+                &data[..header.payload_off],
+                header.reliable_off..header.origin_off,
+                dsz,
+            )?;
             &payload_wire_owned
         } else {
             payload_region

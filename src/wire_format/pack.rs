@@ -473,9 +473,11 @@ fn with_packet_frame_parts<T>(
     if pkt.nonce() != 0 {
         write_uleb128(pkt.nonce() as u64, &mut out);
     }
+    let reliable_start = out.written_len();
     if let Some(hdr) = reliable {
         write_reliable_header_encoded(hdr, &mut out);
     }
+    let reliable_span = reliable_start..out.written_len();
     if origin_field {
         write_origin(origin, &mut out);
     }
@@ -496,7 +498,7 @@ fn with_packet_frame_parts<T>(
             + CRC32_BYTES;
         let mut frame = Vec::with_capacity(capacity);
         frame.extend_from_slice(header);
-        write_encrypted_payload(pkt, e2e.key_id, &payload_wire, &mut frame)?;
+        write_encrypted_payload(pkt, e2e.key_id, &payload_wire, &mut frame, reliable_span)?;
         return consume(&frame, &[]);
     }
     consume(header, &payload_wire)

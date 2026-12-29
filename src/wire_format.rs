@@ -217,6 +217,11 @@ impl<'a> HeaderWriter<'a> {
     fn written(&self) -> &[u8] {
         self.spill.as_deref().unwrap_or(&self.buf[..self.len])
     }
+    /// `written().len()`, inlined (the per-packet pack path asks twice).
+    #[inline]
+    fn written_len(&self) -> usize {
+        self.spill.as_ref().map_or(self.len, Vec::len)
+    }
     #[cold]
     #[inline(never)]
     fn spill(&mut self, bytes: &[u8]) {

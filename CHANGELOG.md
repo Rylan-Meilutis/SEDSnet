@@ -111,6 +111,31 @@ C++ code that stored those returns as `SedsResult` must follow (see
   arming, permission) must refuse a command that is not valid when it
   arrives. Late copies from before a restart with a new epoch remain
   duplicates. The bytes of plaintext frames are unchanged.
+- End-to-end sealing no longer seals one nonce under two associated data.
+  The nonce came from the packet alone while the associated data covered
+  the hop's reliable header, which the origin writes anew for each side and
+  hop sequence and which every relay rewrites; keyed relays also opened and
+  sealed frames again. With an AEAD provider such as AES-GCM that leaks the
+  authentication key (universal forgery); with ChaCha20-Poly1305 it allows
+  forgeries. Now:
+  - **Wire change (sealed frames only):** the associated data is the frame
+    header without the reliable header (flags, hop sequence, ACK), which is
+    per-hop transport state. Everything else, the origin included, stays
+    authenticated, and the flags byte still states whether a reliable
+    header is present. Sealed frames from earlier versions do not open (and
+    the reverse); rebuild the whole stack together.
+  - a frame is sealed once, by its origin: a router with the key forwards a
+    sealed frame unchanged (only the hop header is rewritten) instead of
+    opening and sealing it again under its own key id, also when it
+    consumes the frame locally and forwards it on.
+  - a receiver refuses a sealed frame whose nonce is not exactly 12 bytes
+    before the provider sees it.
+- Sealed frames through relays without the key: a reliable frame's hop
+  header, rewritten by every relay, made the endpoint's associated data
+  differ and the frame failed to open (no test covered reliable sealed
+  types through a relay). Fixed by the change above; reliable and
+  best-effort sealed frames are now tested through one and two keyless
+  relays, with loss and retransmission, and through keyed relays.
 
 ### Fixed
 

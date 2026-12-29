@@ -121,7 +121,12 @@ fn packet_id_from_data(data: &[u8]) -> Result<u64, TelemetryError> {
     let payload_wire: &[u8] = if (flags & FLAG_E2E_ENCRYPTED_PAYLOAD) != 0 {
         let mut r = ByteReader::new(data);
         r.off = header.payload_off;
-        payload_wire_owned = read_encrypted_payload(&mut r, &data[..header.payload_off], dsz)?;
+        payload_wire_owned = read_encrypted_payload(
+            &mut r,
+            &data[..header.payload_off],
+            header.reliable_off..header.origin_off,
+            dsz,
+        )?;
         &payload_wire_owned
     } else {
         region
