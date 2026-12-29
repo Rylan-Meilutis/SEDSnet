@@ -229,6 +229,9 @@ pub(super) mod payload_compression {
     /// - `TelemetryError::Unpack` if decompression fails or the size
     ///   does not match `expected_len`.
     pub fn decompress(compressed: &[u8], expected_len: usize) -> Result<Vec<u8>, TelemetryError> {
+        if expected_len > max_decompressed_len(compressed.len()) {
+            return Err(TelemetryError::Unpack("decompressed size mismatch"));
+        }
         let mut out = vec![0u8; expected_len];
         let written = crate::zstd_codec::decompress(compressed, &mut out[..])
             .ok_or(TelemetryError::Unpack("decompression failed"))?;
@@ -236,5 +239,15 @@ pub(super) mod payload_compression {
             return Err(TelemetryError::Unpack("decompressed size mismatch"));
         }
         Ok(out)
+    }
+
+    /// The most a zstd input of `compressed_len` bytes can decode to: every
+    /// block has a 3-byte header and yields at most 128 KiB. The logical
+    /// size is a wire field, so it is checked against this before the
+    /// output buffer is allocated.
+    pub(super) fn max_decompressed_len(compressed_len: usize) -> usize {
+        const ZSTD_BLOCK_HEADER: usize = 3;
+        const ZSTD_BLOCK_MAX: usize = 128 * 1024;
+        (compressed_len / ZSTD_BLOCK_HEADER).saturating_mul(ZSTD_BLOCK_MAX)
     }
 }

@@ -292,3 +292,6 @@ mod endpoint_decode_tests;
 
 #[cfg(test)]
 mod bootstrap_compression_tests;
+
+#[cfg(test)]
+mod hostile_length_tests;
