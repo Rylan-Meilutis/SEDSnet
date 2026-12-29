@@ -594,16 +594,22 @@ fn apply_hmac_stream(
     output: &mut [u8],
 ) {
     let key_id_bytes = key_id.to_le_bytes();
+    let nonce_len = (nonce.len() as u64).to_le_bytes();
+    let aad_len = (aad.len() as u64).to_le_bytes();
     let mut counter = 0u64;
     let mut offset = 0usize;
     while offset < input.len() {
         let counter_bytes = counter.to_le_bytes();
+        // Each variable-length input is preceded by its length, so no two
+        // (nonce, associated data) splits hash alike.
         let block = hmac_sha256(
             key,
             &[
-                b"SEDS-HMAC-STREAM",
+                b"SEDS-HMAC-STREAM-2",
                 &key_id_bytes,
+                &nonce_len,
                 nonce,
+                &aad_len,
                 aad,
                 &counter_bytes,
             ],
@@ -628,19 +634,24 @@ fn software_tag(
     let key_id_bytes = key_id.to_le_bytes();
     hmac_sha256(
         key,
-        &[b"SEDS-HMAC-TAG", &key_id_bytes, nonce, aad, ciphertext],
+        &[
+            b"SEDS-HMAC-TAG-2",
+            &key_id_bytes,
+            &(nonce.len() as u64).to_le_bytes(),
+            nonce,
+            &(aad.len() as u64).to_le_bytes(),
+            aad,
+            &(ciphertext.len() as u64).to_le_bytes(),
+            ciphertext,
+        ],
     )
 }
 
+/// Equal lengths and bytes, in time independent of the bytes (`subtle`
+/// keeps the comparison from being optimised into an early exit).
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for idx in 0..a.len() {
-        diff |= a[idx] ^ b[idx];
-    }
-    diff == 0
+    use subtle::ConstantTimeEq;
+    a.len() == b.len() && bool::from(a.ct_eq(b))
 }
 
 fn hmac_sha256(key: &[u8; 32], chunks: &[&[u8]]) -> [u8; 32] {
@@ -932,6 +943,50 @@ mod tests {
         );
         clear_software_keys();
         assert!(!software_crypto_available());
+    }
+
+    #[test]
+    fn software_cipher_frames_nonce_and_associated_data_by_length() {
+        // Without length framing, (nonce "abcd", data "efgh") and
+        // (nonce "abcdef", data "gh") hashed alike: a frame sealed under one
+        // opened under the other.
+        clear_software_keys();
+        let key_id = 0x5EED_0002;
+        register_software_key(key_id, &[4u8; 32]).unwrap();
+        let mut ciphertext = [0u8; 6];
+        let mut tag = [0u8; SOFTWARE_TAG_LEN];
+        seal_with_software_key(
+            key_id,
+            b"abcd",
+            b"efgh",
+            b"secret",
+            &mut ciphertext,
+            &mut tag,
+        )
+        .unwrap();
+        let mut opened = [0u8; 6];
+        assert!(
+            open_with_software_key(key_id, b"abcdef", b"gh", &ciphertext, &tag, &mut opened)
+                .is_err()
+        );
+        assert!(
+            open_with_software_key(key_id, b"abc", b"defgh", &ciphertext, &tag, &mut opened)
+                .is_err()
+        );
+        assert_eq!(
+            open_with_software_key(key_id, b"abcd", b"efgh", &ciphertext, &tag, &mut opened),
+            Ok(6)
+        );
+        assert_eq!(&opened, b"secret");
+        clear_software_keys();
+    }
+
+    #[test]
+    fn constant_time_eq_compares_length_and_bytes() {
+        assert!(constant_time_eq(b"", b""));
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"ab"));
     }
 
     #[test]

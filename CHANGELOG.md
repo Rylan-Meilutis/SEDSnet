@@ -51,8 +51,9 @@ the payload compression bit embedded builds advertise, time sync on
 extreme remote stamps, and the C header's types, plus security fixes (see
 "Security"). Plaintext frames keep their format, and no C struct layout,
 symbol or calling convention changed (the C ABI is the same). End-to-end
-sealed frames changed format: their associated data and nonce (see
-"Security"); sealed frames of 11.0 and 11.1 do not open each other.
+sealed frames changed format: their associated data and nonce, and the
+built-in software cipher's tags (see "Security"); sealed frames of 11.0
+and 11.1 do not open each other.
 Duplicate suppression now judges stale frames by packet ID instead of
 dropping them, launch and abort commands included (see "Security"). The
 C header now states the real types of some returns and arguments, which
@@ -175,6 +176,14 @@ C++ code that stored those returns as `SedsResult` must follow (see
   every node holding the root key to verify credentials can also issue
   them (Rust, C header, Python and wiki docs; `SECURITY.md`). Signed
   credentials are planned for SEDSnet 12.
+- **Wire change (built-in software cipher only):** the software fallback
+  cipher now length-frames the nonce, associated data and ciphertext in
+  its HMAC inputs (domain labels `SEDS-HMAC-STREAM-2` / `SEDS-HMAC-TAG-2`).
+  Without framing, a frame sealed under (nonce, data) opened under any
+  other split of the same bytes through the direct seal API. Tags are
+  compared with the `subtle` crate (BSD-3-Clause, no_std, new dependency),
+  so the comparison cannot be optimised into an early exit. Frames sealed
+  with the software key by earlier versions do not open.
 
 ### Fixed
 
