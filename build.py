@@ -902,7 +902,7 @@ def _apply_env_overrides(env: dict[str, str], overrides: dict[str, str]) -> None
 # function the header declares for it must link (a feature gate once left
 # them declared but unbuilt).
 C_FEATURE_LINK_FEATURES = "std,timesync,zstd-workspace"
-C_FEATURE_LINK_DEFINES = ("-DSEDS_ENABLE_ZSTD_WORKSPACE=1",)
+C_FEATURE_LINK_DEFINES = ("-DSEDS_ENABLE_ZSTD_WORKSPACE=1", "-DSEDS_ENABLE_HONEST_CODEC_CAPS=1")
 
 
 def run_c_feature_link_check(env: dict[str, str], repo_root: Path) -> None:
@@ -1209,6 +1209,7 @@ def main(argv: list[str], *, _qualification_profile: list[str] | None = None,
                 "--test", "embedded_cached_transit",
                 "--test", "embedded_lookup_cache",
                 "--test", "embedded_codec_caps",
+                "--test", "embedded_unadvertised_zstd",
                 "--test", "embedded_dynamic_schema",
             ],
             env=embedded_test_env,

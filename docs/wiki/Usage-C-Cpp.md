@@ -162,6 +162,16 @@ long the service loop may sleep before a batch is due (-1: none waits); call
 `SEDSNET_ZSTD_WORKSPACE=ON`, call `seds_init_zstd_workspace` once at start-up so zstd contexts come
 from SEDSnet's allocator; the node advertises zstd decoding only when that call succeeded.
 
+Every embedded build advertises zstd payload decoding only after it says it can decode (honest codec
+capabilities; host builds opt in with `SEDSNET_HONEST_CODEC_CAPS=ON`). A board without the zstd
+workspace that has room on its C heap for the ~31 KB decoder context calls
+`seds_set_zstd_decode_capable(true)` at start-up, before adding sides; one without room calls nothing,
+and its peers send it plain payloads. `seds_zstd_decode_capable()` reads the current value. If zstd
+arrives anyway (a sender on a shared bus that has not heard this node yet, or a lost announcement),
+the node announces itself at its next discovery poll, at most once a second, so senders switch to
+plain payloads within one round trip. That check costs one load per compressed frame received and
+nothing on plain frames.
+
 `MAX_STACK_PAYLOAD` is the remaining compile-time capacity limit because it changes the inline
 payload type layout. Runtime tuning can reduce active static string/binary sizes and other limits,
 but it cannot enlarge that compiled inline capacity after the library is built.

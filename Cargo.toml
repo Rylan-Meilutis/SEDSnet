@@ -66,7 +66,10 @@ fec-xor = ["fec"]
 fec-decode-xor = []
 # Honest link capability bits: payload compression (zstd) is advertised only
 # where this node can decode it (std builds by default; embedded builds after
-# `routing_config::set_zstd_decode_capable(true)`). Off: unchanged behaviour.
+# `routing_config::set_zstd_decode_capable(true)`, C
+# `seds_set_zstd_decode_capable`; CMake `SEDSNET_HONEST_CODEC_CAPS`). A node
+# that receives zstd it does not advertise announces itself at its next
+# discovery poll. Off: unchanged behaviour.
 honest-codec-caps = []
 # Delta batches (src/wire_bundle/batch.rs, src/router/batch_tx.rs): the
 # router batches data frames per side when every live peer advertises

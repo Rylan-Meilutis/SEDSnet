@@ -1271,6 +1271,21 @@ int32_t seds_init_zstd_workspace(bool decode, bool encode, uint32_t window_log);
  * interrupt handler that can preempt a holder of that lock. */
 void seds_release_zstd_workspace(void);
 #endif
+/* Honest codec capabilities (every embedded build; host builds with
+ * SEDSNET_HONEST_CODEC_CAPS=ON): discovery advertises zstd payload decoding
+ * (and, with batching, zstd batches) only while the node says it can decode,
+ * and peers compress only toward nodes that advertise it. Embedded builds
+ * start unable; call seds_set_zstd_decode_capable(true) at start-up, before
+ * sides are added, only when the C heap has room for the ~31 KB decoder
+ * context (seds_init_zstd_workspace sets it from the reserved decoder). A
+ * node that receives zstd it does not advertise announces itself at its next
+ * discovery poll (at most once a second), so a sender that has not heard it
+ * yet, such as one on a shared bus it just joined, switches to plain
+ * payloads. */
+#if defined(SEDS_ENABLE_HONEST_CODEC_CAPS) && SEDS_ENABLE_HONEST_CODEC_CAPS
+void seds_set_zstd_decode_capable(bool capable);
+bool seds_zstd_decode_capable(void);
+#endif
 /* Packet FEC (SEDSnet 9.0). A side sends r repair frames after every block
  * of k frames it sends; a receiver rebuilds up to r lost frames per block.
  * Protected frames are unchanged; repairs are new frames (first byte 0x68,

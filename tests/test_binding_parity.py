@@ -148,6 +148,8 @@ C_ONLY = {
     "seds_pq_register_hw_hash": "firmware HASH peripheral hook (function pointers)",
     "seds_pq_register_hw_aes": "firmware AES/CRYP peripheral hook (function pointers)",
     "seds_pq_clear_hw": "firmware peripheral hooks",
+    "seds_set_zstd_decode_capable": "honest codec capabilities (embedded and opt-in C builds); Python wheels are hosted and always decode",
+    "seds_zstd_decode_capable": "honest codec capabilities (embedded and opt-in C builds); Python wheels are hosted and always decode",
 }
 
 # Present in Python only when the extension is built with the named feature.

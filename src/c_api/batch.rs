@@ -98,3 +98,24 @@ pub extern "C" fn seds_init_zstd_workspace(decode: bool, encode: bool, window_lo
 pub extern "C" fn seds_release_zstd_workspace() {
     crate::zstd_codec::release_zstd_workspace();
 }
+
+/// Declare whether this node can decode zstd (honest codec capabilities:
+/// every embedded build, and host builds with `SEDSNET_HONEST_CODEC_CAPS`).
+/// Discovery advertises payload compression (and, with batching, zstd
+/// batches) only while this is true, and peers send compressed payloads only
+/// to nodes that advertise it. Embedded builds start false; call it with
+/// true only after giving the C heap room for the ~31 KB decoder context
+/// (or use `seds_init_zstd_workspace`, which sets it). Call it at start-up,
+/// before sides are added.
+#[cfg(feature = "honest-codec-caps")]
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_set_zstd_decode_capable(capable: bool) {
+    crate::routing_config::set_zstd_decode_capable(capable);
+}
+
+/// Whether this node advertises zstd decoding now.
+#[cfg(feature = "honest-codec-caps")]
+#[unsafe(no_mangle)]
+pub extern "C" fn seds_zstd_decode_capable() -> bool {
+    crate::routing_config::zstd_decode_capable()
+}

@@ -455,6 +455,30 @@ symbol changed.
 
 ### Added
 
+- Honest zstd capability for C builds: CMake option
+  `SEDSNET_HONEST_CODEC_CAPS` (Cargo `honest-codec-caps`; always on for
+  embedded builds and with batching or the zstd workspace, which imply it)
+  and `seds_set_zstd_decode_capable(bool)` / `seds_zstd_decode_capable()`
+  (header macro `SEDS_ENABLE_HONEST_CODEC_CAPS`, defined by CMake). An
+  embedded board without the zstd workspace that has room on its C heap for
+  the ~31 KB decoder context now has a C call to advertise decoding; one
+  without room calls nothing and is sent plain payloads. **Behaviour change
+  (embedded, from the reliability fixes above):** embedded builds no longer
+  advertise zstd decoding until the board says so (or reserves a decoder
+  with `seds_init_zstd_workspace`), so peers stop compressing toward boards
+  that never declared a decoder.
+- A node that receives zstd it does not advertise decoding (a compressed
+  payload, or a zstd delta batch) announces itself on every side at its next
+  discovery poll, as at start-up, at most once per
+  `UNADVERTISED_ZSTD_ANNOUNCE_MS` (1 s). This narrows the silent-newcomer
+  window on shared buses: a sender that has not heard a node that just
+  joined (or whose announcement was lost) learns its capabilities within one
+  round trip instead of at the next discovery cadence, and sends plain
+  payloads. The payload is still decoded when the node can. Chosen over a
+  sender-side grace period, which would delay compression for every node on
+  every bus change; this costs one relaxed load per compressed frame
+  received, nothing on plain frames, and an announcement only when the
+  mismatch happens. Hosted builds without `honest-codec-caps` are unchanged.
 - cargo-fuzz targets in `fuzz/` (decoders, discovery payloads, the C entry
   points that take frame buffers, and router/relay RX end to end) and
   `tests/fuzz_regressions.rs`, which replays the committed minimized inputs.

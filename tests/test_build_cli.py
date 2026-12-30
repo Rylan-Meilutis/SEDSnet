@@ -53,6 +53,7 @@ class BuildCliTests(unittest.TestCase):
         link = [c for c in commands if any(str(a).endswith('feature_link_check.c') for a in c)]
         self.assertEqual(len(link), 1)
         self.assertIn('-DSEDS_ENABLE_ZSTD_WORKSPACE=1', link[0])
+        self.assertIn('-DSEDS_ENABLE_HONEST_CODEC_CAPS=1', link[0])
         self.assertEqual(sum(str(c[0]).endswith('feature_link_check') for c in commands), 1)
         self.assertEqual(sum('packet_routing_memory' in c for c in commands), 1)
         self.assertEqual(sum(c[:2] == ['cargo', 'bench'] for c in commands), 1)

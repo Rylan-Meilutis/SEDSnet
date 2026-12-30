@@ -294,6 +294,73 @@ pub fn zstd_decode_capable() -> bool {
     ZSTD_DECODE_CAPABLE.load(core::sync::atomic::Ordering::Relaxed)
 }
 
+/// Shortest time between two discovery announcements drawn by zstd this
+/// node does not advertise decoding (see [`note_zstd_received`]).
+#[cfg(feature = "honest-codec-caps")]
+pub const UNADVERTISED_ZSTD_ANNOUNCE_MS: u32 = 1_000;
+
+/// A peer sent zstd this node does not advertise decoding.
+#[cfg(feature = "honest-codec-caps")]
+static UNADVERTISED_ZSTD: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+/// Wrapping millisecond before which no such announcement is drawn (0: none
+/// drawn yet).
+#[cfg(feature = "honest-codec-caps")]
+static UNADVERTISED_ZSTD_NEXT_MS: core::sync::atomic::AtomicU32 =
+    core::sync::atomic::AtomicU32::new(0);
+
+/// A compressed payload (or zstd batch) arrived. When this node does not
+/// advertise zstd decoding, its sender has not heard this node's
+/// capabilities: a node that joined a shared bus and has not been heard yet
+/// (the silent-newcomer window), or one whose announcement was lost. The
+/// router's next discovery poll then announces this node at once, so every
+/// sender on the bus learns it and sends plain payloads. One relaxed load
+/// per compressed frame; nothing on the plain-frame path.
+#[cfg(feature = "honest-codec-caps")]
+#[inline]
+pub(crate) fn note_zstd_received() {
+    if !zstd_decode_capable() {
+        note_unadvertised_zstd();
+    }
+}
+
+/// See [`note_zstd_received`]; for zstd this node can never decode.
+#[cfg(feature = "honest-codec-caps")]
+#[cold]
+#[inline(never)]
+pub(crate) fn note_unadvertised_zstd() {
+    UNADVERTISED_ZSTD.store(true, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether an announcement for unadvertised zstd is due now; claims it (at
+/// most one per [`UNADVERTISED_ZSTD_ANNOUNCE_MS`]). One relaxed load when
+/// none is pending. Process-wide, like the capability itself: in a process
+/// with several routers the first to poll announces.
+#[cfg(feature = "honest-codec-caps")]
+#[inline]
+pub(crate) fn take_unadvertised_zstd_announce(now_ms: u64) -> bool {
+    UNADVERTISED_ZSTD.load(core::sync::atomic::Ordering::Relaxed)
+        && claim_unadvertised_zstd_announce(now_ms)
+}
+
+#[cfg(feature = "honest-codec-caps")]
+#[cold]
+#[inline(never)]
+fn claim_unadvertised_zstd_announce(now_ms: u64) -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let now = now_ms as u32;
+    let next = UNADVERTISED_ZSTD_NEXT_MS.load(Relaxed);
+    if next != 0 && (now.wrapping_sub(next) as i32) < 0 {
+        return false;
+    }
+    UNADVERTISED_ZSTD_NEXT_MS.store(
+        now.wrapping_add(UNADVERTISED_ZSTD_ANNOUNCE_MS).max(1),
+        Relaxed,
+    );
+    UNADVERTISED_ZSTD.store(false, Relaxed);
+    true
+}
+
 /// Immutable internal presets for the shared engine. Public compatibility
 /// facades choose a preset; forwarding can never grant application ownership.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

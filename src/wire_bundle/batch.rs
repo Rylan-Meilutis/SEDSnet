@@ -860,9 +860,13 @@ pub fn unpack_batch(
                 super::lz_lite::decompress(src, raw, &mut owned).ok_or(BAD)?;
             } else {
                 #[cfg(not(feature = "batch-zstd"))]
-                return Err(BAD);
+                {
+                    crate::routing_config::note_unadvertised_zstd();
+                    return Err(BAD);
+                }
                 #[cfg(feature = "batch-zstd")]
                 {
+                    crate::routing_config::note_zstd_received();
                     owned.resize(raw, 0);
                     let n = crate::zstd_codec::decompress(src, &mut owned[..]).ok_or(BAD)?;
                     if n != raw {

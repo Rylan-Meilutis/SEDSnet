@@ -232,6 +232,8 @@ pub(super) mod payload_compression {
         if expected_len > max_decompressed_len(compressed.len()) {
             return Err(TelemetryError::Unpack("decompressed size mismatch"));
         }
+        #[cfg(feature = "honest-codec-caps")]
+        crate::routing_config::note_zstd_received();
         let mut out = vec![0u8; expected_len];
         let written = crate::zstd_codec::decompress(compressed, &mut out[..])
             .ok_or(TelemetryError::Unpack("decompression failed"))?;

@@ -64,8 +64,34 @@ impl Router {
         slot.undescribed = Some((name, now_ms));
     }
 
+    /// Announce this node on every side as at start-up (its address and link
+    /// capabilities, endpoints and topology): a peer sent zstd this node does
+    /// not advertise decoding, so that peer has not heard this node.
+    #[cfg(feature = "honest-codec-caps")]
+    #[cold]
+    #[inline(never)]
+    fn announce_capabilities_now(&self) -> TelemetryResult<()> {
+        {
+            let mut st = self.state.lock();
+            for side in 0..st.sides.len() {
+                st.discovery_side_throttle
+                    .entry(side)
+                    .or_default()
+                    .set_has_sent_full(false);
+            }
+        }
+        self.queue_discovery_announce(false, false)
+    }
+
     pub(super) fn poll_discovery_announce(&self) -> TelemetryResult<bool> {
         let now_ms = self.clock.now_ms();
+        // A peer sent zstd this node does not advertise decoding: it has not
+        // heard this node yet (a newcomer on a shared bus, or a lost
+        // announcement). Announce now instead of at the next cadence.
+        #[cfg(feature = "honest-codec-caps")]
+        if crate::routing_config::take_unadvertised_zstd_announce(now_ms) {
+            self.announce_capabilities_now()?;
+        }
         // One lock serves the whole poll unless a recovery request has to be
         // sent (sending takes the lock itself).
         let mut st = self.state.lock();

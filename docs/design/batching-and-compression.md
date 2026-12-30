@@ -546,6 +546,7 @@ board opts in; the full test suite passes that way with every feature on.
 | `batch-delta` | `SEDSNET_BATCH_DELTA` | router batching on every side; receives `0x6A`; lz-lite outer codec; advertises `BATCH_DELTA \| BATCH_LZ` |
 | `batch-zstd` | `SEDSNET_BATCH_ZSTD` | the zstd outer codec for large batches; advertises `BATCH_ZSTD` when this node can decode zstd |
 | `zstd-workspace` | `SEDSNET_ZSTD_WORKSPACE` | zstd contexts from SEDSnet's allocator (section 15) |
+| `honest-codec-caps` | `SEDSNET_HONEST_CODEC_CAPS` | advertise zstd decoding only as declared (`seds_set_zstd_decode_capable`); implied by `embedded`, `batch-delta` and `zstd-workspace` |
 
 **Runtime values** (`RuntimeTuningConfig`, C `SedsRuntimeTuningConfig`,
 Python `set_runtime_tuning_config`); defaults can also be set at build time

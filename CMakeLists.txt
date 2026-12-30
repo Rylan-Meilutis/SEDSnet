@@ -68,6 +68,9 @@ option(SEDSNET_COMPACT_BUNDLE "Embedded: build negotiated compact-bundle radio f
 option(SEDSNET_BATCH_DELTA "Router-owned delta batching per side (lz-lite outer codec)" OFF)
 option(SEDSNET_BATCH_ZSTD "Delta batching with the zstd outer codec too (implies SEDSNET_BATCH_DELTA)" OFF)
 option(SEDSNET_ZSTD_WORKSPACE "zstd contexts from SEDSnet's allocator, sized by seds_init_zstd_workspace" OFF)
+option(SEDSNET_HONEST_CODEC_CAPS
+    "Advertise zstd decoding only where seds_set_zstd_decode_capable says so (always on for embedded builds and with batching or the zstd workspace)"
+    OFF)
 option(SEDSNET_FEC "Embedded: build packet FEC (Reed-Solomon repairs; host builds always have it)" OFF)
 option(SEDSNET_FEC_XOR "Build packet FEC limited to one XOR repair per block (smaller; radio-relay boards)" OFF)
 option(SEDSNET_FEC_DECODE_XOR
@@ -246,6 +249,9 @@ endif ()
 if (SEDSNET_ZSTD_WORKSPACE)
     list(APPEND RS_ARGS_BOOTSTRAP "--features" "zstd-workspace")
 endif ()
+if (SEDSNET_HONEST_CODEC_CAPS)
+    list(APPEND RS_ARGS_BOOTSTRAP "--features" "honest-codec-caps")
+endif ()
 if (SEDSNET_FEC_XOR)
     list(APPEND RS_ARGS_BOOTSTRAP "--features" "fec-xor")
 elseif (SEDSNET_FEC)
@@ -387,6 +393,12 @@ if (SEDSNET_BATCH_DELTA OR SEDSNET_BATCH_ZSTD)
 endif ()
 if (SEDSNET_ZSTD_WORKSPACE)
     target_compile_definitions(sedsnet INTERFACE SEDS_ENABLE_ZSTD_WORKSPACE=1)
+endif ()
+# Cargo features `embedded`, `batch-delta` and `zstd-workspace` imply
+# `honest-codec-caps`.
+if (SEDSNET_HONEST_CODEC_CAPS OR SEDSNET_EMBEDDED_BUILD OR SEDSNET_ZSTD_WORKSPACE
+        OR SEDSNET_BATCH_DELTA OR SEDSNET_BATCH_ZSTD)
+    target_compile_definitions(sedsnet INTERFACE SEDS_ENABLE_HONEST_CODEC_CAPS=1)
 endif ()
 if (SEDSNET_PQ_SYMMETRIC OR SEDSNET_PQ_KEM OR SEDSNET_PQ_DSA OR SEDSNET_PQ_DSA_VERIFY
         OR SEDSNET_PQ_SLH_VERIFY OR SEDSNET_CRYPTO_HW_HASH OR SEDSNET_CRYPTO_HW_AES)
