@@ -51,6 +51,19 @@ fn unadvertised_zstd_draws_one_announcement_per_interval() {
         !zstd_decode_capable(),
         "embedded builds start without a decoder"
     );
+    // With the zstd workspace, a board reserves only what it declares: an
+    // encoder (to build the test's compressed frames) and no decoder, like a
+    // board that cannot decode. Without it, zstd's one-shot calls decode.
+    #[cfg(feature = "zstd-workspace")]
+    sedsnet::zstd_codec::init_zstd_workspace(&sedsnet::zstd_codec::ZstdWorkspaceConfig {
+        decode: false,
+        encode: true,
+        window_log: 11,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(!zstd_decode_capable());
+    let decodes = usize::from(!cfg!(feature = "zstd-workspace"));
     let ep = register_endpoint_with_description("UNADVERTISED_ZSTD_SINK", "", false).unwrap();
     let ty = register_data_type_with_description(
         "UNADVERTISED_ZSTD_VALUE",
@@ -105,17 +118,19 @@ fn unadvertised_zstd_draws_one_announcement_per_interval() {
         assert!(frame.len() < 300, "the payload went out compressed");
         frame
     };
-    node.rx_packed_from_side(&compressed(1), side).unwrap();
+    // Refused (decoding fails) where the node has no decoder.
+    let _ = node.rx_packed_from_side(&compressed(1), side);
     poll(&node);
     assert_eq!(
         delivered.load(Ordering::Relaxed),
-        1,
+        decodes,
         "still decoded when possible"
     );
     assert!(discovery_frames(&out) > 0, "announced at the next poll");
 
     // Within the interval: no second announcement, the next one waits.
-    node.rx_packed_from_side(&compressed(2), side).unwrap();
+    // Refused (decoding fails) where the node has no decoder.
+    let _ = node.rx_packed_from_side(&compressed(2), side);
     poll(&node);
     assert_eq!(discovery_frames(&out), 0, "at most one per interval");
     now.fetch_add(u64::from(UNADVERTISED_ZSTD_ANNOUNCE_MS), Ordering::Relaxed);
@@ -132,9 +147,10 @@ fn unadvertised_zstd_draws_one_announcement_per_interval() {
     now.fetch_add(u64::from(UNADVERTISED_ZSTD_ANNOUNCE_MS), Ordering::Relaxed);
     poll(&node);
     out.lock().unwrap().clear();
-    node.rx_packed_from_side(&compressed(3), side).unwrap();
+    // Refused (decoding fails) where the node has no decoder.
+    let _ = node.rx_packed_from_side(&compressed(3), side);
     poll(&node);
     set_zstd_decode_capable(false);
-    assert_eq!(delivered.load(Ordering::Relaxed), 3);
+    assert_eq!(delivered.load(Ordering::Relaxed), 3 * decodes);
     assert_eq!(discovery_frames(&out), 0, "advertised: no announcement");
 }
