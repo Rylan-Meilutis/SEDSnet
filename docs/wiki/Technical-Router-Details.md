@@ -379,7 +379,7 @@ must not change what a later genuine sealed frame is judged by:
   delivered again once its source's windows no longer cover it, its run is not remembered (one
   the receiver never heard, or more than 4 restarts back) and the ID caches have forgotten it
   (best-effort frames accepted by their window are never in the ID caches: such a frame judged
-  by packet ID is delivered once more).
+  by packet ID is delivered again each time the ID caches have forgotten it).
   Such a frame of an unremembered run starts a window as a new boot would; a source stamping
   uptime, or one whose clock stepped back, gives no order between runs, so two such frames in a
   row can discard its current run's window. A receiver that restarts has no windows or caches: every recorded sealed frame of the

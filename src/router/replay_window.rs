@@ -152,9 +152,6 @@ impl SealedSource {
         self.next = ((usize::from(self.next) + 1) % EPOCH_HISTORY) as u8;
     }
 
-    /// Whether a frame of `epoch` stamped `ts` belongs to a remembered run:
-    /// one of its epochs, and no newer than anything accepted in it (a
-    /// newer frame is a later boot that drew that epoch again).
     /// The newest timestamp of `epoch`'s remembered run (0: not
     /// remembered). A window started again in that epoch takes it as its
     /// `old_run_ts`: that run's frames are judged by packet ID, never new.
@@ -166,6 +163,9 @@ impl SealedSource {
             .map_or(0, |(_, newest)| *newest)
     }
 
+    /// Whether a frame of `epoch` stamped `ts` belongs to a remembered run:
+    /// one of its epochs, and no newer than anything accepted in it (a
+    /// newer frame is a later boot that drew that epoch again).
     fn is_old_run(&self, epoch: u16, ts: u64) -> bool {
         self.epochs
             .iter()

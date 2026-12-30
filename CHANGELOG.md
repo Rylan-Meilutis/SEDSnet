@@ -236,7 +236,8 @@ C++ code that stored those returns as `SedsResult` must follow (see
     while its run is remembered, or while the packet-ID caches remember it
     (reliable frames are kept there over the senders' re-send window;
     best-effort frames accepted by their window are not kept there, so a
-    recorded best-effort frame judged by packet ID is delivered once more).
+    recorded best-effort frame judged by packet ID is delivered again each
+    time the ID caches have forgotten it).
     Otherwise it is delivered again, and these remain: a frame of a run the
     receiver never heard or no longer remembers (before the receiver
     started, or more than 4 restarts back) starts a window as a new boot
