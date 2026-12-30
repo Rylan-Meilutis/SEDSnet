@@ -78,7 +78,7 @@ unsafe fn render(view: &PacketView) {
 }
 
 pub fn c_abi(data: &[u8]) {
-    crate::setup();
+    super::setup();
     let (p, n) = (data.as_ptr(), data.len());
     // SAFETY: every pointer is `data` with its length, a handle the library
     // returned and frees below, or a view of such a handle.

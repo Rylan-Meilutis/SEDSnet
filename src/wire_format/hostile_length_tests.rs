@@ -33,18 +33,24 @@ fn compressed_logical_size_is_bounded_by_the_input() {
 
 /// A sealed payload's plaintext length is a wire field too: it cannot exceed
 /// the ciphertext, and nothing is allocated for a length that does.
+#[cfg(feature = "cryptography")]
 #[test]
 fn sealed_plaintext_length_is_bounded_by_the_ciphertext() {
+    const SOURCE: u32 = 0x0102_0304;
     let mut frame = Vec::new();
     uleb(0, &mut frame); // key id
     uleb(u64::MAX / 2 + 2, &mut frame); // plaintext length
-    uleb(1, &mut frame); // nonce length
-    frame.push(0xAA);
+    uleb(E2E_NONCE_LEN as u64, &mut frame); // nonce length
+    frame.extend_from_slice(&SOURCE.to_le_bytes()); // sealer: the source
+    frame.extend_from_slice(&[0xAA; E2E_NONCE_LEN - 4]);
     uleb(1, &mut frame); // tag length
     frame.push(0xBB);
     frame.extend_from_slice(&[1, 2, 3]); // ciphertext
     let mut r = ByteReader::new(&frame);
-    assert!(read_encrypted_payload(&mut r, &[], usize::MAX).is_err());
+    assert!(matches!(
+        read_encrypted_payload(&mut r, &[], 0..0, usize::MAX, SOURCE),
+        Err(TelemetryError::Unpack("bad e2e payload length"))
+    ));
 }
 
 /// An inline static shape whose count times the element size overflows is
