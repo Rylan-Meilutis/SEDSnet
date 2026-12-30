@@ -324,7 +324,8 @@ runtime values instead of per-side options, priority 128 as the bypass line
 frame (the waiting batch keeps its delay, and the bypass frame goes first),
 and no turn trigger yet. After review, reliable types (ordered and
 unordered), `Error`-class and `ABORT` types never wait either, and a due
-batch leaves after the frames already queued.
+batch leaves after the frames already queued. (11.1.0 removed every rule by
+type name: only declarations count, see the list below.)
 
 Per side (`SideOptions`, phase 2): `max_delay_ms`, `max_bytes` (the side's
 MTU, 160 B on radio), `max_items` (≤ 64), `codec`.
@@ -582,13 +583,13 @@ side's header-template history. A frame joins the side's pending batch when:
      umbilical and a radio) delivered late or not at all; with reliable
      frames waiting, round-trip samples read as 0 and skewed the
      umbilical-versus-radio choice;
-   - `Error`-class types and any type named `ABORT`. ABORT has schema
-     priority 0 and reaches the urgent band only when the application calls
-     `set_type_scheduling_class`, which only some nodes do; without this rule
-     an auto-ABORT from a valve or actuator board, or one passing through a
-     relay, would have waited in a batch;
+   - `Error`-class types. (Until 11.0 also any type named `ABORT`, because
+     an emergency-stop type of schema priority 0 reached the urgent band only
+     on nodes that called `set_type_scheduling_class`. Since 11.1.0 names
+     never count: every node, relays included, must declare such a type
+     urgent, give it a command priority or make it reliable.)
    - command types: schema priority at least `COMMAND_SCHEMA_PRIORITY`
-     (128) or a name ending in `_COMMAND`. Commands of schema priority 200
+     (128). (Until 11.0 also a name `COMMAND` or ending in `_COMMAND`.) Commands of schema priority 200
      are also above the default bypass line, but a node that raises
      `batch_bypass_priority`, or a frame sent with a lower priority than its
      schema's, must not delay one; an unreliable command (a DAC set-point,

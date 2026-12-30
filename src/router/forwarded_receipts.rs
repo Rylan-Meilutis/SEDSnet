@@ -355,22 +355,22 @@ impl Router {
     }
 
     #[cfg(feature = "std")]
-    /// An urgent-class item (see [`crate::set_type_scheduling_class`]) or any
-    /// type named `ABORT`.
+    /// An item of a type the application declared urgent (see
+    /// [`crate::set_type_scheduling_class`]). Names never count.
     pub(super) fn is_urgent_item(data: &RouterItem) -> bool {
-        Self::item_data_type(data)
-            .is_ok_and(|ty| crate::type_is_urgent(ty) || *ty.as_str() == *"ABORT")
+        Self::item_data_type(data).is_ok_and(crate::type_is_urgent)
     }
 
     // Select at most one in-flight packet per ordered type. Waiting messages
     // share the existing bounded pending window, not an unbounded extra queue.
     /// Completes one pending end-to-end reliable send this router originated
     /// when the application holds other proof of delivery (a board's
-    /// BOARD_STATE_STATUS reply to a BOARD_RECOVERY_REQUEST). Its retries stop
-    /// and ordered successors are released; copies already handed to a
-    /// transport still go out. Urgent types (ABORT, see
-    /// [`crate::set_type_scheduling_class`]) and any type named `ABORT` are
-    /// never completed this way: `Err(PermissionDenied)`, nothing changes.
+    /// status reply to a recovery request). Its retries stop and ordered
+    /// successors are released; copies already handed to a transport still
+    /// go out. Types the application declared urgent (see
+    /// [`crate::set_type_scheduling_class`]) are never completed this way:
+    /// `Err(PermissionDenied)`, nothing changes. Only that declaration
+    /// counts, never a type's name.
     /// `Ok(false)` when nothing was pending under that id.
     pub fn complete_reliable(&self, packet_id: u64) -> TelemetryResult<bool> {
         let ty = {
@@ -380,7 +380,7 @@ impl Router {
                 Some(sent) => Self::item_data_type(&sent.data)?,
             }
         };
-        if crate::type_is_urgent(ty) || *ty.as_str() == *"ABORT" {
+        if crate::type_is_urgent(ty) {
             return Err(TelemetryError::PermissionDenied);
         }
         let removed = self

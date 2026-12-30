@@ -155,7 +155,8 @@ seds_router_configure_timesync(router, true, 2, 100, 5000, 2000, 2000);
 With SEDSnet built with `SEDSNET_BATCH_DELTA=ON`, the router batches data frames on every side
 whose live peers all advertise batch decoding; the `batch_*` fields above are the only settings.
 Acks, discovery, time sync and frames at or above `batch_bypass_priority` never wait, nor do
-reliable, `Error`-class, `ABORT` and urgent types. `seds_router_next_batch_deadline_ms` says how
+reliable, `Error`-class, command-priority (schema priority >= 128) and declared-urgent types
+(names never matter). `seds_router_next_batch_deadline_ms` says how
 long the service loop may sleep before a batch is due (-1: none waits); call
 `seds_router_flush_side_batches` before freeing a router. With
 `SEDSNET_ZSTD_WORKSPACE=ON`, call `seds_init_zstd_workspace` once at start-up so zstd contexts come
@@ -214,10 +215,10 @@ void app_init(void)
         64);
 }
 
-void app_log_flight_state(uint8_t state)
+void app_log_system_state(uint8_t state)
 {
     SedsTypeRef ty;
-    if (seds_type_ref_by_name(SEDS_NAME_LITERAL("FLIGHT_STATE"), &ty) == SEDS_OK) {
+    if (seds_type_ref_by_name(SEDS_NAME_LITERAL("SYSTEM_STATE"), &ty) == SEDS_OK) {
         seds_global_router_log_typed(ty, &state, 1, sizeof(state), SEDS_EK_UNSIGNED, NULL, 0);
     }
 }
@@ -393,7 +394,7 @@ static SedsResult can_tx(const uint8_t *bytes, size_t len, void *user)
 }
 
 static SedsWrapperRouter telemetry;
-static SedsTypeRef flight_state_ty;
+static SedsTypeRef system_state_ty;
 
 void telemetry_init(void)
 {
@@ -402,7 +403,7 @@ void telemetry_init(void)
     cfg.configure_timesync = true;
     cfg.timesync_role = 0; /* consumer */
 
-    (void)seds_type_ref_by_name(SEDS_NAME_LITERAL("FLIGHT_STATE"), &flight_state_ty);
+    (void)seds_type_ref_by_name(SEDS_NAME_LITERAL("SYSTEM_STATE"), &system_state_ty);
     (void)seds_wrapper_router_init(&telemetry, &cfg);
     (void)seds_wrapper_router_add_packed_small_side(
         &telemetry,
@@ -424,11 +425,11 @@ void telemetry_rx_can(const uint8_t *bytes, size_t len)
     );
 }
 
-void telemetry_publish_flight_state(uint8_t state)
+void telemetry_publish_system_state(uint8_t state)
 {
     (void)seds_wrapper_router_log_typed(
         &telemetry,
-        flight_state_ty,
+        system_state_ty,
         &state,
         1,
         sizeof(state),
@@ -455,14 +456,14 @@ Equal-timestamp updates retain arrival order, and another writer can replace a l
 nonce and packet ID are deduplication identities rather than revisions.
 
 ```C
-SedsTypeRef flight_state_ty;
-seds_type_ref_by_name(SEDS_NAME_LITERAL("FLIGHT_STATE"), &flight_state_ty);
+SedsTypeRef system_state_ty;
+seds_type_ref_by_name(SEDS_NAME_LITERAL("SYSTEM_STATE"), &system_state_ty);
 
-seds_global_router_enable_network_variable(flight_state_ty, true, true);
-seds_global_router_on_network_variable_update(flight_state_ty, on_flight_state_update, NULL);
+seds_global_router_enable_network_variable(system_state_ty, true, true);
+seds_global_router_on_network_variable_update(system_state_ty, on_system_state_update, NULL);
 
 /* If stale or missing, this queues an internal refresh and returns 0 until a value arrives. */
-int32_t need = seds_global_router_get_network_variable_packed_len(flight_state_ty, 1000U);
+int32_t need = seds_global_router_get_network_variable_packed_len(system_state_ty, 1000U);
 seds_global_router_process(0);
 ```
 
@@ -478,7 +479,7 @@ If the managed variable carries sensitive state, mark its data type as requiring
 create the router with an E2E mode:
 
 ```C
-seds_dtype_set_e2e_encryption_policy((uint32_t)flight_state_ty.id, SEDS_E2E_REQUIRE_ON);
+seds_dtype_set_e2e_encryption_policy((uint32_t)system_state_ty.id, SEDS_E2E_REQUIRE_ON);
 
 SedsWrapperRouterConfig cfg = seds_wrapper_router_default_config();
 cfg.sender = SEDS_NAME_LITERAL("CONTROLLER");
@@ -503,7 +504,7 @@ wants typed helpers without the C macro layer:
 void publish_state(SedsRouter *router, uint8_t state)
 {
     SedsTypeRef ty{};
-    if (seds::type_ref_by_name(SEDS_NAME_LITERAL("FLIGHT_STATE"), ty) == SEDS_OK) {
+    if (seds::type_ref_by_name(SEDS_NAME_LITERAL("SYSTEM_STATE"), ty) == SEDS_OK) {
         (void)seds::set_e2e_encryption_policy(ty, SEDS_E2E_REQUIRE_ON);
         (void)seds::router_log(router, ty, &state, 1);
     }

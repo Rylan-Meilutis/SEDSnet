@@ -366,7 +366,7 @@ packet. One CRC32 ends the bundle and covers all of it; a damaged bundle deliver
 `record_crc` every record also carries the CRC32 of the canonical frame it rebuilds: when the
 bundle check fails (a transport that passes damaged frames up), each record that still passes its
 own check is delivered (a record eliding fields of a damaged one fails its own check). A frame the
-receiving router refuses does not stop the others. Urgent frames (ABORT)
+receiving router refuses does not stop the others. Frames of urgent types
 stay standalone canonical frames; sealed frames are never bundled.
 
 ### Per-hop integrity for link layers

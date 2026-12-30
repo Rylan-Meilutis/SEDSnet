@@ -276,8 +276,8 @@ impl Router {
 
     /// Retires `owners` from every pending end-to-end frame: a frame then
     /// completes once its remaining owners acknowledge it, and one owed to no
-    /// one else completes now. An ABORT or urgent frame is never completed
-    /// this way (as with complete_reliable): it keeps such an owner while no
+    /// one else completes now. A frame of a declared-urgent type is never
+    /// completed this way (as with complete_reliable): it keeps such an owner while no
     /// one else still owes it, and retries out its own span. Returns the
     /// number of frames retired from.
     pub(super) fn retire_owners_from_pending(
@@ -294,9 +294,8 @@ impl Router {
             ..
         } = &mut *st;
         for (packet_id, sent) in end_to_end_reliable_tx.iter_mut() {
-            let protected = Self::item_data_type(&sent.data)
-                .is_ok_and(|ty| crate::type_is_urgent(ty) || *ty.as_str() == *"ABORT");
-            // A silent owner stays owed every Ordered, ABORT and urgent frame:
+            let protected = Self::item_data_type(&sent.data).is_ok_and(crate::type_is_urgent);
+            // A silent owner stays owed every Ordered and urgent frame:
             // only the application decides to forget a peer from those.
             if silent && (protected || sent.ordered_type.is_some()) {
                 continue;

@@ -15,7 +15,7 @@
 //! target hash, by its 1-byte position in that list instead of 4-5 or 8 bytes.
 //! A bundle that uses the table carries a 16-bit check of the table; a
 //! receiver whose table differs (or that has none) drops such records rather
-//! than guess. Urgent frames (ABORT) never travel in a bundle: they stay
+//! than guess. Frames of urgent types never travel in a bundle: they stay
 //! self-contained canonical frames that decode with no prior state.
 //!
 //! ```text

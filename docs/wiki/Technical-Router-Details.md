@@ -218,7 +218,7 @@ on the lowest-latency path.
   first, then any judged down (a path judged down may only be idle; an urgent frame never depends
   on that judgement). The receiver's duplicate filter keeps the first copy; a copy arriving after
   the filter has forgotten the ID (a slow path's backlog) is delivered again, so urgent handlers
-  must be idempotent, as ABORT is.
+  must be idempotent.
 - Ordered types keep one path while frames are in flight on it (hop reliable history or modelled
   backlog), since receivers order per link; they move once the old path has drained
   (estimation; otherwise the monotonic expected arrivals keep their order in the model).
@@ -485,6 +485,20 @@ normal timeout retransmit for that exact packet, but an explicit `RELIABLE_PACKE
 still replay it. Once the missing packet arrives, the receiver immediately releases the contiguous
 buffered run and sends cumulative ACKs. The end-to-end holder verification layer piggybacks on
 that model instead of reintroducing a blocking per-side gate.
+
+### Declared urgency, never names
+
+Only what the application declares changes how a type is treated; SEDSnet never looks at a type's
+name (since 11.1.0; until 11.0 `ABORT`, `COMMAND` and `*_COMMAND` were special). A type declared
+urgent (`set_type_scheduling_class(ty, -1)`, C `seds_dtype_set_scheduling_class`, Python
+`set_data_type_scheduling_class`) is never completed by `complete_reliable`
+(`PermissionDenied`), never retired from a pending frame's owners while no one else still owes it
+(`forget_peer`, the silent-owner rule), never delta-batched, scheduled above SEDSnet's network
+control and re-sent on the handoff clock. Schema priority of at least `COMMAND_SCHEMA_PRIORITY`
+(128), the `Error` class or a reliable mode keeps a type out of delta batches. The urgent table is
+process-wide and holds 8 types; the call returns `false` when it is full, so check it. Every node
+that sends, relays or receives a safety type must declare it, relays included: a relay that does not
+batches and retires it like ordinary data.
 
 ## Default routing model
 

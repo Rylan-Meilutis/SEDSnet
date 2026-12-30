@@ -286,7 +286,7 @@ pub fn message_priority(ty: DataType) -> u8 {
 }
 
 /// Types an application has placed above SEDSnet's own network control
-/// (signed scheduling priority < 0), e.g. ABORT. Stored as `type id + 1`;
+/// (signed scheduling priority < 0), e.g. an emergency stop. Stored as `type id + 1`;
 /// local scheduling policy only: it is not part of the schema identity and
 /// never travels on the wire, so old and new nodes interoperate.
 static URGENT_TYPES: [core::sync::atomic::AtomicU32; 8] =

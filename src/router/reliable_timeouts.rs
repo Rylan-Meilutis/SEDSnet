@@ -229,7 +229,7 @@ impl Router {
 
         {
             let mut st = self.state.lock();
-            // Urgent traffic (the ABORT class) keeps the handoff-based clock:
+            // Urgent traffic (declared urgent) keeps the handoff-based clock:
             // it never re-sends later than before drain tracking existed.
             #[cfg(feature = "std")]
             for (id, at) in drained {
@@ -285,11 +285,10 @@ impl Router {
                     // others once they are retired below, from it and from the
                     // other Unordered frames. Never an Ordered frame (its
                     // exhaustion, with the owners that missed it, is what the
-                    // application re-sends from, e.g. the station's Aborted
-                    // FLIGHT_STATE) and never an ABORT or urgent frame.
+                    // application re-sends from, e.g. a state variable) and
+                    // never a frame of a declared-urgent type.
                     if sent.ordered_type.is_none()
-                        && !Self::item_data_type(&sent.data)
-                            .is_ok_and(|ty| crate::type_is_urgent(ty) || *ty.as_str() == *"ABORT")
+                        && !Self::item_data_type(&sent.data).is_ok_and(crate::type_is_urgent)
                         && sent.pending_destinations.len() < Self::frozen_owner_count(&sent.data)
                     {
                         for owner in sent.pending_destinations.keys() {

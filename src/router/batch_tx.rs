@@ -11,9 +11,8 @@
 //!
 //! Never batched, so never delayed, whatever the application configured:
 //! frames of reliable types (ordered or unordered), frames of `Error`-class
-//! types or of a type named `ABORT`, frames of command types (schema
-//! priority at least [`crate::config::COMMAND_SCHEMA_PRIORITY`] or a name
-//! ending in `_COMMAND`), frames of urgent types
+//! types, frames of command types (schema priority at least
+//! [`crate::config::COMMAND_SCHEMA_PRIORITY`]), frames of urgent types
 //! ([`crate::set_type_scheduling_class`]), frames at or above
 //! `batch_bypass_priority` (acks, discovery, time sync), frames carrying a
 //! reliable header, frames of a latest-value turn, sealed frames and frames
@@ -92,9 +91,10 @@ impl PendingBatch {
 /// A type whose frames never wait in a batch, whatever the configuration:
 /// SEDSnet's own control types (acks, discovery, time sync, managed
 /// variables), reliable types (their acks, retransmission timers and
-/// round-trip samples assume the frame left when it was offered), safety
-/// and command types by schema ([`crate::config::message_never_batches`])
-/// and urgent types.
+/// round-trip samples assume the frame left when it was offered),
+/// `Error`-class and command-priority types
+/// ([`crate::config::message_never_batches`]) and urgent types. Names never
+/// count.
 fn batch_exempt_type_uncached(ty: DataType) -> bool {
     is_internal_control_type(ty)
         || matches!(
@@ -119,8 +119,8 @@ fn batch_exempt_by_delivery_meta(ty: DataType) -> bool {
         || priority >= crate::config::COMMAND_SCHEMA_PRIORITY
 }
 
-/// Exempt flags by type, so a frame costs one atomic load instead of a
-/// schema lookup and a name compare. Slot word: `id << 16 | generation << 1
+/// Exempt flags by type, so a frame costs one atomic load instead of
+/// schema and urgent-table lookups. Slot word: `id << 16 | generation << 1
 /// | exempt` for type ids below 65536 (others are looked up each time);
 /// the schema generation (low 15 bits) retires entries when the schema or
 /// the urgent table changes. A cached "exempt" is trusted; a cached "not

@@ -75,8 +75,8 @@ impl Router {
         /* Managed-variable ownership is advertised independently from normal
          * endpoint handlers.  Using topology-board endpoint overlap here can
          * silently narrow a variable update to one segment once detailed
-         * topology arrives (for example FLIGHT_STATE is a conventional
-         * endpoint on the fill side but only a managed variable on avionics).
+         * topology arrives (for example a state type that is a conventional
+         * endpoint on one segment but only a managed variable on another).
          * Freeze one destination contract per advertising segment instead;
          * its announcer is the segment router that can ACK and replicate the
          * value to the owners behind it. */

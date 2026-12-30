@@ -387,7 +387,7 @@ impl Router {
     fn process_tx_queue_with_timeout_impl(&self, timeout_ms: u32) -> TelemetryResult<()> {
         let result = self.process_tx_queue_pass(timeout_ms);
         // Due delta batches leave after the pass's queued frames, so a batch
-        // never takes the link ahead of an ABORT or command already waiting.
+        // never takes the link ahead of an urgent frame or command already waiting.
         #[cfg(feature = "batch-delta")]
         self.batch_flush_due();
         result

@@ -804,8 +804,9 @@ fn plain_type(name: &str, reliable: ReliableMode, priority: u8) -> DataType {
 
 /// Commands never batch by their type, not only by the priority a frame
 /// carries against `batch_bypass_priority`: an unreliable type with a
-/// command's schema priority (a DAC command, say) and a type named as a
-/// command are exempt; ordinary data is not.
+/// command's schema priority (a DAC command, say) is exempt; ordinary data
+/// is not, and neither is a type merely named as a command (names never
+/// count since 11.1.0).
 #[test]
 fn command_types_are_exempt_by_type() {
     use super::batch_tx::batch_exempt_type;
@@ -814,10 +815,10 @@ fn command_types_are_exempt_by_type() {
     let line = plain_type("BR_TEST_PRIORITY_LINE", ReliableMode::None, 128);
     let below = plain_type("BR_TEST_PRIORITY_BELOW", ReliableMode::None, 127);
     let commanded = plain_type("BR_TEST_COMMANDED", ReliableMode::None, 10);
-    for ty in [dac, named, line] {
+    for ty in [dac, line] {
         assert!(batch_exempt_type(ty), "{ty:?}");
     }
-    for ty in [below, commanded, data_ty()] {
+    for ty in [below, commanded, named, data_ty()] {
         assert!(!batch_exempt_type(ty), "{ty:?}");
     }
 }

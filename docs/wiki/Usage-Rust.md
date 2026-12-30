@@ -145,7 +145,9 @@ every side whose live peers all advertise batch decoding: frames wait at most
 `batch_max_delay_ms` (0 turns batching off), a batch frame is at most `batch_max_bytes` and the
 side's `max_frame_bytes`, and frames whose transport priority is at least
 `batch_bypass_priority` (acks, discovery, time sync, high-priority commands) never wait; nor do
-reliable types, `Error`-class types, types named `ABORT` and urgent types, whatever the settings.
+reliable types, `Error`-class types, command-priority types (schema priority at least
+`COMMAND_SCHEMA_PRIORITY`, 128) and urgent types, whatever the settings. Names never matter: a type
+is kept out of batches only by what the application declares.
 `Router::next_batch_deadline_ms()` says how long a service loop may sleep before a batch is due;
 call `Router::flush_side_batches()` before dropping a router, which drops waiting batches. Batches of `batch_zstd_min_items` or more use zstd when both ends can; smaller ones use
 lz-lite. Receiving needs no setting. See `docs/design/batching-and-compression.md`.
@@ -223,10 +225,10 @@ use sedsnet::{
     ReliableMode,
 };
 
-let flight_state = register_data_type_id_with_description_and_e2e_encryption(
+let system_state = register_data_type_id_with_description_and_e2e_encryption(
     DataType(3100),
-    "FLIGHT_STATE",
-    "network-managed flight state",
+    "SYSTEM_STATE",
+    "network-managed system state",
     MessageElement::Static(1, MessageDataType::UInt8, MessageClass::Data),
     &[DataEndpoint::named("RADIO")],
     ReliableMode::None,
@@ -239,13 +241,13 @@ let router = Router::new(
         .with_e2e_encryption(RouterE2eEncryptionMode::RequiredOnly)
         .with_e2e_key_id(7),
 );
-router.enable_network_variable(flight_state, NetworkVariablePermissions::READ_WRITE)?;
-router.on_network_variable_update(flight_state, |pkt| {
+router.enable_network_variable(system_state, NetworkVariablePermissions::READ_WRITE)?;
+router.on_network_variable_update(system_state, |pkt| {
     let state = pkt.data_as_u8()?;
     Ok(())
 })?;
 router.set_network_variable(pkt)?;
-let cached = router.get_network_variable(flight_state, Some(1_000))?;
+let cached = router.get_network_variable(system_state, Some(1_000))?;
 ```
 
 When a refresh request finds a peer with the value, the original value packet is replayed through

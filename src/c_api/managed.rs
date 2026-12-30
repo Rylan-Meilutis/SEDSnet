@@ -5,7 +5,7 @@ use super::*;
 /// Completes one pending end-to-end reliable send by packet id when the
 /// application holds other proof of delivery. Returns SEDS_OK when it was
 /// pending and is now complete, a not-found status when nothing was pending,
-/// and a permission-denied status for urgent types (ABORT is never completed).
+/// and a permission-denied status for types declared urgent (never completed).
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_router_complete_reliable(r: *mut SedsRouter, packet_id: u64) -> i32 {
     if r.is_null() {

@@ -451,9 +451,9 @@ frame rather than a fatal link error, so loss of the initial template frame heal
 
 - Breaking time sync wire change (4.x and 5.x nodes do not keep time together; update the whole stack): NTP interleaved exchange in the existing request/response words, transport transmit/receive stamps, and a least-squares phase/frequency discipline with holdover. No frame grows.
 - Per-node sync quality (state, error bound, offset, learned rate) with a one-byte BOARD_HEALTH summary; UTC reference reports from GPS followers; coarse UTC set for RTC-less stations.
-- Application scheduling classes put ABORT and operator commands above SEDSnet network control.
-- Reliability: retries count from the physical drain; `complete_reliable` (never ABORT); drivers can drop relayed copies every owner acknowledged.
-- Breaking radio wire change: compact bundles (`SideOptions::compact_bundle`, feature `compact-bundle`) carry several frames in one side frame with one CRC, per-record header elision and a shared 1-byte node table; no negotiation or fallback, and ABORT stays a self-contained standalone frame.
+- Application scheduling classes put urgent and operator commands above SEDSnet network control.
+- Reliability: retries count from the physical drain; `complete_reliable` (never urgent types); drivers can drop relayed copies every owner acknowledged.
+- Breaking radio wire change: compact bundles (`SideOptions::compact_bundle`, feature `compact-bundle`) carry several frames in one side frame with one CRC, per-record header elision and a shared 1-byte node table; no negotiation or fallback, and urgent frames stay self-contained standalone frames.
 
 ### Version 4.3.14 highlights
 
@@ -1424,10 +1424,10 @@ Network variables are latest-value caches keyed by data type. After registering 
 enable a type on the router and use the getter/setter pair:
 
 ```rust
-let flight_state = DataType::named("FLIGHT_STATE");
-router.enable_network_variable(flight_state, NetworkVariablePermissions::READ_WRITE)?;
+let system_state = DataType::named("SYSTEM_STATE");
+router.enable_network_variable(system_state, NetworkVariablePermissions::READ_WRITE)?;
 router.set_network_variable(pkt)?;
-let cached = router.get_network_variable(flight_state, Some(1_000))?;
+let cached = router.get_network_variable(system_state, Some(1_000))?;
 ```
 
 The setter commits the value to the network when permissions allow. The getter reads the cached copy

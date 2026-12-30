@@ -2,7 +2,7 @@
 //!
 //! An application that filters a side's egress below the router (for example
 //! a station that, while listening, lets only acknowledgements, its discovery
-//! leave or an ABORT through) sees canonical frames, side-transport FULL and
+//! leave or one urgent command through) sees canonical frames, side-transport FULL and
 //! compact frames, and chunks. Compact frames name a header template instead
 //! of carrying the type, and only a chunk's first fragment carries the inner
 //! frame's header. [`SideFramePeeker`] learns template and chunk identities

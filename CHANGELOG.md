@@ -63,7 +63,36 @@ C header now states the real types of some returns and arguments, which
 C++ code that stored those returns as `SedsResult` must follow (see
 "Header changes"). Rebuild boards and the station together as usual.
 
-### Header changes (ABI unchanged; C++ source may need edits)
+### Breaking: no behaviour by type name (migration required)
+
+SEDSnet no longer treats any type specially because of its name. Until
+11.0 three rules looked at names: a type named `ABORT` was never completed
+by `complete_reliable` (or `seds_router_complete_reliable`), never retired
+from a pending frame's owners by `forget_peer` or the silent-owner rule,
+and never waited in a delta batch; a type named `COMMAND` or ending in
+`_COMMAND` never waited in a delta batch either. All three are gone.
+Behaviour now comes only from what the application declares:
+
+- **urgent** (`set_type_scheduling_class(ty, < 0)`, C
+  `seds_dtype_set_scheduling_class`, Python `set_data_type_scheduling_class`):
+  never completed by `complete_reliable` (`PermissionDenied`), never retired
+  from its owners while no one else still owes it, never dropped by the
+  silent-owner rule, never delta-batched, scheduled above SEDSnet's network
+  control, re-sent on the handoff clock;
+- **schema priority** at least `COMMAND_SCHEMA_PRIORITY` (128), or the
+  `Error` message class: never delta-batched;
+- **reliability** (`Ordered` / `Unordered`): never delta-batched; an
+  `Ordered` type also keeps a silent owner.
+
+**Migration: every node (boards, relays and the station) MUST declare
+`ABORT`, `FLIGHT_COMMAND`, `VALVE_COMMAND` and `ACTUATOR_COMMAND` urgent at
+start-up and check each call's result** (`false` means the 8-entry urgent
+table is full and the type is not urgent). A node that does not declare
+them now lets those types be completed, retired and batched like ordinary
+data, relays included. Boards built on seds-corelib do this with
+`seds_core_declare_safety_types()` (check its returned status). A type
+whose frames must never wait in a batch and that is not urgent needs a
+schema priority of 128 or more, the `Error` class or a reliable mode.
 
 - Functions that return a size or count, or a negative `SedsResult` on
   failure, are declared `int32_t` instead of `SedsResult`:

@@ -26,7 +26,7 @@ pub extern "C" fn seds_dtype_exists(ty: u32) -> bool {
 }
 
 /// Sets a type's signed scheduling class: < 0 urgent (above SEDSnet network
-/// control, e.g. ABORT), >= 0 ordinary schema order. Local policy only.
+/// control, e.g. an emergency stop), >= 0 ordinary schema order. Local policy only.
 /// Returns false when the urgent table is full.
 #[unsafe(no_mangle)]
 pub extern "C" fn seds_dtype_set_scheduling_class(ty: u32, class: i8) -> bool {

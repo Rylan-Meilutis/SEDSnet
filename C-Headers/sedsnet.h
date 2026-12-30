@@ -894,7 +894,7 @@ SedsResult seds_router_clear_network_time_source(SedsRouter * r, const char * so
 
 /**
  * @brief Complete one pending end-to-end reliable send by packet id (other proof
- * of delivery, e.g. a board's state reply). ABORT/urgent types are refused.
+ * of delivery, e.g. a board's state reply). Types declared urgent are refused.
  */
 SedsResult seds_router_complete_reliable(SedsRouter * r, uint64_t packet_id);
 
@@ -1715,7 +1715,7 @@ int32_t seds_dtype_expected_size(SedsDataType ty);
 bool seds_endpoint_exists(uint32_t endpoint);
 bool seds_dtype_exists(uint32_t ty);
 /* Signed scheduling class (SEDSnet 4.4): < 0 = urgent, above SEDSnet network
- * control (discovery/time sync, class 0), e.g. ABORT; >= 0 = ordinary data in
+ * control (discovery/time sync, class 0), e.g. an emergency stop; >= 0 = ordinary data in
  * schema priority order. Local policy only, never on the wire. Returns false
  * when the urgent table (8 types) is full. */
 bool seds_dtype_set_scheduling_class(uint32_t ty, int8_t scheduling_class);

@@ -92,12 +92,14 @@ fn forgetting_a_peer_retires_it_from_pending_frames() {
     assert_eq!(node.forget_peer("N0").unwrap(), 0, "nothing left to retire");
 }
 
-/// Forgetting a peer never completes an ABORT or another urgent frame (as
+/// Forgetting a peer never completes a frame of a declared-urgent type (as
 /// complete_reliable never does): one owed only to the forgotten peer stays
 /// pending and retries out its span; one also owed to a reachable owner
-/// still drops the forgotten peer and waits for that owner's receipt.
+/// still drops the forgotten peer and waits for that owner's receipt. A type
+/// merely named `ABORT`, never declared urgent, gets no such protection:
+/// SEDSnet takes behaviour from declarations only, never from names.
 #[test]
-fn forgetting_a_peer_never_completes_an_abort_or_urgent_frame() {
+fn forgetting_a_peer_never_completes_a_declared_urgent_frame() {
     crate::tests::ensure_common_test_schema();
     let endpoint = DataEndpoint::named("RADIO");
     let register = |name: &str| {
@@ -155,25 +157,35 @@ fn forgetting_a_peer_never_completes_an_abort_or_urgent_frame() {
     };
     let abort_n0_only = frame(abort, 1, &[n0]);
     let urgent_n0_only = frame(urgent, 2, &[n0]);
-    let abort_both = frame(abort, 3, &[n5, n0]);
+    let urgent_both = frame(urgent, 3, &[n5, n0]);
+    let abort_both = frame(abort, 4, &[n5, n0]);
     assert_eq!(
         node.forget_peer("N0").unwrap(),
-        1,
-        "only the frame a reachable owner still owes"
+        3,
+        "every frame but the urgent one owed to the forgotten peer alone"
     );
     let st = node.state.lock();
     assert_eq!(
-        st.end_to_end_reliable_tx[&abort_n0_only]
+        st.end_to_end_reliable_tx[&urgent_n0_only]
             .pending_destinations
             .keys()
             .copied()
             .collect::<Vec<_>>(),
         vec![n0],
-        "an ABORT owed to no one else is never completed by forget_peer"
+        "an urgent frame owed to no one else is never completed by forget_peer"
+    );
+    assert_eq!(
+        st.end_to_end_reliable_tx[&urgent_both]
+            .pending_destinations
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![n5],
+        "an urgent frame still owed to a reachable owner waits for its receipt"
     );
     assert!(
-        st.end_to_end_reliable_tx.contains_key(&urgent_n0_only),
-        "nor an urgent frame"
+        !st.end_to_end_reliable_tx.contains_key(&abort_n0_only),
+        "an undeclared type named ABORT completes like any other type"
     );
     assert_eq!(
         st.end_to_end_reliable_tx[&abort_both]
@@ -182,17 +194,36 @@ fn forgetting_a_peer_never_completes_an_abort_or_urgent_frame() {
             .copied()
             .collect::<Vec<_>>(),
         vec![n5],
-        "an ABORT still owed to a reachable owner waits for its receipt"
+        "and drops the forgotten owner like any other type"
     );
     drop(st);
+    // complete_reliable follows the same declaration, never the name.
+    assert!(matches!(
+        node.complete_reliable(urgent_both),
+        Err(crate::TelemetryError::PermissionDenied)
+    ));
+    assert!(
+        node.state
+            .lock()
+            .end_to_end_reliable_tx
+            .contains_key(&urgent_both)
+    );
+    assert_eq!(node.complete_reliable(abort_both), Ok(true));
     assert!(crate::set_type_scheduling_class(urgent, 0));
+    assert_eq!(
+        node.complete_reliable(urgent_both),
+        Ok(true),
+        "no longer declared urgent: completes like any other type"
+    );
 }
 
 /// A station that went silent (its discovery leave lost): an Unordered
 /// frame the N0 acknowledged but the N7 never did completes for the N0 when
 /// its retries run out, and the N7 is retired from the other Unordered
 /// frames still pending. It stays owed every Ordered frame (the application
-/// re-sends from an Ordered exhaustion and its owners) and every ABORT.
+/// re-sends from an Ordered exhaustion and its owners) and every frame of a
+/// declared-urgent type; a type merely named `ABORT` is retired like any
+/// other Unordered type.
 #[test]
 fn an_owner_that_missed_every_retry_is_retired_not_the_stream() {
     crate::tests::ensure_common_test_schema();
@@ -226,6 +257,16 @@ fn an_owner_that_missed_every_retry_is_retired_not_the_stream() {
         0,
     )
     .unwrap();
+    let urgent = crate::config::register_data_type_with_description(
+        "SILENT_OWNER_URGENT",
+        "",
+        crate::MessageElement::Static(1, crate::MessageDataType::UInt8, crate::MessageClass::Data),
+        &[endpoint],
+        crate::ReliableMode::Unordered,
+        16,
+    )
+    .unwrap();
+    assert!(crate::set_type_scheduling_class(urgent, -1));
     let now = Arc::new(core::sync::atomic::AtomicU64::new(1_000));
     let clock = now.clone();
     let node = Router::new_with_clock(
@@ -263,15 +304,17 @@ fn an_owner_that_missed_every_retry_is_retired_not_the_stream() {
         .pending_destinations
         .remove(&n0);
     let span = runtime_reliable_retransmit_ms() * (u64::from(runtime_reliable_max_retries()) + 2);
-    let (mut later, mut ordered_rr, mut abort_rr) = (None, None, None);
+    let (mut later, mut ordered_rr, mut abort_rr, mut urgent_rr) = (None, None, None, None);
     let mut elapsed = 0;
     while node.state.lock().end_to_end_reliable_tx.contains_key(&head) && elapsed < 2 * span {
         if later.is_none() && elapsed >= span / 2 {
             // Sent while the head still retries: another Unordered frame, an
-            // Ordered one and an ABORT, each also owed to the N7.
+            // Ordered one, an undeclared type named ABORT and a declared-urgent
+            // one, each also owed to the N7.
             later = Some(frame(ty, endpoint, 2, &[n0, rr]));
             ordered_rr = Some(frame(ordered, endpoint, 3, &[n0, rr]));
             abort_rr = Some(frame(abort, abort_ep, 4, &[n0, rr]));
+            urgent_rr = Some(frame(urgent, endpoint, 5, &[n0, rr]));
         }
         now.fetch_add(10, Ordering::SeqCst);
         elapsed += 10;
@@ -302,11 +345,17 @@ fn an_owner_that_missed_every_retry_is_retired_not_the_stream() {
         "an Ordered frame keeps every owner"
     );
     assert_eq!(
-        owners(abort_rr.unwrap()),
+        owners(urgent_rr.unwrap()),
         both,
-        "an ABORT keeps every owner"
+        "a declared-urgent frame keeps every owner"
+    );
+    assert_eq!(
+        owners(abort_rr.unwrap()),
+        vec![n0],
+        "an undeclared type named ABORT is retired like any Unordered type"
     );
     drop(st);
+    assert!(crate::set_type_scheduling_class(urgent, 0));
     // Counted with the exhaustion counters: the N7 retired from the head
     // and the later Unordered frame, the head completed only after it.
     let counts = node.export_runtime_stats().reliable.exhausted;
@@ -318,7 +367,7 @@ fn an_owner_that_missed_every_retry_is_retired_not_the_stream() {
             counts.silent_owner_completed_ordered,
             counts.end_to_end_unordered,
         ),
-        (2, 1, 0, 0, 0),
+        (3, 1, 0, 0, 0),
         "{counts:?}"
     );
 }

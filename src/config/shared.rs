@@ -48,10 +48,13 @@ pub(crate) fn message_delivery_meta(data_type: DataType) -> (ReliableMode, u8) {
 /// and whatever priority a single frame was sent with.
 pub const COMMAND_SCHEMA_PRIORITY: u8 = 128;
 
-/// Whether a type's schema keeps its frames out of delta batches: safety
-/// traffic (an `Error`-class type or a type named `ABORT`) or a command
-/// (schema priority at least [`COMMAND_SCHEMA_PRIORITY`], or a name ending
-/// in `_COMMAND`). Applies whatever scheduling class the application set.
+/// Whether a type's schema keeps its frames out of delta batches: an
+/// `Error`-class type or a command (schema priority at least
+/// [`COMMAND_SCHEMA_PRIORITY`]). Applies whatever scheduling class the
+/// application set; urgent types never batch either (see the router's batch
+/// exemption). Only declarations count, never a type's name: an application
+/// keeps a type out of batches by declaring it urgent, giving it a command
+/// priority, making it reliable or raising `batch_bypass_priority`.
 #[cfg(feature = "batch-delta")]
 pub(crate) fn message_never_batches(data_type: DataType) -> bool {
     #[cfg(feature = "std")]
@@ -60,20 +63,15 @@ pub(crate) fn message_never_batches(data_type: DataType) -> bool {
     }
     #[cfg(not(feature = "std"))]
     {
-        embedded_type_definition(data_type).is_some_and(|def| {
-            schema_never_batches(def.element.message_type(), def.name, def.priority)
-        })
+        embedded_type_definition(data_type)
+            .is_some_and(|def| schema_never_batches(def.element.message_type(), def.priority))
     }
 }
 
 /// See [`message_never_batches`].
 #[cfg_attr(not(feature = "batch-delta"), allow(dead_code))]
-fn schema_never_batches(class: MessageClass, name: &str, priority: u8) -> bool {
-    matches!(class, MessageClass::Error)
-        || name == "ABORT"
-        || priority >= COMMAND_SCHEMA_PRIORITY
-        || name == "COMMAND"
-        || name.ends_with("_COMMAND")
+fn schema_never_batches(class: MessageClass, priority: u8) -> bool {
+    matches!(class, MessageClass::Error) || priority >= COMMAND_SCHEMA_PRIORITY
 }
 
 /// A type's end-to-end cryptography policy (`PreferOff` when unknown).
@@ -157,11 +155,7 @@ mod delivery_meta_cache {
                 reliable: meta.reliable,
                 priority: meta.priority,
                 e2e_encryption: meta.e2e_encryption,
-                never_batch: schema_never_batches(
-                    meta.element.message_type(),
-                    &meta.name,
-                    meta.priority,
-                ),
+                never_batch: schema_never_batches(meta.element.message_type(), meta.priority),
             })
             .unwrap_or(DeliveryMeta {
                 reliable: ReliableMode::None,
