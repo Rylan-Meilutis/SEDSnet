@@ -40,6 +40,25 @@ impl PartialNetworkTime {
         self.hour.is_some() && self.minute.is_some() && self.second.is_some()
     }
 
+    /// `true` when every present field is in range: month `1..=12`, day
+    /// `1..=` the month's length (February 29 only in a leap year of the
+    /// Gregorian calendar; with no year or no month, up to 29 or 31), hour
+    /// `0..=23`, minute and second `0..=59`, nanosecond below one second.
+    pub fn fields_in_range(&self) -> bool {
+        let month_ok = self.month.is_none_or(|m| (1..=12).contains(&m));
+        let max_day = match (self.year, self.month) {
+            (Some(year), Some(month)) => days_in_month(Some(year), month),
+            (None, Some(month)) => days_in_month(None, month),
+            _ => 31,
+        };
+        month_ok
+            && self.day.is_none_or(|d| (1..=max_day).contains(&d))
+            && self.hour.is_none_or(|h| h <= 23)
+            && self.minute.is_none_or(|m| m <= 59)
+            && self.second.is_none_or(|s| s <= 59)
+            && self.nanosecond.is_none_or(|ns| ns < 1_000_000_000)
+    }
+
     /// Converts this value into a full [`NetworkTime`] when all required fields are present.
     pub fn to_network_time(&self) -> Option<NetworkTime> {
         Some(NetworkTime {
@@ -180,6 +199,22 @@ pub struct NetworkTimeReading {
 pub(crate) fn advance_network_time(base: NetworkTime, elapsed_ns: u64) -> Option<NetworkTime> {
     let unix_ns = base.as_unix_ns()?;
     NetworkTime::from_unix_ns(unix_ns + elapsed_ns as i128)
+}
+
+/// Length of `month` (`1..=12`) in days; an unknown year allows February 29.
+fn days_in_month(year: Option<i32>, month: u8) -> u8 {
+    match month {
+        2 => match year {
+            Some(y)
+                if y.rem_euclid(4) != 0 || (y.rem_euclid(100) == 0 && y.rem_euclid(400) != 0) =>
+            {
+                28
+            }
+            _ => 29,
+        },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {

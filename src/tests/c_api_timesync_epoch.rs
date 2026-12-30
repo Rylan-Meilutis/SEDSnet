@@ -144,3 +144,53 @@ fn c_station_step_reports_epoch_status_and_translated_stamp_age() {
     );
     seds_router_free(router);
 }
+
+/// The C setters return SEDS_BAD_ARG for an impossible civil date or an
+/// out-of-range field and leave the network time unset.
+#[test]
+fn c_local_datetime_refuses_out_of_range_fields() {
+    let router = seds_router_new(None, ptr::null_mut(), ptr::null(), 0);
+    assert!(!router.is_null());
+    assert_eq!(
+        seds_router_configure_timesync(router, true, 1, 10, 5_000, 1_000, 1_000),
+        SedsResult::SedsOk as i32
+    );
+    let bad = status_from_err(TelemetryError::BadArg);
+    assert_eq!(
+        seds_router_set_local_network_datetime_millis(router, 2024, 3, 0, 0, 0, 0, 0),
+        bad
+    );
+    assert_eq!(
+        seds_router_set_local_network_datetime_millis(router, 2023, 2, 29, 0, 0, 0, 0),
+        bad
+    );
+    assert_eq!(
+        seds_router_set_local_network_datetime_millis(router, 2024, 1, 1, 0, 0, 0, 1_000),
+        bad
+    );
+    assert_eq!(
+        seds_router_set_local_network_datetime(router, 2024, 6, 31, 0, 0, 0),
+        bad
+    );
+    assert_eq!(
+        seds_router_set_local_network_datetime_nanos(router, 2024, 1, 1, 0, 0, 60, 0),
+        bad
+    );
+    assert_eq!(seds_router_set_local_network_date(router, 2024, 2, 30), bad);
+    let mut ms = 0u64;
+    assert_ne!(
+        seds_router_get_network_time_ms(router, &mut ms),
+        SedsResult::SedsOk as i32,
+        "nothing was set"
+    );
+    assert_eq!(
+        seds_router_set_local_network_datetime_millis(router, 2024, 2, 29, 12, 0, 0, 0),
+        SedsResult::SedsOk as i32
+    );
+    assert_eq!(
+        seds_router_get_network_time_ms(router, &mut ms),
+        SedsResult::SedsOk as i32
+    );
+    assert!(ms >= 1_709_208_000_000, "2024-02-29T12:00:00Z");
+    seds_router_free(router);
+}

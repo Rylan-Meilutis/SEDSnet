@@ -155,6 +155,27 @@ class PythonCurrentApiTests(unittest.TestCase):
         self.assertIsNotNone(cached)
         self.assertEqual(cached.data_as_u8(), b"\x05")
 
+    def test_local_datetime_refuses_out_of_range_fields(self) -> None:
+        router = seds.Router(
+            hostname="py-api-datetime",
+            timesync_enabled=True,
+            timesync_role=1,
+            timesync_priority=1,
+        )
+        for bad in [
+            (2024, 3, 0, 0, 0, 0, 0),
+            (2023, 2, 29, 0, 0, 0, 0),
+            (2024, 4, 31, 0, 0, 0, 0),
+            (2024, 13, 1, 0, 0, 0, 0),
+            (2024, 1, 1, 24, 0, 0, 0),
+            (2024, 1, 1, 0, 0, 0, 1000),
+        ]:
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                router.set_local_network_datetime_millis(*bad)
+        self.assertIsNone(router.network_time_ms())
+        router.set_local_network_datetime_millis(2024, 2, 29, 12, 0, 0, 0)
+        self.assertGreaterEqual(router.network_time_ms(), 1_709_208_000_000)
+
     def test_p2p_service_port_routes_by_address(self) -> None:
         server = seds.Router(
             hostname="py-api-service",

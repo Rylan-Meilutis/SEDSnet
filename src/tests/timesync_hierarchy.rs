@@ -539,3 +539,63 @@ fn hop_by_hop_sync_does_not_add_traffic_to_the_upstream_link() {
         assert_eq!(count(&frames, DataType::TimeSyncAnnounce, leaf, 1), 0);
     }
 }
+
+/// A local time source given an impossible civil date (day 0, February 29 of
+/// a common year, hour 24, ...) is refused with `BadArg` and leaves the clock
+/// as it was; valid dates, leap days included, are taken.
+#[test]
+fn a_local_source_refuses_out_of_range_fields() {
+    let now = Arc::new(AtomicU64::new(5_000_000));
+    let read = now.clone();
+    let router = Router::new_with_clock(
+        RouterConfig::default()
+            .with_sender("range")
+            .with_timesync(cfg(TimeSyncRole::Source, 1)),
+        Box::new(move || read.load(Ordering::SeqCst)),
+    );
+    let at = |y, mo, d, h, mi, s, ns| PartialNetworkTime {
+        year: Some(y),
+        month: Some(mo),
+        day: Some(d),
+        hour: Some(h),
+        minute: Some(mi),
+        second: Some(s),
+        nanosecond: Some(ns),
+    };
+    for bad in [
+        at(2024, 3, 0, 0, 0, 0, 0),
+        at(2023, 2, 29, 0, 0, 0, 0),
+        at(1900, 2, 29, 0, 0, 0, 0),
+        at(2024, 4, 31, 0, 0, 0, 0),
+        at(2024, 13, 1, 0, 0, 0, 0),
+        at(2024, 0, 1, 0, 0, 0, 0),
+        at(2024, 1, 1, 24, 0, 0, 0),
+        at(2024, 1, 1, 0, 60, 0, 0),
+        at(2024, 1, 1, 0, 0, 60, 0),
+        at(2024, 1, 1, 0, 0, 0, 1_000_000_000),
+    ] {
+        assert_eq!(
+            router.try_set_local_network_time(bad),
+            Err(crate::TelemetryError::BadArg),
+            "{bad:?}"
+        );
+        assert_eq!(router.network_time_ms(), None, "{bad:?} set nothing");
+    }
+    // Partial fields are checked too.
+    let day_only = PartialNetworkTime {
+        day: Some(0),
+        ..Default::default()
+    };
+    assert_eq!(
+        router.try_set_local_network_time(day_only),
+        Err(crate::TelemetryError::BadArg)
+    );
+    for good in [
+        at(2024, 2, 29, 12, 0, 0, 0),
+        at(2000, 2, 29, 23, 59, 59, 999_999_999),
+        at(2026, 12, 31, 0, 0, 0, 0),
+    ] {
+        assert_eq!(router.try_set_local_network_time(good), Ok(()), "{good:?}");
+        assert!(router.network_time_ms().is_some(), "{good:?}");
+    }
+}

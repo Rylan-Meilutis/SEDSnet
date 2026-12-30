@@ -1457,6 +1457,13 @@ SedsResult seds_router_periodic_no_timesync(SedsRouter * r, uint32_t timeout_ms)
  * Requires a build with the `timesync` feature. Presence flags indicate which
  * components are being updated. Complete date+time values are anchored at the
  * commit point so brief context switches during the call do not stale the clock.
+ *
+ * This and every seds_router_set_local_network_date/time_* and
+ * seds_router_set_local_network_datetime* call return SEDS_BAD_ARG and change
+ * nothing when a given field is out of range: month 1..12, day 1 to the
+ * month's length (February 29 only in a leap year; up to 29 or 31 when the
+ * year or month is not given), hour 0..23, minute and second 0..59,
+ * millisecond 0..999, nanosecond below one second.
  */
 SedsResult seds_router_set_local_network_time(
     SedsRouter * r,

@@ -114,8 +114,9 @@ impl Router {
     }
 
     #[cfg(feature = "timesync")]
-    /// Sets local time, preserving the previous reading if storage is refused.
-    /// Use `try_set_local_network_time` when the caller needs refusal status.
+    /// Sets local time, preserving the previous reading if storage is refused
+    /// or a field is out of range. Use `try_set_local_network_time` when the
+    /// caller needs refusal status.
     pub fn set_local_network_time(&self, time: PartialNetworkTime) {
         let _ = self.try_set_local_network_time(time);
     }
@@ -123,7 +124,14 @@ impl Router {
     #[cfg(feature = "timesync")]
     /// Transactionally sets any combination of local date/time fragments.
     /// New record/key allocation failure preserves all prior clock sources.
+    ///
+    /// Returns [`TelemetryError::BadArg`] and changes nothing when a present
+    /// field is out of range (see [`PartialNetworkTime::fields_in_range`]),
+    /// such as day 0 or February 29 of a common year.
     pub fn try_set_local_network_time(&self, time: PartialNetworkTime) -> TelemetryResult<()> {
+        if !time.fields_in_range() {
+            return Err(TelemetryError::BadArg);
+        }
         let Some(runtime) = self.timesync.as_ref() else {
             return Ok(());
         };
@@ -317,6 +325,8 @@ impl Router {
 
     #[cfg(feature = "timesync")]
     /// Sets a complete local date and time with second precision.
+    /// An out-of-range field sets nothing; `try_set_local_network_time`
+    /// reports it.
     pub fn set_local_network_datetime(
         &self,
         year: i32,
@@ -340,6 +350,8 @@ impl Router {
     #[cfg(feature = "timesync")]
     #[allow(clippy::too_many_arguments)]
     /// Sets a complete local date and time with millisecond precision.
+    /// An out-of-range field sets nothing; `try_set_local_network_time`
+    /// reports it.
     pub fn set_local_network_datetime_millis(
         &self,
         year: i32,
@@ -364,6 +376,8 @@ impl Router {
     #[cfg(feature = "timesync")]
     #[allow(clippy::too_many_arguments)]
     /// Sets a complete local date and time with nanosecond precision.
+    /// An out-of-range field sets nothing; `try_set_local_network_time`
+    /// reports it.
     pub fn set_local_network_datetime_nanos(
         &self,
         year: i32,

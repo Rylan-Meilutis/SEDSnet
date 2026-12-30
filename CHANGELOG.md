@@ -318,6 +318,17 @@ reliable mode.
 
 ### Fixed
 
+- The local time setters (`try_set_local_network_time`, the C
+  `seds_router_set_local_network_time`, `_date`, `_time_*` and
+  `_datetime*` calls, and the Python `set_local_network_*` methods) return
+  `BadArg` (`SEDS_BAD_ARG`; a `RuntimeError` in Python) and change nothing
+  when a given field is out of range: month 1..12, day 1 to the month's
+  length (February 29 only in a leap year), hour 0..23, minute and second
+  0..59, millisecond 0..999, nanosecond below one second. Until now they
+  returned success, and a complete date such as day 0 was then dropped when
+  the time was read, so the source had no network time and no error. Valid
+  dates behave as before. The Rust setters that return nothing now set
+  nothing for such a value; `try_set_local_network_time` reports it.
 - A receipt lost after a transit router forwarded it is recovered. The
   router answers the publisher's retries from its cache of forwarded
   receipts at most once per `reliable_retransmit_ms` and now up to
