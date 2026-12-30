@@ -2,6 +2,23 @@
 
 ## Version 11.1.0 highlights
 
+- **Breaking (applications): no behaviour by type name.** Types named
+  `ABORT`, `COMMAND` or `*_COMMAND` are no longer special; urgency and batch
+  exemption come only from declarations (urgent scheduling class, schema
+  priority >= 128, `Error` class, reliable mode). Every node must declare
+  `ABORT`, `FLIGHT_COMMAND`, `VALVE_COMMAND` and `ACTUATOR_COMMAND` urgent
+  and check the results (seds-corelib: `seds_core_declare_safety_types()`).
+- Honest zstd capability for C builds: CMake `SEDSNET_HONEST_CODEC_CAPS`,
+  `seds_set_zstd_decode_capable` / `seds_zstd_decode_capable`; a node that
+  receives zstd it does not advertise announces itself at once (at most once
+  a second), narrowing the silent-newcomer window on shared buses.
+- Stability audit: hostile lengths (compressed, sealed, inline shapes, FEC
+  repairs) are bounded before allocating; C entry points accept NULL empty
+  buffers; FEC repair callbacks and sender renames no longer alias; a moved
+  peer releases its old address; schema catalogs are charged only for what
+  they add. cargo-fuzz targets in `fuzz/`.
+- Post-quantum crypto back ends, stage 1 (`pq-*`, `crypto-hw-*`; off by
+  default, 0 B when unused).
 - Fix: a receipt lost behind a transit router is recovered; the router
   answers the publisher's retries from its receipt cache up to
   `reliable_max_retries` times (was a fixed four), once per retry interval.

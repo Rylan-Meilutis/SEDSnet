@@ -220,6 +220,56 @@ frame rather than a fatal link error, so loss of the initial template frame heal
 
 ## Recent changelog milestones
 
+### Version 11.1.0 highlights
+
+- **Breaking (applications): no behaviour by type name.** Types named
+  `ABORT`, `COMMAND` or `*_COMMAND` are no longer special; urgency and batch
+  exemption come only from declarations (urgent scheduling class, schema
+  priority >= 128, `Error` class, reliable mode). Every node must declare
+  `ABORT`, `FLIGHT_COMMAND`, `VALVE_COMMAND` and `ACTUATOR_COMMAND` urgent
+  and check the results (seds-corelib: `seds_core_declare_safety_types()`).
+- Honest zstd capability for C builds: CMake `SEDSNET_HONEST_CODEC_CAPS`,
+  `seds_set_zstd_decode_capable` / `seds_zstd_decode_capable`; a node that
+  receives zstd it does not advertise announces itself at once (at most once
+  a second), narrowing the silent-newcomer window on shared buses.
+- Stability audit: hostile lengths (compressed, sealed, inline shapes, FEC
+  repairs) are bounded before allocating; C entry points accept NULL empty
+  buffers; FEC repair callbacks and sender renames no longer alias; a moved
+  peer releases its old address; schema catalogs are charged only for what
+  they add. cargo-fuzz targets in `fuzz/`.
+- Post-quantum crypto back ends, stage 1 (`pq-*`, `crypto-hw-*`; off by
+  default, 0 B when unused).
+- Fix: a receipt lost behind a transit router is recovered; the router
+  answers the publisher's retries from its receipt cache up to
+  `reliable_max_retries` times (was a fixed four), once per retry interval.
+- Fix: a late joiner's network variable refresh crosses a router that
+  forwarded the original value without managing the variable (feature
+  `transit-refresh`: implied by `std`, CMake `SEDSNET_TRANSIT_REFRESH=ON` on
+  embedded boards that forward between sides).
+- Security: end-to-end sealing seals each frame once, by its source, with a
+  nonce that never repeats and leaves the hop header out of its associated
+  data; relays never seal another router's frame; plaintext of a sealed-only
+  type is refused locally (still relayed), and preferred-sealed plaintext from
+  a source that seals is delivered and counted (`plaintext_downgrades`); only
+  frames that open move a sealing source's replay window, so a forged frame
+  can no longer silence a source. Router sealing is feature `cryptography`
+  (implied by `std`, CMake `SEDSNET_ENABLE_CRYPTOGRAPHY=ON` on embedded boards
+  that seal); sealed frames of 11.0 and 11.1 do not open each other.
+- Fix: `seds_pkt_pack_len` is an upper bound that counts the packet nonce;
+  `seds_pkt_pack` returns `SEDS_SIZE_MISMATCH` for a short buffer.
+- Fix: embedded builds advertise zstd payload decoding (`0x40`) only after
+  declaring a decoder (`embedded` enables `honest-codec-caps`).
+- Header (ABI unchanged): size-returning functions are declared `int32_t`,
+  the `_ex` log functions' queue flag is an `int`, enum arguments use their
+  integer types, and host CMake builds declare the compact-bundle functions.
+  C++ code storing those returns as `SedsResult` needs `int32_t`.
+- Fix: time sync wraps explicitly on extreme remote stamps instead of
+  panicking in debug builds; topology normalisation (duplicates merged)
+  and same-process address seniority no longer depend on order or timing.
+- Documented and pinned: local consumption, every-holder delivery, compact
+  identity addresses beyond one hop, `SEDS_IO` for a reliable send with no
+  route, per-neighbour client stats.
+
 ### Version 11.0.0 highlights
 
 - Breaking: rebuild every board and the station together. The C

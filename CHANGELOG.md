@@ -1,67 +1,35 @@
 # Changelog
 
-## Unreleased
-
-### Added
-
-- Post-quantum crypto back ends, stage 1 of
-  `docs/design/pq-crypto-implementation-plan.md` (no wire or router change;
-  every feature off by default, 0 B when unused). New module `sedsnet::pq`
-  with the `SymmetricBackend`, `KemBackend` and `SignatureBackend` traits,
-  `BoardBackend` (RustCrypto SHA-256 / HMAC / ChaCha20-Poly1305, optional
-  software AES-256-GCM, optional HASH / AES peripheral callbacks). Features `pq-symmetric`, `pq-aes-gcm-soft`, `pq-kem`
-  (ML-KEM-768, vendored mlkem-native v2.1.0), `pq-dsa` / `pq-dsa-verify` /
-  `pq-dsa-reduce-ram` (ML-DSA-44, vendored mldsa-native v2.1.0),
-  `pq-slh-verify` (SLH-DSA-SHA2-128s, vendored slhdsa-c), `crypto-hw-hash`,
-  `crypto-hw-aes` / `crypto-hw-cryp`; matching CMake options
-  `SEDSNET_PQ_*` / `SEDSNET_CRYPTO_HW_*`. aws-lc-rs is a dev-dependency used
-  only to cross-check the back end in tests; no feature links it into the
-  library (AWS-LC's Apache-2.0-only and OpenSSL-licensed parts cannot ship in
-  a GPL-2.0-only build). The stage-1 `crypto-aws-lc` feature, its
-  `AwsLcBackend` and its operating-system RNG fallback are removed before
-  any release.
-- Health-checked RNG (`sedsnet::pq::rng`, C `seds_pq_register_trng`,
-  `seds_pq_random`, `seds_pq_set_personalization`): TRNG seed and clock
-  error flags and health tests (repetition across draws, adaptive
-  proportion, a repeated seed) discard bad draws, re-init and retry at most
-  three times, then an HMAC-DRBG (SHA-256) produces the output; a failure
-  zeroes the output and wipes the DRBG. TRNG, HASH and AES callbacks run
-  with no SEDSnet lock held and must not call into SEDSnet. A per-device
-  personalisation (device UID, boot counter) separates the streams of two
-  boots or devices. The TRNG must deliver at least 4 bits of min-entropy per
-  byte (64 bytes per seed); the health tests catch gross failures only.
-  There is no operating-system fallback on any target: hosts register an
-  entropy source at start-up like boards (Usage-PQ-Crypto shows a
-  `getrandom`-backed one), and without one every request fails with
-  `RngError::NoSource`.
-- The vendored slhdsa-c's global symbols are renamed to `seds_slh_*` at
-  build time (`vendor/pq/seds_slhdsa_symbols.txt`), so a firmware function
-  such as `sha2_256` cannot replace the verifier's hash at link time;
-  `tests/test_pq_symbols.py` checks that no unprefixed global remains.
-- Known-answer tests against NIST CAVP / ACVP vectors and the RFC vectors,
-  TRNG error-path tests and interoperability tests; `tools/pq-measure/` for
-  size, stack and instruction counts on Cortex-M4 / M33 / M7 under QEMU.
-  Usage: `docs/wiki/Usage-PQ-Crypto.md`.
-
 ## 11.1.0
 
-Fixes for end-to-end reliable recovery across transit routers, network
-variable refreshes for late joiners, `seds_pkt_pack_len`/`seds_pkt_pack`,
-the payload compression bit embedded builds advertise, time sync on
-extreme remote stamps, and the C header's types, plus security fixes (see
-"Security"). Plaintext frames keep their format, and no C struct layout,
-symbol or calling convention changed (the C ABI is the same). End-to-end
-sealed frames changed format: their associated data and nonce, and the
-built-in software cipher's tags (see "Security"); sealed frames of 11.0
-and 11.1 do not open each other. Embedded routers seal and open frames
-only with the new `cryptography` feature (CMake
-`SEDSNET_ENABLE_CRYPTOGRAPHY=ON`). Duplicate suppression now judges stale
-frames by packet ID instead of dropping them, launch and abort commands
-included, and preferred-sealed plaintext from a sealing source is delivered
-and counted rather than refused (see "Security"). The
-C header now states the real types of some returns and arguments, which
-C++ code that stored those returns as `SedsResult` must follow (see
-"Header changes"). Rebuild boards and the station together as usual.
+**Rebuild every board and the station together.** Breaking for
+applications: SEDSnet no longer treats any type specially because of its
+name, so every node must declare its safety types urgent (see "Breaking: no
+behaviour by type name"). Breaking on the wire for sealed frames only:
+end-to-end sealed frames changed format (their associated data and nonce,
+and the built-in software cipher's tags; see "Security"), so sealed frames
+of 11.0 and 11.1 do not open each other. Plaintext frames, discovery, batch
+and bundle frames keep their format, and no C struct layout, symbol or
+calling convention changed (the C ABI is the same; new functions only). The
+C header states the real types of some returns and arguments, which C++
+code that stored those returns as `SedsResult` must follow (see "Header
+changes").
+
+Also in this release: fixes for end-to-end reliable recovery across transit
+routers, network variable refreshes for late joiners,
+`seds_pkt_pack_len`/`seds_pkt_pack`, the payload compression bit embedded
+builds advertise, time sync on extreme remote stamps and same-process
+address seniority; security fixes for sealing, replay windows and forged
+origins (see "Security"); fixes from a stability audit of hostile input,
+with fuzz targets (see "Fixed (stability audit)"); honest zstd capability
+for C builds and an announcement on unadvertised zstd (see "Added"); and the
+post-quantum crypto back ends, stage 1 (see "Added (post-quantum crypto,
+stage 1)"; off by default, nothing changes unless enabled). Embedded routers
+seal and open frames only with the new `cryptography` feature (CMake
+`SEDSNET_ENABLE_CRYPTOGRAPHY=ON`). Duplicate suppression judges stale frames
+by packet ID instead of dropping them, launch and abort commands included,
+and preferred-sealed plaintext from a sealing source is delivered and
+counted rather than refused (see "Security").
 
 ### Breaking: no behaviour by type name (migration required)
 
@@ -482,6 +450,47 @@ symbol changed.
 - cargo-fuzz targets in `fuzz/` (decoders, discovery payloads, the C entry
   points that take frame buffers, and router/relay RX end to end) and
   `tests/fuzz_regressions.rs`, which replays the committed minimized inputs.
+
+### Added (post-quantum crypto, stage 1)
+
+- Post-quantum crypto back ends, stage 1 of
+  `docs/design/pq-crypto-implementation-plan.md` (no wire or router change;
+  every feature off by default, 0 B when unused). New module `sedsnet::pq`
+  with the `SymmetricBackend`, `KemBackend` and `SignatureBackend` traits,
+  `BoardBackend` (RustCrypto SHA-256 / HMAC / ChaCha20-Poly1305, optional
+  software AES-256-GCM, optional HASH / AES peripheral callbacks). Features `pq-symmetric`, `pq-aes-gcm-soft`, `pq-kem`
+  (ML-KEM-768, vendored mlkem-native v2.1.0), `pq-dsa` / `pq-dsa-verify` /
+  `pq-dsa-reduce-ram` (ML-DSA-44, vendored mldsa-native v2.1.0),
+  `pq-slh-verify` (SLH-DSA-SHA2-128s, vendored slhdsa-c), `crypto-hw-hash`,
+  `crypto-hw-aes` / `crypto-hw-cryp`; matching CMake options
+  `SEDSNET_PQ_*` / `SEDSNET_CRYPTO_HW_*`. aws-lc-rs is a dev-dependency used
+  only to cross-check the back end in tests; no feature links it into the
+  library (AWS-LC's Apache-2.0-only and OpenSSL-licensed parts cannot ship in
+  a GPL-2.0-only build). The stage-1 `crypto-aws-lc` feature, its
+  `AwsLcBackend` and its operating-system RNG fallback were removed before
+  this release (never released).
+- Health-checked RNG (`sedsnet::pq::rng`, C `seds_pq_register_trng`,
+  `seds_pq_random`, `seds_pq_set_personalization`): TRNG seed and clock
+  error flags and health tests (repetition across draws, adaptive
+  proportion, a repeated seed) discard bad draws, re-init and retry at most
+  three times, then an HMAC-DRBG (SHA-256) produces the output; a failure
+  zeroes the output and wipes the DRBG. TRNG, HASH and AES callbacks run
+  with no SEDSnet lock held and must not call into SEDSnet. A per-device
+  personalisation (device UID, boot counter) separates the streams of two
+  boots or devices. The TRNG must deliver at least 4 bits of min-entropy per
+  byte (64 bytes per seed); the health tests catch gross failures only.
+  There is no operating-system fallback on any target: hosts register an
+  entropy source at start-up like boards (Usage-PQ-Crypto shows a
+  `getrandom`-backed one), and without one every request fails with
+  `RngError::NoSource`.
+- The vendored slhdsa-c's global symbols are renamed to `seds_slh_*` at
+  build time (`vendor/pq/seds_slhdsa_symbols.txt`), so a firmware function
+  such as `sha2_256` cannot replace the verifier's hash at link time;
+  `tests/test_pq_symbols.py` checks that no unprefixed global remains.
+- Known-answer tests against NIST CAVP / ACVP vectors and the RFC vectors,
+  TRNG error-path tests and interoperability tests; `tools/pq-measure/` for
+  size, stack and instruction counts on Cortex-M4 / M33 / M7 under QEMU.
+  Usage: `docs/wiki/Usage-PQ-Crypto.md`.
 
 ### Documented (intended behaviour, now pinned by tests)
 
