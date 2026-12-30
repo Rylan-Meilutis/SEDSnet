@@ -6,12 +6,13 @@
   `ABORT`, `COMMAND` or `*_COMMAND` are no longer special; urgency and batch
   exemption come only from declarations (urgent scheduling class, schema
   priority >= 128, `Error` class, reliable mode). Every node must declare
-  `ABORT`, `FLIGHT_COMMAND`, `VALVE_COMMAND` and `ACTUATOR_COMMAND` urgent
-  and check the results (seds-corelib: `seds_core_declare_safety_types()`).
+  its safety-critical types urgent and check the results; until 11.0 a type
+  named `ABORT`, `COMMAND` or `*_COMMAND` got some of these protections
+  automatically.
 - Honest zstd capability for C builds: CMake `SEDSNET_HONEST_CODEC_CAPS`,
   `seds_set_zstd_decode_capable` / `seds_zstd_decode_capable`; a node that
-  receives zstd it does not advertise announces itself at once (at most once
-  a second), narrowing the silent-newcomer window on shared buses.
+  receives zstd it does not advertise announces itself at once (then at most
+  once a second, backing off to 120 s while zstd keeps arriving), narrowing the silent-newcomer window on shared buses.
 - Stability audit: hostile lengths (compressed, sealed, inline shapes, FEC
   repairs) are bounded before allocating; C entry points accept NULL empty
   buffers; FEC repair callbacks and sender renames no longer alias; a moved

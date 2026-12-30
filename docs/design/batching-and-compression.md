@@ -53,7 +53,7 @@ Short answer, from the measurements below:
 | Canonical frame (SEDSnet 10) | Static header first (flags, type, source, epoch, endpoints, contract), then per-packet fields (ts, size, nonce, reliable header, 4 B origin), payload, CRC32 | every node | the batch rebuilds canonical frames byte for byte, so packet IDs, origins and hop headers do not change |
 | Header templates (`FULL`/`COMPACT`, `0x60`/`0x70`) | per-side dictionary: the static header becomes a template id; ts is a delta to a base; FULL every 9th frame | CAN on every board (`ipv6_like`, 4-32 templates); N5 radio side (`ipv6_like`, 192 B frames) | not reused. A batch is stateless (no dictionary to lose). It replaces templates on links that batch. |
 | `compact-bundle` (`wire_bundle`, `0x62/63/66/67`) | several canonical frames in one side frame; each record elides header fields equal to the *previous record*; ts/nonce/origin deltas; node table (1 B source); optional per-record CRC | N0 uplink radio writer (`comms.rs`, 160 B, 12 frames); the router receives bundles on any side | **reused**: a batch group's first frame is written as a bundle record (`write_fields`/`read_fields`), and the node table and frame checks are the same |
-| `wire_bundle::frame_priority`, `transport_priority`, urgent band (`set_type_scheduling_class`) | 255 = acks, discovery, urgent (ABORT); 254 = network control; ≤253 data | N0 writer keeps ABORT, commands and receipts out of bundles | **reused** for the bypass policy (§6) |
+| `wire_bundle::frame_priority`, `transport_priority`, urgent band (`set_type_scheduling_class`) | 255 = acks, discovery, urgent types; 254 = network control; ≤253 data | N0 writer keeps urgent frames, commands and receipts out of bundles | **reused** for the bypass policy (§6) |
 | Payload compression (`size.rs` `compress_if_beneficial`, zstd level 1) | per-frame payload compressed when smaller; flag `0x01` plus logical size | nobody: every board and the N0 set `payload_compress_threshold = SIZE_MAX` (N3 telemetry.c:1128, N4 :707, N5 :1096, N1 :867, hub :1118, N6 :831, N2 :1426; N0 startup_config.rs:16) | kept unchanged. Measured gain on telemetry: 0 % |
 | `pack.rs` `payload_encoding_for_side` (relay re-encode) and `payload_codec::Ledger` | a relay decompresses for sides whose peers lack the capability, and compresses only when every live peer advertises it | active, but useless while the capability bit always reads true | **reused**: with honest bits, the ledger now protects RAM-limited boards from zstd frames |
 | Discovery `LinkCapabilities.flags` | per-side bits in DiscoveryLinkCapabilities / Address | every node | three new decode bits; `PAYLOAD_COMPRESSION` becomes honest |
@@ -323,7 +323,7 @@ runtime values instead of per-side options, priority 128 as the bypass line
 (so commands of schema priority 200 never wait), no flush behind a bypass
 frame (the waiting batch keeps its delay, and the bypass frame goes first),
 and no turn trigger yet. After review, reliable types (ordered and
-unordered), `Error`-class and `ABORT` types never wait either, and a due
+unordered), `Error`-class and urgent types never wait either, and a due
 batch leaves after the frames already queued. (11.1.0 removed every rule by
 type name: only declarations count, see the list below.)
 
@@ -344,7 +344,7 @@ Never batched, never delayed. These frames are sent standalone, ahead of
 any pending batch, which is then flushed behind them:
 
 - the urgent band (application `set_type_scheduling_class(ty, <0)`:
-  ABORT), operator commands and their receipts. The N0 writer's existing
+  the application's safety-critical types), operator commands and their receipts. The N0 writer's existing
   rules (`radio_bundle_class`) carry over;
 - reliable-delivery control: `ReliableAck`, `ReliablePartialAck`,
   `ReliablePacketRequest`;
@@ -502,7 +502,7 @@ zstd stays off on boards because it gains nothing on their payloads.
    Boards call nothing; honest caps default to "no zstd". Validate in
    FirmwareSimulator:
    - radio loss models: i.i.d. 1/5/20 %, bursts, 160 B collision truncation;
-   - check: reliable delivery is complete, ABORT and command latency is unchanged (bypass), dedupe is exact, the telemetry rate at the N0 is up by the measured factor, time sync is unaffected;
+   - check: reliable delivery is complete, urgent and command latency is unchanged (bypass), dedupe is exact, the telemetry rate at the N0 is up by the measured factor, time sync is unaffected;
    - run the N0 host application's tests, then a bench radio test before any flight hardware.
 3. **Phase 4**: compact queue storage (§8), measured with the existing
    memory-pressure tests and the N5 queue budget.
@@ -511,7 +511,7 @@ zstd stays off on boards because it gains nothing on their payloads.
 
 1. **Outer codec: lz-lite.** zstd is kept, for batches of 32 items or more
    where both ends can (section 15).
-2. **Delay budget: 50 ms.** ABORT, commands, acks and time sync never wait.
+2. **Delay budget: 50 ms.** Urgent frames, commands, acks and time sync never wait.
 3. **Scope: every board and every link at once, owned by SEDSnet.** The
    router decides per link from the capability bits and runtime values;
    boards only set values (section 14). Not per-board code.
@@ -628,7 +628,7 @@ waited `batch_max_delay_ms`, or when the application calls
 checked at the end of every queue service pass (`process_tx_queue*`,
 `process_all_queues*`, `periodic`; one atomic load when nothing waits), after
 the frames the pass took from the queue, so a due batch never takes the link
-ahead of an ABORT or a command already queued. A pass that is busy for long
+ahead of an urgent frame or a command already queued. A pass that is busy for long
 (a large queue drained with no timeout, slow side callbacks) therefore delays
 a due batch by up to that pass's length; full batches still leave at once. `next_batch_deadline_ms()`
 (`seds_router_next_batch_deadline_ms`) tells a service loop how long it may
@@ -669,7 +669,7 @@ sequences, acks, retransmission and round-trip samples are exactly as
 without the feature. Items stay complete canonical frames, so receivers
 suppress duplicates per item. A relay unpacks received batches into frames,
 routes each one, and batches again on each egress side under that side's own
-negotiation; an ABORT passing through it never waits.
+negotiation; an urgent frame passing through it never waits.
 
 **The rest of the suite with batching on.** With every feature on and the
 delay at its default (0) the whole suite passes. Built with

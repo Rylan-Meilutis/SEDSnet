@@ -276,7 +276,8 @@ const ZSTD_CAPABLE: u8 = 1;
 /// advertise decoding (see [`note_zstd_received`]).
 #[cfg(feature = "honest-codec-caps")]
 const ZSTD_UNADVERTISED: u8 = 2;
-/// One byte for both flags, so the announcement costs no static RAM.
+/// One byte for both flags, so the announcement costs no static RAM (each
+/// router keeps its pacing state, 12 bytes, in its heap state).
 #[cfg(feature = "honest-codec-caps")]
 static ZSTD_CAPS: core::sync::atomic::AtomicU8 =
     core::sync::atomic::AtomicU8::new(if cfg!(feature = "std") {
@@ -312,7 +313,9 @@ pub fn zstd_decode_capable() -> bool {
 }
 
 /// Shortest time between two discovery announcements drawn by zstd this
-/// node does not advertise decoding (see [`note_zstd_received`]).
+/// node does not advertise decoding (see [`note_zstd_received`]). The wait
+/// doubles while zstd keeps arriving, up to the slow-link full-announcement
+/// cadence, and starts here again after two quiet waits.
 #[cfg(feature = "honest-codec-caps")]
 pub const UNADVERTISED_ZSTD_ANNOUNCE_MS: u32 = 1_000;
 

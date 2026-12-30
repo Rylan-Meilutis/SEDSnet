@@ -48,6 +48,10 @@ pub(super) struct RouterInner {
     /// not advertise decoding (see `routing_config::note_zstd_received`).
     #[cfg(feature = "honest-codec-caps")]
     pub(super) unadvertised_zstd_next_ms: u64,
+    /// Step that `unadvertised_zstd_next_ms` was set with (0 = none yet);
+    /// see `discovery_announce::unadvertised_zstd_step`.
+    #[cfg(feature = "honest-codec-caps")]
+    pub(super) unadvertised_zstd_step_ms: u32,
     /// Sides (bit per id below 64) whose handler failed a frame since a TX
     /// pass last looked; see `PassBusySides`.
     pub(super) tx_failed_sides: u64,

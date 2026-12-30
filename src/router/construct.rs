@@ -116,6 +116,8 @@ impl Router {
                 unroutable_parked: false,
                 #[cfg(feature = "honest-codec-caps")]
                 unadvertised_zstd_next_ms: 0,
+                #[cfg(feature = "honest-codec-caps")]
+                unadvertised_zstd_step_ms: 0,
                 tx_failed_sides: 0,
                 #[cfg(feature = "latest-value-egress")]
                 latest_turn_phase: 0,

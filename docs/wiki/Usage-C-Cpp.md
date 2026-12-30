@@ -168,8 +168,10 @@ workspace that has room on its C heap for the ~31 KB decoder context calls
 `seds_set_zstd_decode_capable(true)` at start-up, before adding sides; one without room calls nothing,
 and its peers send it plain payloads. `seds_zstd_decode_capable()` reads the current value. If zstd
 arrives anyway (a sender on a shared bus that has not heard this node yet, or a lost announcement),
-the node announces itself at its next discovery poll, at most once a second, so senders switch to
-plain payloads within one round trip. That check costs one load per compressed frame received and
+the node announces itself at its next discovery poll, so senders switch to plain payloads within
+one round trip. Further announcements wait 1 s, doubling up to 120 s while zstd keeps arriving, and
+start at 1 s again after two quiet waits. The capability and this pending flag are process-wide: in a process with
+several routers the first to poll announces. That check costs one load per compressed frame received and
 nothing on plain frames.
 
 `MAX_STACK_PAYLOAD` is the remaining compile-time capacity limit because it changes the inline
@@ -978,7 +980,8 @@ Every application frame a router originates, best-effort as well as reliable, ca
 of a frame they accepted, whichever path, relay, re-transmission or FEC recovery it came from;
 a handler sees each frame once, so application-level duplicate filters on ingress are no longer
 needed. Call `seds_set_boot_entropy(rng_value)` (a hardware RNG value, the MCU unique ID mixed
-with a boot counter) before creating routers so a reboot gets a new epoch. The runtime stats
+with a boot counter) before creating routers so a reboot gets a new epoch. A constant value (the
+unique ID alone, or a fixed `seds_set_boot_epoch`) repeats AEAD seal nonces at every boot. The runtime stats
 JSON reports `reliable.anti_replay` (`duplicates`, `stale`, `deferred`, `restarts`,
 `epoch_reuses`, `echoes`, `forgotten`; with `cryptography` also `plaintext_downgrades`,
 `plaintext_refused`, `sealed_sources_untracked`, `old_epoch_frames`: see Router Details, "Sealed traffic"). Size `RX_REPLAY_WINDOW` (`SEDSNET_ENV_RX_REPLAY_WINDOW`)

@@ -27,18 +27,20 @@ post-quantum crypto back ends, stage 1 (see "Added (post-quantum crypto,
 stage 1)"; off by default, nothing changes unless enabled). Embedded routers
 seal and open frames only with the new `cryptography` feature (CMake
 `SEDSNET_ENABLE_CRYPTOGRAPHY=ON`). Duplicate suppression judges stale frames
-by packet ID instead of dropping them, launch and abort commands included,
+by packet ID instead of dropping them, urgent command frames included,
 and preferred-sealed plaintext from a sealing source is delivered and
 counted rather than refused (see "Security").
 
 ### Breaking: no behaviour by type name (migration required)
 
 SEDSnet no longer treats any type specially because of its name. Until
-11.0 three rules looked at names: a type named `ABORT` was never completed
+11.0 some rules looked at names: a type named `ABORT` was never completed
 by `complete_reliable` (or `seds_router_complete_reliable`), never retired
 from a pending frame's owners by `forget_peer` or the silent-owner rule,
-and never waited in a delta batch; a type named `COMMAND` or ending in
-`_COMMAND` never waited in a delta batch either. All three are gone.
+kept the handoff-based re-send clock, never had its re-send deferred while
+a held queue still carried it, and never waited in a delta batch; a type
+named `COMMAND` or ending in `_COMMAND` never waited in a delta batch
+either. All of these are gone.
 Behaviour now comes only from what the application declares:
 
 - **urgent** (`set_type_scheduling_class(ty, < 0)`, C
@@ -52,15 +54,19 @@ Behaviour now comes only from what the application declares:
 - **reliability** (`Ordered` / `Unordered`): never delta-batched; an
   `Ordered` type also keeps a silent owner.
 
-**Migration: every node (boards, relays and the station) MUST declare
-`ABORT`, `FLIGHT_COMMAND`, `VALVE_COMMAND` and `ACTUATOR_COMMAND` urgent at
-start-up and check each call's result** (`false` means the 8-entry urgent
-table is full and the type is not urgent). A node that does not declare
-them now lets those types be completed, retired and batched like ordinary
-data, relays included. Boards built on seds-corelib do this with
-`seds_core_declare_safety_types()` (check its returned status). A type
-whose frames must never wait in a batch and that is not urgent needs a
-schema priority of 128 or more, the `Error` class or a reliable mode.
+**Migration: every node (end points, relays and hosts) MUST declare its
+safety-critical types urgent at start-up and check each call's result**
+(`false` means the 8-entry urgent table is full and the type is not
+urgent). This includes any type that relied on the old name rules (named
+`ABORT`, `COMMAND` or ending in `_COMMAND`): undeclared, it is now
+completed, retired and batched like ordinary data, on relays too. Declare
+the same set on every node, since relays apply these rules to the frames
+they carry. A type whose frames must never wait in a batch and that is not
+urgent needs a schema priority of 128 or more, the `Error` class or a
+reliable mode.
+
+### Header changes (ABI unchanged; C++ source may need edits)
+
 
 - Functions that return a size or count, or a negative `SedsResult` on
   failure, are declared `int32_t` instead of `SedsResult`:
@@ -437,8 +443,15 @@ symbol changed.
   that never declared a decoder.
 - A node that receives zstd it does not advertise decoding (a compressed
   payload, or a zstd delta batch) announces itself on every side at its next
-  discovery poll, as at start-up, at most once per
-  `UNADVERTISED_ZSTD_ANNOUNCE_MS` (1 s). This narrows the silent-newcomer
+  discovery poll, as at start-up. The next waits
+  `UNADVERTISED_ZSTD_ANNOUNCE_MS` (1 s); while zstd keeps arriving each wait
+  doubles, up to the slow-link full-announcement cadence (120 s), so a sender
+  that never learns cannot flood a slow side, and after two quiet waits the
+  next episode starts at 1 s again (a clock that steps back also starts
+  one). The pending flag shares the capability byte (no static RAM); each
+  router keeps 12 bytes of pacing state in its heap. The flag is
+  process-wide like the capability: with several routers in one process the
+  first to poll announces. This narrows the silent-newcomer
   window on shared buses: a sender that has not heard a node that just
   joined (or whose announcement was lost) learns its capabilities within one
   round trip instead of at the next discovery cadence, and sends plain

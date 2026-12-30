@@ -52,7 +52,7 @@
 //! record that elides fields of a damaged one fails its own check too).
 //!
 //! The writer bundles only frames that are already waiting, in its priority
-//! order (see [`frame_priority`]), and never an urgent frame (Abort and other
+//! order (see [`frame_priority`]), and never an urgent frame (urgent and other
 //! turn-bypass traffic go standalone). End-to-end sealed frames are not bundled.
 
 use crate::side_transport::{crc32_bytes, read_uleb128_local, write_uleb128_local};

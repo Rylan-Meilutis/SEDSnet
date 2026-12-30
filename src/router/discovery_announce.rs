@@ -73,14 +73,17 @@ impl Router {
     fn announce_capabilities_now(&self, now_ms: u64) -> TelemetryResult<()> {
         {
             let mut st = self.state.lock();
-            // At most one per UNADVERTISED_ZSTD_ANNOUNCE_MS; the flag stays
-            // set, so the next one goes out when the interval has passed.
-            if now_ms < st.unadvertised_zstd_next_ms {
+            // The flag stays set while the step has not passed, so the next
+            // announcement goes out when it has.
+            let Some(step) = unadvertised_zstd_step(
+                now_ms,
+                st.unadvertised_zstd_next_ms,
+                st.unadvertised_zstd_step_ms,
+            ) else {
                 return Ok(());
-            }
-            st.unadvertised_zstd_next_ms = now_ms.saturating_add(u64::from(
-                crate::routing_config::UNADVERTISED_ZSTD_ANNOUNCE_MS,
-            ));
+            };
+            st.unadvertised_zstd_step_ms = step;
+            st.unadvertised_zstd_next_ms = now_ms.saturating_add(u64::from(step));
             crate::routing_config::clear_unadvertised_zstd();
             for side in 0..st.sides.len() {
                 st.discovery_side_throttle
@@ -361,5 +364,62 @@ impl Router {
         called_from_queue: bool,
     ) -> TelemetryResult<bool> {
         self.learn_discovery_packet_with_get_admission(pkt, src, called_from_queue, &mut false)
+    }
+}
+
+/// Pacing of announcements drawn by unadvertised zstd (see
+/// `routing_config::note_zstd_received`): `None` while the current step has
+/// not passed, else the step to wait after this announcement.
+///
+/// The first announcement of an episode goes out at once and the next waits
+/// `UNADVERTISED_ZSTD_ANNOUNCE_MS`. While zstd keeps arriving each step
+/// doubles, up to `DISCOVERY_SLOW_LINK_FULL_INTERVAL_MS` (the slowest
+/// regular full announcement), so a sender that never learns cannot hold a
+/// slow side at one full announcement a second. Once no announcement was
+/// due for two steps the episode is over and the next starts again at the
+/// shortest step. A clock that steps back counts as a new episode.
+#[cfg(feature = "honest-codec-caps")]
+pub(super) fn unadvertised_zstd_step(now_ms: u64, next_ms: u64, step_ms: u32) -> Option<u32> {
+    let base = crate::routing_config::UNADVERTISED_ZSTD_ANNOUNCE_MS;
+    let cap = crate::discovery::DISCOVERY_SLOW_LINK_FULL_INTERVAL_MS as u32;
+    let last_ms = next_ms.saturating_sub(u64::from(step_ms));
+    if step_ms == 0 || now_ms < last_ms {
+        return Some(base);
+    }
+    if now_ms < next_ms {
+        return None;
+    }
+    if now_ms - last_ms >= 2 * u64::from(step_ms) {
+        return Some(base);
+    }
+    Some(step_ms.saturating_mul(2).min(cap))
+}
+
+#[cfg(all(test, feature = "honest-codec-caps"))]
+mod unadvertised_zstd_step_tests {
+    use super::unadvertised_zstd_step as step;
+
+    #[test]
+    fn steps_double_to_the_slow_link_cadence_and_reset_when_quiet() {
+        // First announcement of an episode: at once, then 1 s.
+        assert_eq!(step(10_000, 0, 0), Some(1_000));
+        // Inside the step: wait.
+        assert_eq!(step(10_500, 11_000, 1_000), None);
+        // zstd keeps arriving: 2 s, 4 s, ... up to 120 s.
+        assert_eq!(step(11_000, 11_000, 1_000), Some(2_000));
+        assert_eq!(step(13_000, 13_000, 2_000), Some(4_000));
+        assert_eq!(step(200_000, 200_000, 64_000), Some(120_000));
+        assert_eq!(step(320_000, 320_000, 120_000), Some(120_000));
+        // Quiet for two steps: a new episode starts at 1 s.
+        assert_eq!(step(15_000, 13_000, 2_000), Some(1_000));
+    }
+
+    #[test]
+    fn a_clock_that_steps_back_starts_a_new_episode() {
+        // Last announcement at 100 s, next due at 164 s; the clock steps
+        // back to 5 s. Without this the node would stay silent ~159 s.
+        assert_eq!(step(5_000, 164_000, 64_000), Some(1_000));
+        // A small step back still inside the step keeps waiting.
+        assert_eq!(step(120_000, 164_000, 64_000), None);
     }
 }

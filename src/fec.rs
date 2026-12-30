@@ -7,7 +7,7 @@
 //!
 //! The code is systematic: protected frames go on the wire unchanged and
 //! without delay, so turning FEC on never adds latency or bytes to the frames
-//! themselves (Abort included). Only repair frames are new (SEDSnet 9.0):
+//! themselves (urgent frames included). Only repair frames are new (SEDSnet 9.0):
 //!
 //! ```text
 //! 0x68 REPAIR  block u8 | k u8 | (r << 4) | j u8 | body | CRC32-LE

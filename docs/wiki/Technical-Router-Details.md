@@ -327,7 +327,9 @@ IPsec/DTLS), shared by all of the source's frames:
   silence the genuine one); frames of older epochs count as a new boot. Host routers draw the epoch from the OS; embedded boards
   should call `set_boot_epoch` (`seds_set_boot_epoch`) with a boot counter kept in flash or
   backup RAM, or `set_boot_entropy` (`seds_set_boot_entropy`) with a hardware RNG value, before
-  creating routers, so an identical reboot does not reuse an epoch. A source that
+  creating routers, so an identical reboot does not reuse an epoch. The value must change at
+  every boot: a constant one (a chip unique ID alone, a fixed epoch) repeats AEAD seal nonces at
+  every boot, because the seal salt follows from it. A source that
   does come back with its previous epoch is still recognised: every copy keeps the timestamp it
   was stamped with, so a frame judged duplicate or stale but stamped later than every frame
   accepted from the source cannot be a copy; the window restarts at it (`epoch_reuses`), and

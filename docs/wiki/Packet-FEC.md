@@ -13,7 +13,7 @@ never arrive. The code is therefore a **systematic erasure code across
 frames**: a Cauchy Reed-Solomon code over GF(2^8), which is plain XOR parity
 when a block has one repair.
 
-- Protected frames go out **unchanged and without delay** (Abort included).
+- Protected frames go out **unchanged and without delay** (urgent frames included).
   Only repair frames are new.
 - FEC sits **outside** compression, header templates, chunking, compact
   bundles and end-to-end sealing: it codes the bytes the side emits and gives
@@ -26,7 +26,7 @@ when a block has one repair.
   whose peers send neither costs one byte compare and one atomic load per frame.
 - **Hop-reliable retransmissions are not protected** (see
   [Retransmissions](#retransmissions)).
-- **Abort and urgent traffic** keep their sticky slot-0 repetition until
+- **Urgent traffic** keeps its sticky slot-0 repetition until
   acked. Repetition is FEC with `k = 1` and stays the right code for one
   critical frame; FEC never delays it.
 
@@ -428,7 +428,7 @@ What the numbers say:
    saturation (the k2 r2 row). The adaptive default stops sending repairs
    there. On ASYNC the extra airtime also raises collisions, which the model
    does not include; the radio MAC (slots, safety slot, ACK bitmaps, sticky
-   Abort) is the fix for that regime.
+   urgent frames) is the fix for that regime.
 
 ## Cost
 

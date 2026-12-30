@@ -757,7 +757,8 @@ per-router sequence (`Packet::origin()`). Receivers and relays drop every later 
 they accepted, whichever path, relay, re-transmission or FEC recovery it came from; a handler
 sees each frame once. Nothing needs configuring. On boards, call
 `sedsnet::router::set_boot_entropy(rng_value)` before creating routers so a reboot gets a new
-epoch, and size `RX_REPLAY_WINDOW` for the fastest source a node hears (see
+epoch (a value that is the same at every boot, such as a chip unique ID alone, repeats AEAD seal
+nonces at every boot), and size `RX_REPLAY_WINDOW` for the fastest source a node hears (see
 [Build-and-Configure](Build-and-Configure)). `export_runtime_stats().reliable.anti_replay`
 counts duplicates, stale frames, restarts and echoes, and with `cryptography` plaintext
 downgrades from sealing sources (`plaintext_downgrades`, delivered: check it before acting on

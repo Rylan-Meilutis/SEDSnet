@@ -589,7 +589,10 @@ static SEAL_ENTROPY: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU
 /// its previous run, see the module documentation). An embedded build that
 /// calls neither this nor [`set_boot_epoch`] before creating a router
 /// refuses to seal end-to-end frames: its seal nonces could repeat at every
-/// identical boot.
+/// identical boot. The value must differ at every boot: a constant one (such
+/// as the chip's unique ID alone) gives the same epoch and seal salt at every
+/// boot and so repeats AEAD nonces, which breaks sealing. Mix a unique ID
+/// with a boot counter or RNG value.
 pub fn set_boot_entropy(entropy: u32) {
     let folded = (entropy ^ (entropy >> 16)) & 0xFFFF;
     // A fixed epoch (`set_boot_epoch`) is kept as given.
@@ -612,6 +615,9 @@ pub fn set_boot_entropy(entropy: u32) {
 /// For a board that keeps a boot counter in flash or backup RAM: pass the
 /// counter (mod 65535, plus 1) and every boot is guaranteed a different
 /// epoch than the one before. Also makes frames reproducible (test vectors).
+/// A constant epoch on an embedded board repeats AEAD nonces at every boot
+/// (the seal salt follows from it): use it with a boot counter, or for test
+/// vectors only.
 /// Every router of one node shares it; each router has its own source
 /// address, so their sequences never mix.
 pub fn set_boot_epoch(epoch: u16) {

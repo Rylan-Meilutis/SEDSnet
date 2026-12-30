@@ -753,7 +753,10 @@ typedef struct SedsTimeSyncStatus {
  * epoch (a restart with the previous epoch is only recognised once the
  * board's frame timestamps pass its previous run's newest). An embedded build
  * that calls neither this nor seds_set_boot_epoch refuses to seal E2E frames
- * (their nonces could repeat at every identical boot).
+ * (their nonces could repeat at every identical boot). The value must differ
+ * at every boot: a constant one (such as the chip's unique ID alone) gives
+ * the same epoch and seal salt at every boot and so repeats AEAD nonces,
+ * which breaks sealing. Mix a unique ID with a boot counter or RNG value.
  */
 void seds_set_boot_entropy(uint32_t entropy);
 
@@ -763,7 +766,9 @@ void seds_set_boot_entropy(uint32_t entropy);
  *
  * For a board that keeps a boot counter in flash or backup RAM: pass
  * (counter % 65535) + 1 and every boot gets a different epoch than the one
- * before. Also makes frames reproducible (test vectors).
+ * before. Also makes frames reproducible (test vectors). A constant epoch
+ * on an embedded board repeats AEAD nonces at every boot (the seal salt
+ * follows from it): use it with a boot counter, or for test vectors only.
  */
 void seds_set_boot_epoch(uint16_t epoch);
 
@@ -1279,7 +1284,8 @@ void seds_release_zstd_workspace(void);
  * sides are added, only when the C heap has room for the ~31 KB decoder
  * context (seds_init_zstd_workspace sets it from the reserved decoder). A
  * node that receives zstd it does not advertise announces itself at its next
- * discovery poll (at most once a second), so a sender that has not heard it
+ * discovery poll (then at most once a second, backing off to every 120 s
+ * while zstd keeps arriving), so a sender that has not heard it
  * yet, such as one on a shared bus it just joined, switches to plain
  * payloads. */
 #if defined(SEDS_ENABLE_HONEST_CODEC_CAPS) && SEDS_ENABLE_HONEST_CODEC_CAPS
