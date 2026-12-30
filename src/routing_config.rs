@@ -269,9 +269,21 @@ impl SideOptions {
     }
 }
 
+/// Bit of [`ZSTD_CAPS`]: this node advertises zstd decoding.
 #[cfg(feature = "honest-codec-caps")]
-static ZSTD_DECODE_CAPABLE: core::sync::atomic::AtomicBool =
-    core::sync::atomic::AtomicBool::new(cfg!(feature = "std"));
+const ZSTD_CAPABLE: u8 = 1;
+/// Bit of [`ZSTD_CAPS`]: a peer sent zstd while this node did not
+/// advertise decoding (see [`note_zstd_received`]).
+#[cfg(feature = "honest-codec-caps")]
+const ZSTD_UNADVERTISED: u8 = 2;
+/// One byte for both flags, so the announcement costs no static RAM.
+#[cfg(feature = "honest-codec-caps")]
+static ZSTD_CAPS: core::sync::atomic::AtomicU8 =
+    core::sync::atomic::AtomicU8::new(if cfg!(feature = "std") {
+        ZSTD_CAPABLE
+    } else {
+        0
+    });
 
 /// Declare whether this node can decode zstd (feature `honest-codec-caps`).
 ///
@@ -285,29 +297,24 @@ static ZSTD_DECODE_CAPABLE: core::sync::atomic::AtomicBool =
 /// start-up, before sides are added.
 #[cfg(feature = "honest-codec-caps")]
 pub fn set_zstd_decode_capable(capable: bool) {
-    ZSTD_DECODE_CAPABLE.store(capable, core::sync::atomic::Ordering::Relaxed);
+    use core::sync::atomic::Ordering::Relaxed;
+    if capable {
+        ZSTD_CAPS.fetch_or(ZSTD_CAPABLE, Relaxed);
+    } else {
+        ZSTD_CAPS.fetch_and(!ZSTD_CAPABLE, Relaxed);
+    }
 }
 
 /// Whether this node advertises zstd decoding (see [`set_zstd_decode_capable`]).
 #[cfg(feature = "honest-codec-caps")]
 pub fn zstd_decode_capable() -> bool {
-    ZSTD_DECODE_CAPABLE.load(core::sync::atomic::Ordering::Relaxed)
+    ZSTD_CAPS.load(core::sync::atomic::Ordering::Relaxed) & ZSTD_CAPABLE != 0
 }
 
 /// Shortest time between two discovery announcements drawn by zstd this
 /// node does not advertise decoding (see [`note_zstd_received`]).
 #[cfg(feature = "honest-codec-caps")]
 pub const UNADVERTISED_ZSTD_ANNOUNCE_MS: u32 = 1_000;
-
-/// A peer sent zstd this node does not advertise decoding.
-#[cfg(feature = "honest-codec-caps")]
-static UNADVERTISED_ZSTD: core::sync::atomic::AtomicBool =
-    core::sync::atomic::AtomicBool::new(false);
-/// Wrapping millisecond before which no such announcement is drawn (0: none
-/// drawn yet).
-#[cfg(feature = "honest-codec-caps")]
-static UNADVERTISED_ZSTD_NEXT_MS: core::sync::atomic::AtomicU32 =
-    core::sync::atomic::AtomicU32::new(0);
 
 /// A compressed payload (or zstd batch) arrived. When this node does not
 /// advertise zstd decoding, its sender has not heard this node's
@@ -329,36 +336,22 @@ pub(crate) fn note_zstd_received() {
 #[cold]
 #[inline(never)]
 pub(crate) fn note_unadvertised_zstd() {
-    UNADVERTISED_ZSTD.store(true, core::sync::atomic::Ordering::Relaxed);
+    ZSTD_CAPS.fetch_or(ZSTD_UNADVERTISED, core::sync::atomic::Ordering::Relaxed);
 }
 
-/// Whether an announcement for unadvertised zstd is due now; claims it (at
-/// most one per [`UNADVERTISED_ZSTD_ANNOUNCE_MS`]). One relaxed load when
-/// none is pending. Process-wide, like the capability itself: in a process
+/// Whether unadvertised zstd arrived since the last announcement it drew.
+/// One relaxed load. Process-wide, like the capability itself: in a process
 /// with several routers the first to poll announces.
 #[cfg(feature = "honest-codec-caps")]
 #[inline]
-pub(crate) fn take_unadvertised_zstd_announce(now_ms: u64) -> bool {
-    UNADVERTISED_ZSTD.load(core::sync::atomic::Ordering::Relaxed)
-        && claim_unadvertised_zstd_announce(now_ms)
+pub(crate) fn unadvertised_zstd_pending() -> bool {
+    ZSTD_CAPS.load(core::sync::atomic::Ordering::Relaxed) & ZSTD_UNADVERTISED != 0
 }
 
+/// The announcement for unadvertised zstd was sent.
 #[cfg(feature = "honest-codec-caps")]
-#[cold]
-#[inline(never)]
-fn claim_unadvertised_zstd_announce(now_ms: u64) -> bool {
-    use core::sync::atomic::Ordering::Relaxed;
-    let now = now_ms as u32;
-    let next = UNADVERTISED_ZSTD_NEXT_MS.load(Relaxed);
-    if next != 0 && (now.wrapping_sub(next) as i32) < 0 {
-        return false;
-    }
-    UNADVERTISED_ZSTD_NEXT_MS.store(
-        now.wrapping_add(UNADVERTISED_ZSTD_ANNOUNCE_MS).max(1),
-        Relaxed,
-    );
-    UNADVERTISED_ZSTD.store(false, Relaxed);
-    true
+pub(crate) fn clear_unadvertised_zstd() {
+    ZSTD_CAPS.fetch_and(!ZSTD_UNADVERTISED, core::sync::atomic::Ordering::Relaxed);
 }
 
 /// Immutable internal presets for the shared engine. Public compatibility

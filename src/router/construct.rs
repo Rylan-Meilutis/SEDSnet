@@ -114,6 +114,8 @@ impl Router {
                 tx_priority_burst: 0,
                 tx_policy_flags: 0,
                 unroutable_parked: false,
+                #[cfg(feature = "honest-codec-caps")]
+                unadvertised_zstd_next_ms: 0,
                 tx_failed_sides: 0,
                 #[cfg(feature = "latest-value-egress")]
                 latest_turn_phase: 0,

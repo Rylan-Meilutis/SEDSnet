@@ -44,6 +44,10 @@ pub(super) struct RouterInner {
     pub(super) tx_policy_flags: u8,
     /// Some accepted original is parked because no side could reach it.
     pub(super) unroutable_parked: bool,
+    /// Earliest time of the next announcement drawn by zstd this node does
+    /// not advertise decoding (see `routing_config::note_zstd_received`).
+    #[cfg(feature = "honest-codec-caps")]
+    pub(super) unadvertised_zstd_next_ms: u64,
     /// Sides (bit per id below 64) whose handler failed a frame since a TX
     /// pass last looked; see `PassBusySides`.
     pub(super) tx_failed_sides: u64,

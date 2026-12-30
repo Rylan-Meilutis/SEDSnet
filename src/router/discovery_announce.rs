@@ -70,9 +70,18 @@ impl Router {
     #[cfg(feature = "honest-codec-caps")]
     #[cold]
     #[inline(never)]
-    fn announce_capabilities_now(&self) -> TelemetryResult<()> {
+    fn announce_capabilities_now(&self, now_ms: u64) -> TelemetryResult<()> {
         {
             let mut st = self.state.lock();
+            // At most one per UNADVERTISED_ZSTD_ANNOUNCE_MS; the flag stays
+            // set, so the next one goes out when the interval has passed.
+            if now_ms < st.unadvertised_zstd_next_ms {
+                return Ok(());
+            }
+            st.unadvertised_zstd_next_ms = now_ms.saturating_add(u64::from(
+                crate::routing_config::UNADVERTISED_ZSTD_ANNOUNCE_MS,
+            ));
+            crate::routing_config::clear_unadvertised_zstd();
             for side in 0..st.sides.len() {
                 st.discovery_side_throttle
                     .entry(side)
@@ -89,8 +98,8 @@ impl Router {
         // heard this node yet (a newcomer on a shared bus, or a lost
         // announcement). Announce now instead of at the next cadence.
         #[cfg(feature = "honest-codec-caps")]
-        if crate::routing_config::take_unadvertised_zstd_announce(now_ms) {
-            self.announce_capabilities_now()?;
+        if crate::routing_config::unadvertised_zstd_pending() {
+            self.announce_capabilities_now(now_ms)?;
         }
         // One lock serves the whole poll unless a recovery request has to be
         // sent (sending takes the lock itself).
