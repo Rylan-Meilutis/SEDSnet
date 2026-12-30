@@ -295,7 +295,7 @@ static URGENT_TYPES: [core::sync::atomic::AtomicU32; 8] =
 /// Sets a type's signed scheduling class.
 ///
 /// SEDSnet schedules in three bands:
-/// - `class < 0`: urgent safety traffic (Abort first), served before
+/// - `class < 0`: urgent safety traffic (declared by the application), served before
 ///   everything except reliable-delivery control, which must stay first so
 ///   full queues can drain;
 /// - `0`: SEDSnet network control (discovery, time sync, schema, managed
@@ -323,14 +323,28 @@ pub fn set_type_scheduling_class(ty: DataType, class: i8) -> bool {
     if type_is_urgent(ty) {
         return true;
     }
-    let added = URGENT_TYPES.iter().any(|slot| {
-        slot.compare_exchange(0, key, Ordering::AcqRel, Ordering::Acquire)
+    // Sequentially consistent (declarations run at start-up, never on the
+    // hot path): two callers that declare the same type at once may both
+    // take a slot. Each then removes any copy above the lowest one it sees.
+    // In the single total order one of them scans after both inserts, so
+    // exactly one copy (the lowest) remains.
+    let Some(at) = URGENT_TYPES.iter().position(|slot| {
+        slot.compare_exchange(0, key, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
-    });
-    if added {
-        config::note_derived_schema_change();
+    }) else {
+        return false;
+    };
+    let mut lowest = at;
+    for (i, slot) in URGENT_TYPES.iter().enumerate() {
+        if i == lowest || slot.load(Ordering::SeqCst) != key {
+            continue;
+        }
+        let higher = i.max(lowest);
+        lowest = i.min(lowest);
+        let _ = URGENT_TYPES[higher].compare_exchange(key, 0, Ordering::SeqCst, Ordering::SeqCst);
     }
-    added
+    config::note_derived_schema_change();
+    true
 }
 
 /// `true` when the application placed `ty` in the urgent band.
@@ -581,4 +595,41 @@ pub enum MessageClass {
     Error,
     /// Warning telemetry.
     Warning,
+}
+
+#[cfg(all(test, feature = "std"))]
+mod urgent_table_tests {
+    use super::*;
+
+    /// Threads that declare the same type at once leave one copy in the
+    /// urgent table, so undeclaring it frees exactly one slot.
+    #[test]
+    fn racing_declarations_of_one_type_leave_one_slot() {
+        let key = 0xFFFF_FF00u32;
+        let ty = DataType(key - 1);
+        for _ in 0..200 {
+            let barrier = std::sync::Barrier::new(4);
+            let declared: std::vec::Vec<bool> = std::thread::scope(|s| {
+                let handles: std::vec::Vec<_> = (0..4)
+                    .map(|_| {
+                        s.spawn(|| {
+                            barrier.wait();
+                            set_type_scheduling_class(ty, -1)
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            let copies = URGENT_TYPES
+                .iter()
+                .filter(|slot| slot.load(core::sync::atomic::Ordering::SeqCst) == key)
+                .count();
+            if declared.iter().any(|&ok| ok) {
+                assert_eq!(copies, 1, "one copy per declared type");
+            } else {
+                assert_eq!(copies, 0);
+            }
+            assert!(set_type_scheduling_class(ty, 1));
+        }
+    }
 }
