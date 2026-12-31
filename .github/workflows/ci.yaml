@@ -18,7 +18,7 @@ jobs:
 
     steps:
       - name: 'Checkout code'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 'Install system packages'
         run: |
@@ -31,7 +31,7 @@ jobs:
 
       - name: 'Cache cargo-nextest'
         id: cache-cargo-nextest
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/cargo-nextest
           key: ${{ runner.os }}-${{ env.CARGO_NEXTEST_CACHE_KEY }}
