@@ -1,4 +1,12 @@
 # GitLab CI Pipeline Configuration
+#
+# Publishing ownership: GitHub Actions (.github/workflows/release.yml) is the
+# only automatic publisher of crates.io and PyPI. On the same tag GitLab runs
+# release-guard and release-verify, which waits until GitHub's uploads are
+# visible and uploads nothing. cargo-release and pypi-release are manual
+# fallbacks for when GitHub cannot publish: protected tags only, crates skip
+# versions already in the index, and PyPI uploads only if PyPI has no file for
+# the version, so two builders' wheels are never mixed in one release.
 workflow:
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v/'
@@ -40,13 +48,39 @@ rust-tests:
     - cargo fmt --check --manifest-path tools/mcu-icount-batch/Cargo.toml
     - python3 publish_crates.py
 
+release-guard:
+  stage: test
+  image: python:3.12
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v/'
+  script:
+    - python3 scripts/release_guard.py --tag "$CI_COMMIT_TAG" --gitlab
+
+release-verify:
+  stage: publish
+  image: python:3.12
+  needs:
+    - release-guard
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v/'
+  timeout: 3h
+  script:
+    # GitHub publishes after its full test route and every wheel build; poll
+    # for up to 2.5 h. Uses no token and uploads nothing.
+    - python3 publish_crates.py --verify-published --verify-timeout 9000 --verify-interval 120
+
 cargo-release:
   stage: release
   image: rust:latest
   needs:
+    - release-guard
     - rust-tests
   rules:
-    - if: '$CI_COMMIT_TAG =~ /^v/'
+    - if: '$CI_COMMIT_TAG =~ /^v/ && $CI_COMMIT_REF_PROTECTED == "true"'
+      when: manual
+      allow_failure: true
   before_script:
     - apt-get update
     - apt-get install -y python3
@@ -172,8 +206,11 @@ pypi-release:
   stage: publish
   image: python:3.12
   rules:
-    - if: '$CI_COMMIT_TAG =~ /^v/'
+    - if: '$CI_COMMIT_TAG =~ /^v/ && $CI_COMMIT_REF_PROTECTED == "true"'
+      when: manual
+      allow_failure: true
   needs:
+    - job: release-guard
     - job: linux-wheels
       artifacts: true
     - job: python-sdist
@@ -191,7 +228,7 @@ pypi-release:
         echo 'PyPI publication skipped; no MATURIN_PYPI_TOKEN or PYPI_API_TOKEN is configured.'
       else
         python3 -m pip install twine
-        python3 publish_crates.py --skip-crates --skip-tests --publish-pypi --pypi-skip-existing --wheel-out dist
+        python3 publish_crates.py --skip-crates --skip-tests --publish-pypi --pypi-only-if-absent --pypi-skip-existing --wheel-out dist
       fi
 
 sast:

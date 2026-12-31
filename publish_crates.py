@@ -632,6 +632,55 @@ def is_crate_already_published_output(output: str, version: str) -> bool:
     return re.fullmatch(index_check, lines[-1], re.IGNORECASE) is not None
 
 
+def pypi_version_files(package: str, version: str, timeout_s: float = 20.0) -> list[str] | None:
+    """File names PyPI lists for this release; [] if the release does not exist,
+    None if PyPI could not be read (which is not evidence of absence)."""
+    request = urllib.request.Request(f"https://pypi.org/pypi/{package}/{version}/json",
+                                     headers={"User-Agent": "sedsnet-publish-crates"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:
+            data = json.loads(response.read().decode())
+    except urllib.error.HTTPError as error:
+        return [] if error.code == 404 else None
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+        return None
+    return sorted(str(item.get("filename", "")) for item in data.get("urls", []) if item.get("filename"))
+
+
+def published_state(crates: list[tuple[str, str]], package: str, version: str) -> dict[str, bool | None]:
+    state: dict[str, bool | None] = {}
+    for crate_name, crate_version in crates:
+        try:
+            state[f"crates.io {crate_name} {crate_version}"] = crate_version_exists(crate_name, crate_version)
+        except (subprocess.CalledProcessError, OSError):
+            state[f"crates.io {crate_name} {crate_version}"] = None
+    files = pypi_version_files(package, version)
+    state[f"PyPI {package} {version} sdist"] = (
+        None if files is None else any(name.endswith(".tar.gz") for name in files)
+    )
+    return state
+
+
+def verify_published(
+    crates: list[tuple[str, str]], package: str, version: str, *, timeout_s: int, interval_s: int,
+) -> bool:
+    """Wait until every artifact is visible; publish nothing."""
+    deadline = time.monotonic() + max(timeout_s, 0)
+    while True:
+        state = published_state(crates, package, version)
+        missing = [name for name, ok in state.items() if not ok]
+        for name, ok in state.items():
+            print(f"  {name}: {'published' if ok else 'unreadable' if ok is None else 'missing'}")
+        if not missing:
+            print("Every release artifact is published.")
+            return True
+        if time.monotonic() >= deadline:
+            print("error: not published: " + ", ".join(missing), file=sys.stderr)
+            return False
+        print(f"Waiting {interval_s}s for: {', '.join(missing)}")
+        time.sleep(interval_s)
+
+
 def wait_for_index(crate_name: str, version: str, timeout_s: int, interval_s: int) -> bool:
     deadline = time.monotonic() + timeout_s
     print(f"\nWaiting for crates.io index to expose {crate_name} v{version}...")
@@ -826,6 +875,34 @@ def parse_args() -> argparse.Namespace:
         help="Seconds between crates.io index checks.",
     )
     parser.add_argument(
+        "--verify-published",
+        action="store_true",
+        help=(
+            "Only check that this version of both crates is in the crates.io index and that PyPI "
+            "has an sdist for it; upload nothing. Exit 1 if anything is missing."
+        ),
+    )
+    parser.add_argument(
+        "--verify-timeout",
+        type=int,
+        default=0,
+        help="With --verify-published, keep polling up to this many seconds (default: check once).",
+    )
+    parser.add_argument(
+        "--verify-interval",
+        type=int,
+        default=60,
+        help="Seconds between --verify-published polls.",
+    )
+    parser.add_argument(
+        "--pypi-only-if-absent",
+        action="store_true",
+        help=(
+            "With --publish-pypi, upload nothing if PyPI already has any file for this version, so a "
+            "second builder never adds its own wheels to another builder's release."
+        ),
+    )
+    parser.add_argument(
         "--credential-status", action="store_true",
         help="Report local credential availability without displaying secrets, building or publishing.",
     )
@@ -853,6 +930,13 @@ def main() -> int:
     main_name, main_version = manifest_package(MAIN_MANIFEST)
     py_name, py_version = pyproject_package(PYPROJECT)
     token = os.environ.get(args.token_env)
+
+    if args.verify_published:
+        print(f"Verifying the published {main_name} {main_version} release (uploads nothing).")
+        return 0 if verify_published(
+            [(macro_name, macro_version), (main_name, main_version)], py_name, py_version,
+            timeout_s=args.verify_timeout, interval_s=args.verify_interval,
+        ) else 1
 
     require_clean_tree(args.allow_dirty)
 
@@ -1035,6 +1119,18 @@ def main() -> int:
     if args.pypi or args.publish_pypi:
         if args.publish_pypi:
             print(f"\nPyPI publish mode: {py_name} v{py_version} will be uploaded.")
+            if args.pypi_only_if_absent:
+                existing = pypi_version_files(py_name, py_version)
+                if existing is None:
+                    raise SystemExit(
+                        f"Could not read PyPI for {py_name} {py_version}; refusing to upload blind."
+                    )
+                if existing:
+                    print(
+                        f"PyPI already has {len(existing)} file(s) for {py_name} {py_version}; "
+                        "uploading nothing (--pypi-only-if-absent)."
+                    )
+                    return 0
             pypi_username, pypi_token = ensure_pypi_credentials(args.pypi_token_env)
             if not pypi_token:
                 raise SystemExit(

@@ -124,17 +124,86 @@ Pushing a tag matching `v*` starts the GitHub release workflow:
 GitHub PyPI publishing uses token authentication; a PyPI trusted-publisher configuration is not
 required by this workflow. Keep the token in GitHub secrets, never in the repository.
 
-The GitLab pipeline also has tag-gated release jobs for Linux-only self-hosted runners:
+### Publishing ownership: GitHub publishes, GitLab verifies
 
-- crates.io publishing uses `CARGO_REGISTRY_TOKEN`
-- Linux wheels and sdist build inside Docker images
-- Windows `win_amd64` cross wheels build in Docker by default
-- macOS cross wheels build in Docker by default using the SmartCopy osxcross images
-- PyPI publishing uses `MATURIN_PYPI_TOKEN`
+The same `v*` tag reaches GitHub and GitLab (project 84). Only **GitHub** publishes automatically.
+Both registries refuse duplicate files, but GitHub and GitLab build their wheels with different
+toolchains and some platform tags differ (i686 is `manylinux_2_34` on GitHub and zig/2014 on
+GitLab; the macOS cross wheels differ too). If both uploaded, one PyPI release could hold a mix of
+wheels from two builders. So on GitLab:
 
-Release upload jobs tolerate already-published crate or PyPI versions. The pipeline should fail for
-test failures or release artifact build failures, not for rerunning an upload after artifacts have
-already reached crates.io or PyPI.
+- `release-guard` checks the tag (below).
+- `release-verify` runs automatically. It polls crates.io's sparse index for `sedsnet_macros` and
+  `SEDSnet`, and PyPI's JSON API for the sdist, for up to 2.5 hours
+  (`publish_crates.py --verify-published`). It uploads nothing and uses no token. It fails if
+  GitHub did not publish.
+- `cargo-release` and `pypi-release` are **manual fallbacks**, available only on protected tags,
+  for when GitHub cannot publish:
+  - crates already in the index are skipped (`publish_crates.py` checks the sparse index and treats
+    "already exists" as published);
+  - PyPI uploads only when PyPI has no file for the version (`--pypi-only-if-absent`). If PyPI
+    cannot be read, it refuses instead of uploading blind.
+
+The GitLab wheel jobs still build on tags, as fallback artifacts. Retrying a GitHub upload is safe:
+crates are skipped when already indexed, and the PyPI action uses `skip-existing`.
+
+The GitLab CI also builds:
+
+- Linux wheels and sdist inside Docker images;
+- Windows `win_amd64` cross wheels in Docker by default;
+- macOS cross wheels in Docker by default, using the SmartCopy osxcross images.
+
+### Protected release refs
+
+Each release workflow refuses to publish unless:
+
+- the tag is `v<Cargo.toml version>`;
+- its commit is on `origin/main` (checked after fetching, with `git merge-base --is-ancestor`);
+- the run comes from a protected ref:
+  - GitHub: a tag push with `github.ref_protected` true, or a `workflow_dispatch` from `main` with
+    a `tag` input;
+  - GitLab: `CI_COMMIT_REF_PROTECTED` true.
+
+The check is `scripts/release_guard.py`. On GitHub, `cargo-release` runs in the `release`
+environment and `pypi-release` in `pypi`; both need the `guard` job.
+The guard exports the commit it checked (`needs.guard.outputs.commit`), and every later job
+depends on `guard` and checks out that commit, not the tag name. A tag moved or recreated after
+the guard ran is therefore never built or published by that run. GitLab pipelines already run on
+the fixed `CI_COMMIT_SHA`.
+
+GitLab already protects `v*` tags (Maintainer), and its tokens are protected variables. On GitHub,
+`main` has the "Protect main" ruleset, `v*` tags have the "Release tags" ruleset, and the
+`release` and `pypi` environments have custom deployment policies. Without the tag ruleset a tag
+push is refused (`github.ref_protected` is false). To recreate these settings (this only adds
+settings):
+
+```sh
+R=Rylan-Meilutis/SEDSnet
+cat > /tmp/sedsnet-release-tags.json <<'JSON'
+{"name": "Release tags", "target": "tag", "enforcement": "active",
+ "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+ "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}, {"type": "non_fast_forward"}],
+ "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]}
+JSON
+gh api -X POST "repos/$R/rulesets" --input /tmp/sedsnet-release-tags.json
+
+# Environments: deploy only from v* tags and main (for workflow_dispatch).
+for env in release pypi; do
+  gh api -X PUT "repos/$R/environments/$env" \
+    -F 'deployment_branch_policy[protected_branches]=false' \
+    -F 'deployment_branch_policy[custom_branch_policies]=true'
+  gh api -X POST "repos/$R/environments/$env/deployment-branch-policies" -f name='v*' -f type=tag
+  gh api -X POST "repos/$R/environments/$env/deployment-branch-policies" -f name=main -f type=branch
+done
+gh api "repos/$R/rulesets" --jq '.[] | {id, name, target}'
+```
+
+The `PUT` on `pypi` keeps its `PYPI_API_TOKEN` secret and only sets the branch policy. To limit
+`CARGO_REGISTRY_TOKEN` to the guarded job as well, set it again as an environment secret,
+`gh secret set CARGO_REGISTRY_TOKEN --env release -R "$R"`, then
+`gh secret delete CARGO_REGISTRY_TOKEN -R "$R"`.
+
+Re-run a release with `gh workflow run release.yml -R "$R" --ref main -f tag=v7.0.2`.
 
 If the macOS cross images are unavailable to a GitLab instance, disable the `macos-cross-wheels`
 job or replace `MACOS_IMAGE` with an equivalent osxcross image.
