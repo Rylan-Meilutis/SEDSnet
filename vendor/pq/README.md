@@ -62,7 +62,9 @@ listed in `seds_slhdsa_symbols.txt`, and build.rs renames each one to
 a firmware function of the same name cannot replace the verifier's hash at
 link time. `tests/test_pq_symbols.py` compiles all three libraries the way
 build.rs does and fails if any defined global lacks the `seds_` prefix or if
-the list names a symbol that no longer exists.
+the list names a symbol that no longer exists. On Mach-O (macOS), whose C
+symbols carry one extra leading underscore, the test removes that underscore
+before comparing.
 
 ## Updating
 

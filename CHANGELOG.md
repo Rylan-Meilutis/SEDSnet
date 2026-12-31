@@ -551,6 +551,12 @@ symbol changed.
   panics if one fails. It used to load them on first query and drop the
   error, so when the shared fixture ran first the test schema was lost
   silently (it failed with `BadArg` against the fixture's definitions).
+- `tests/test_pq_symbols.py` passes on macOS. Mach-O gives every C symbol a
+  leading underscore, and the test removed it only from `seds` names, so
+  every unprefixed name in the rename list looked stale. On Mach-O objects
+  (read from the object file's magic, or on macOS) exactly one leading
+  underscore is now removed from every name; ELF handling is unchanged, and
+  the name handling is checked with sample `nm` output on every host.
 
 ## 11.0.0
 
