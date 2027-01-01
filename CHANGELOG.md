@@ -1,5 +1,18 @@
 # Changelog
 
+## 12.0.0 (unreleased)
+
+### Changed
+
+- CMake: embedded builds (`SEDSNET_EMBEDDED_BUILD=ON`) now default
+  `SEDSNET_CRATE_TYPE` to `staticlib`, so `build.py` asks Cargo for the C
+  static archive only. The CMake target links only that archive; asking for an
+  `rlib` as well made rustc skip the `release-embedded` profile's fat LTO, which
+  left core/alloc unoptimised in the archive. Host builds keep the normal output
+  set. Set `-DSEDSNET_CRATE_TYPE=` (empty) to emit the normal outputs on an
+  embedded build. A build directory configured earlier keeps its cached empty
+  value until it is reconfigured from scratch or the value is set.
+
 ## 11.1.0
 
 **Rebuild every board and the station together.** Breaking for

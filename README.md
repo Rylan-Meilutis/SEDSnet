@@ -1006,9 +1006,12 @@ This emits only the static library and lets Cargo apply the selected profile's L
 Rust and C library outputs. It does not force an LTO setting or change the default output set. Use a
 separate output directory when comparing configurations so an older `rlib` or shared library is not
 mistaken for a newly emitted artifact. The selector is rejected for Python, check, test and wheel
-commands; Python packaging retains its existing build path. CMake consumers can opt in with
-`-DSEDSNET_CRATE_TYPE=staticlib`; its empty default preserves the normal output set. Other values
-are rejected during configuration.
+commands; Python packaging retains its existing build path. The CMake target links only the static
+library, so embedded CMake builds (`SEDSNET_EMBEDDED_BUILD=ON`) default `SEDSNET_CRATE_TYPE` to
+`staticlib`: with an `rlib` among the outputs rustc skips the `release-embedded` profile's fat LTO.
+Host CMake builds keep the empty default (the normal output set) and can opt in with
+`-DSEDSNET_CRATE_TYPE=staticlib`; an embedded build can opt out with `-DSEDSNET_CRATE_TYPE=` (empty).
+Other values are rejected during configuration.
 
 Building with python bindings can be done with the build script on posix systems:
 

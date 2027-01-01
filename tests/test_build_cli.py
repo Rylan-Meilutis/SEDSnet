@@ -212,25 +212,32 @@ class BuildCliTests(unittest.TestCase):
                           "CC_thumbv8m_main_none_eabihf=/opt/firmware-gcc/bin/arm-none-eabi-gcc")
                 self.assertEqual(pinned in result.stdout, value == "ON")
 
-    def test_cmake_staticlib_selector_is_opt_in_and_validated(self):
+    def test_cmake_staticlib_selector_defaults_by_build_kind_and_is_validated(self):
         import subprocess, tempfile
-        for value in [None, "staticlib", "cdylib"]:
-            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+        # Host builds keep the normal outputs unless asked; embedded builds
+        # default to staticlib (an rlib output makes rustc skip fat LTO) and an
+        # explicit empty value opts back into the normal outputs.
+        cases = [(False, None, False), (False, "staticlib", True), (False, "cdylib", None),
+                 (True, None, True), (True, "", False), (True, "cdylib", None)]
+        for embedded, value, staticlib in cases:
+            with self.subTest(embedded=embedded, value=value), tempfile.TemporaryDirectory() as directory:
                 command = ["cmake", "-S", str(Path(__file__).parents[1]), "-B", directory]
+                if embedded:
+                    command += ["-DSEDSNET_EMBEDDED_BUILD=ON", "-DSEDSNET_TARGET=thumbv7em-none-eabihf"]
                 if value is not None:
                     command.append("-DSEDSNET_CRATE_TYPE=" + value)
                 result = subprocess.run(command, text=True, capture_output=True)
                 output = result.stdout + result.stderr
-                if value == "cdylib":
+                if staticlib is None:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("SEDSNET_CRATE_TYPE must be empty or staticlib", output)
                 else:
                     self.assertEqual(result.returncode, 0, output)
                     args_line = next(line for line in output.splitlines() if "sedsnet build args:" in line)
-                    if value is None:
-                        self.assertNotIn("--crate-type", args_line)
-                    else:
+                    if staticlib:
                         self.assertIn("--crate-type staticlib", args_line)
+                    else:
+                        self.assertNotIn("--crate-type", args_line)
 
     def test_staticlib_output_is_explicit_and_defaults_are_unchanged(self):
         for shared, expected in [(False, "rlib,staticlib"), (True, "rlib,staticlib,cdylib")]:
